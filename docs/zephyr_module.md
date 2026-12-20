@@ -77,7 +77,7 @@ present and dependable on the reference targets without extra external devices.
 
 | Platform | Runner | Peripherals exercised | Status |
 | --- | --- | --- | --- |
-| `native_sim/native/64` | Host executable via Twister | GPIO (emulated), UART (PTY TX; emulated RX) | Executed in CI (Zephyr v4.5.0) and locally on NCS v3.4.1 (Zephyr 4.4.2): 4/4 pass. |
+| `native_sim/native/64` | Host executable via Twister | GPIO (emulated), UART (PTY TX; emulated RX) | Executed in CI (Zephyr v4.5.0) and locally on NCS v3.4.1 (Zephyr 4.4.2): 5/5 pass. |
 | `nrf52840dk/nrf52840` | Board via `--device-testing` | GPIO, UART | Builds locally on NCS v3.4.1; not run on hardware. |
 | `stm32f4_disco` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
 | `frdm_k64f` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
@@ -88,17 +88,23 @@ blocking UART transmit through the Zephyr backend. On `native_sim` the LED level
 is read from the GPIO emulator's output latch because `gpio_emul` does not
 report output-only pins through `gpio_pin_get`. The `native_sim` suite also
 checks that `read_blocking()` waits for bytes that arrive mid-call and returns
-`status::timeout` after `Config::timeout_ms`, and that `start_async_rx()` fills
+`status::timeout` after `Config::timeout_ms`, that a zero timeout drains pending
+bytes without waiting, and that `start_async_rx()` fills
 the whole buffer before its completion handler runs.
 
 ### UART receive semantics
 
 - `read_blocking()` polls with `uart_poll_in()` until every byte has arrived or
   `Config::timeout_ms` (default 1000 ms) has elapsed for the whole call, then
-  returns `status::timeout`. Driver errors map to `status::busy`,
+  returns `status::timeout`. A byte read at or after the deadline also returns
+  `status::timeout`; the payload then holds the bytes received so far. With
+  `timeout_ms = 0` the call drains bytes that are already pending and returns
+  `status::timeout` on the first empty poll. Driver errors map to `status::busy`,
   `status::unsupported` or `status::io_error`.
 - `start_async_rx()` requires `CONFIG_UART_INTERRUPT_DRIVEN=y`; otherwise it
-  returns `status::unsupported`. While a request is active the backend owns the
+  returns `status::unsupported`, and the backend's UART capability does not
+  advertise `non_blocking` or `isr`, so a configuration with
+  `enable_interrupts = true` fails to compile. While a request is active the backend owns the
   device's UART IRQ callback (`uart_irq_callback_user_data_set`), so do not
   install another callback on the same device. The handler runs in interrupt
   context once `payload.size()` bytes have been received. A second request for

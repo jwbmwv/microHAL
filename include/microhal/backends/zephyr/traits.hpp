@@ -915,7 +915,9 @@ struct uart_api final
       return std::int64_t{1000};
     }();
     // uart_poll_in() is non-blocking: -1 only means the next byte has not arrived yet. The bound covers the whole
-    // call. k_busy_wait() keeps the FIFO serviced between polls and also advances simulated time on native_sim.
+    // call, so a byte taken at or after the deadline also times out. A zero timeout still drains bytes that are
+    // already pending and only times out on the first empty poll. k_busy_wait() keeps the FIFO serviced between
+    // polls and also advances simulated time on native_sim.
     const std::int64_t start_ms = k_uptime_get();
     for (std::uint8_t& byte : payload)
     {
@@ -923,7 +925,14 @@ struct uart_api final
       {
         const int result = uart_poll_in(dev, reinterpret_cast<unsigned char*>(&byte));
         if (result == 0)
+        {
+          if constexpr (timeout_ms > 0)
+          {
+            if ((k_uptime_get() - start_ms) >= timeout_ms)
+              return status::timeout;
+          }
           break;
+        }
         if (result == -ENOSYS)
           return status::unsupported;
         if (result != -1)
@@ -2767,12 +2776,19 @@ template <> struct backend_traits<zephyr_tag> final
   }
 
   /// @brief Reports the backend's UART capabilities.
+  /// @details In a Zephyr build, interrupt-driven receive (and therefore the non-blocking and ISR capabilities) is
+  /// only available with @c CONFIG_SERIAL and @c CONFIG_UART_INTERRUPT_DRIVEN. Hosted builds keep the full model.
   static consteval struct uart_capability uart_capability() noexcept
   {
+#if !defined(CONFIG_ZEPHYR_KERNEL) || (defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN))
+    constexpr bool interrupt_driven = true;
+#else
+    constexpr bool interrupt_driven = false;
+#endif
     return {.supported = true,
             .blocking = true,
-            .non_blocking = true,
-            .isr = true,
+            .non_blocking = interrupt_driven,
+            .isr = interrupt_driven,
             .dma = false,
             .instance_count = 12U,
             .max_frequency_hz = 12'500'000U,

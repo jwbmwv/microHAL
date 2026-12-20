@@ -76,7 +76,7 @@ struct console_uart_cfg final
   static constexpr microhal::uart_parity parity{microhal::uart_parity::none};
   static constexpr microhal::uart_stop_bits stop_bits{microhal::uart_stop_bits::one};
   static constexpr bool enable_dma{false};
-  static constexpr bool enable_interrupts{true};
+  static constexpr bool enable_interrupts{false};
   static constexpr bool require_fifo{false};
   static constexpr bool require_lpuart{false};
 };

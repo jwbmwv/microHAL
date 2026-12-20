@@ -98,7 +98,9 @@ GPIO DMA triggering is not provided by the STM32 HAL/LL, Kinetis or Zephyr GPIO
 facades; those capability flags are false. STM32 timer and PWM DMA, PWM
 complementary output/dead time, and watchdog window mode are also not implemented
 and are not advertised. Zephyr UART uses the generic unsupported DMA-mode adapter,
-so its UART DMA capability is false. Zephyr ADC `start_continuous()` is currently
+so its UART DMA capability is false. Zephyr UART ISR and non-blocking capabilities
+are advertised only when `CONFIG_SERIAL` and `CONFIG_UART_INTERRUPT_DRIVEN` are
+enabled (hosted builds keep them). Zephyr ADC `start_continuous()` is currently
 unsupported rather than a single blocking conversion.
 
 `*` Capability is conditional on the target SDK and/or hardware: STM32 LL forwards to HAL when the

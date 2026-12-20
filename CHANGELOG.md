@@ -124,11 +124,14 @@ is the tree existing users of the repository are on.
   every backend reported `unsupported`. The adapter now forwards it.
 - Zephyr UART `read_blocking()` treated the first empty `uart_poll_in()` poll as a failure. It now retries
   until the payload is complete or `Config::timeout_ms` (default 1000 ms) expires, returning
-  `status::timeout`.
+  `status::timeout`. The deadline covers the whole call: a byte read at or after it also returns
+  `status::timeout`, while a zero timeout still drains bytes that are already pending.
 - Zephyr UART `start_async_rx()` registered the completion handler directly as the Zephyr IRQ callback,
   which has a different signature and never read the RX FIFO. A backend trampoline now fills the buffer
   and invokes the handler once it is full. It requires `CONFIG_UART_INTERRUPT_DRIVEN` and otherwise
-  returns `status::unsupported`.
+  returns `status::unsupported`; without that option a Zephyr build no longer advertises UART
+  `non_blocking`/`isr`, so a configuration with `enable_interrupts = true` is rejected at compile time.
+  The example `console_uart_cfg` now sets `enable_interrupts = false`, since it only uses polled I/O.
 - Nordic TWIM `recover_bus()` holds the TWIM resource claim while recovering an uninitialized instance,
   returns `status::busy` if another personality owns the block, reports a restore failure ahead of a
   stuck bus, and re-masks the IRQ for polled configurations after re-initialization.

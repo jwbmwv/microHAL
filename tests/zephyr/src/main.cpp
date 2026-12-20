@@ -168,6 +168,39 @@ ZTEST(microhal_zephyr, test_uart_read_blocking_waits_for_bytes_and_times_out)
   zassert_equal(rx[2], late_bytes[1]);
 }
 
+struct emul_uart_no_wait_cfg final
+{
+  using binding = emul_uart_binding;
+
+  static constexpr std::uint32_t baud_rate{115200U};
+  static constexpr microhal::uart_parity parity{microhal::uart_parity::none};
+  static constexpr microhal::uart_stop_bits stop_bits{microhal::uart_stop_bits::one};
+  static constexpr bool enable_dma{false};
+  static constexpr bool enable_interrupts{false};
+  static constexpr bool require_fifo{false};
+  static constexpr bool require_lpuart{false};
+  static constexpr std::uint32_t timeout_ms{0U};
+};
+
+using emul_uart_no_wait = microhal::uart::port<zephyr_backend, emul_uart_no_wait_cfg>;
+
+ZTEST(microhal_zephyr, test_uart_read_blocking_zero_timeout_drains_pending_bytes)
+{
+  zassert_true(device_is_ready(emul_uart_device), "emulated UART must be ready");
+  (void)uart_emul_flush_rx_data(emul_uart_device);
+
+  constexpr std::array<std::uint8_t, 2U> pending{{0x3CU, 0xC3U}};
+  (void)uart_emul_put_rx_data(emul_uart_device, pending.data(), pending.size());
+  std::array<std::uint8_t, 2U> rx{};
+  zassert_equal(emul_uart_no_wait::read_blocking(rx), microhal::status::ok,
+                "a zero timeout must still return bytes that are already pending");
+  zassert_mem_equal(rx.data(), pending.data(), pending.size());
+
+  std::array<std::uint8_t, 1U> empty{};
+  zassert_equal(emul_uart_no_wait::read_blocking(empty), microhal::status::timeout,
+                "a zero timeout must not wait on an empty receiver");
+}
+
 static volatile unsigned rx_completions = 0U;
 static volatile microhal::status rx_result = microhal::status::error;
 
