@@ -88,6 +88,12 @@ allow one outstanding operation per configuration. UART has independent TX and
 RX ownership, permitting simultaneous transmission and reception. Finite
 completion restores the owned callback pointers before notifying the caller.
 
+The HAL polled engine keeps only initialization, ownership and result state; it does not
+install callbacks or mask interrupts to claim a slot. Only serialized blocking callers may
+submit in this mode. Interrupt and DMA engines retain callback state, with UART circular
+progress tracked only for DMA. LL keeps a shared owner per peripheral identity (per direction
+for UART) across modes and only instantiates DMA descriptors for DMA submissions.
+
 `transfer_status()` reports `busy` while active and a terminal status afterward.
 Timeout/error cleanup and `abort()` stop the hardware; reinitialize after abort,
 an asynchronous hardware error, or failed hardware submission (not a preflight
@@ -118,8 +124,11 @@ stops, reconfigures and restarts the controller.
 The public PWM config derives prescaler and counter ticks from `frequency_hz` and
 `binding::timer_clock_hz`, accepting at most 0.5% frequency error. `binding::period_max`
 can raise the default 16-bit period limit for a 32-bit timer. Period is counter ticks
-and STM32 programs auto-reload as `period - 1`. Channels 1–4 and active polarity are
-applied. STM32 PWM DMA, complementary output and dead-time generation are not
+and STM32 programs auto-reload as `period - 1`. Duty updates use the HAL handle's period or
+the live LL auto-reload value. LL uses the device header's timer-width checks when available.
+Both backends split large products into quotient and remainder to avoid 64-bit division;
+100% duty at the maximum 32-bit reload saturates at `UINT32_MAX`.
+Channels 1–4 and active polarity are applied. STM32 PWM DMA, complementary output and dead-time generation are not
 implemented and are not advertised; requesting dead time is a compile-time error.
 
 STM32 IWDG derives prescaler/reload from `timeout_ms`. `watchdog_config` accepts an

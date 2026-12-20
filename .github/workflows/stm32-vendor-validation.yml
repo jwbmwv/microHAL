@@ -47,9 +47,9 @@ jobs:
         run: ./scripts/clone_vendor_support.sh
 
       - name: Install Arm GNU toolchain
-        run: sudo apt-get update && sudo apt-get install --yes gcc-arm-none-eabi
+        run: sudo apt-get update && sudo apt-get install --yes gcc-arm-none-eabi binutils-arm-none-eabi
 
-      - name: Compile vendor smoke target
+      - name: Compile vendor smoke target and check F407 code generation on F4
         env:
           MICROHAL_STM32_SUPPORT_ROOT: ${{ github.workspace }}/vendor-support
         run: bash ./scripts/validate_stm32_vendor_matrix.sh ${{ matrix.family }}

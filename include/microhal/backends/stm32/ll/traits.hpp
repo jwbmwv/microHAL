@@ -3059,8 +3059,13 @@ struct pwm_api final
   {
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
-    const std::uint32_t period = LL_TIM_GetAutoReload(instance);
-    const std::uint32_t compare_value = ::microhal::backends::stm32::pwm_compare_value(period, duty_permille);
+    std::uint32_t reload = LL_TIM_GetAutoReload(instance);
+#if defined(IS_TIM_INSTANCE) && defined(IS_TIM_32B_COUNTER_INSTANCE)
+    // The register is declared uint32_t even on 16-bit timers. Let the SDK identify those instances.
+    if (IS_TIM_INSTANCE(instance) && !IS_TIM_32B_COUNTER_INSTANCE(instance))
+      reload = static_cast<std::uint16_t>(reload);
+#endif
+    const std::uint32_t compare_value = ::microhal::backends::stm32::pwm_compare_value(reload, duty_permille);
     if constexpr (Config::channel == 1U)
       LL_TIM_OC_SetCompareCH1(instance, compare_value);
     else if constexpr (Config::channel == 2U)

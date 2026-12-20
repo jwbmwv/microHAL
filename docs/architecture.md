@@ -373,11 +373,12 @@ This guarantees:
 
 ## Concurrency and ISR Contract
 
-microHAL has no locks, no atomics, and no RTOS awareness. The contract is:
+microHAL provides no application locks or RTOS synchronization. Some backends use atomic state
+and short interrupt-masked sections to coordinate ownership and completion with an ISR. The contract is:
 
-- **Facades are stateless.** Any facade may be called from any context.
-- **Backend handle storage is not.** Backends keep `static inline` vendor handles keyed by the
-  configuration type, so two contexts driving the same `Config` concurrently is a data race.
+- **Facades are stateless.** The operation's context restrictions still apply.
+- **Backend storage is not.** Handles and transfer state can be keyed by configuration or by
+  peripheral identity. A busy check is not a substitute for application serialization.
 - **One owner per configuration.** A given peripheral configuration should be driven by exactly one
   thread, or by one thread plus its own completion ISR, never by two threads.
 - **Blocking calls are blocking.** `*_blocking` entry points spin inside the vendor SDK for up to
@@ -418,8 +419,9 @@ microHAL has no locks, no atomics, and no RTOS awareness. The contract is:
 | `microhal_backend_selection` | `static_assert` | The whole header surface builds with any single backend enabled, and the registry matches the CMake selection. |
 | `microhal_mock_runtime` | **runtime** | Actual call sequences, forwarded arguments, and `status` propagation, using the host recording backend. |
 | `example_stm32_*_c_api` | runtime | The C shim links and runs from a C translation unit, and rejects bad arguments. |
-| `scripts/check_zero_overhead.sh` | disassembly diff | Going through a facade produces instruction-for-instruction identical code to calling the backend directly. |
-| `scripts/validate_stm32_vendor_matrix.sh` | cross-compile | The STM32 HAL/LL backends compile against real ST headers for STM32C0/F4/G4 with `arm-none-eabi-g++`. |
+| `scripts/check_zero_overhead.sh` | disassembly diff | Normalized disassembly matches for a synthetic UART write through the facade and directly. |
+| `microhal_stm32_zero_overhead` | object-code comparison | Selected STM32F407 facade entry points are no larger than equivalent direct calls and have matching relocation kinds and targets. |
+| `scripts/validate_stm32_vendor_matrix.sh` | cross-compile | STM32 HAL/LL compile against real ST headers (C0/F4/G4 by default, all families with `full`). The F4 row also runs the code-generation checks. |
 
 The `static_assert` targets are compile-time only: they have a no-op `main()` and cannot observe
 behaviour. The mock backend exists to close that gap — see

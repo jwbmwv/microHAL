@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <type_traits>
 
 #include "microhal/core/adc_types.hpp"
 #include "microhal/core/concepts.hpp"
@@ -71,8 +72,12 @@ struct converter final
    */
   [[nodiscard]] static inline result<std::uint16_t> read_blocking(const std::uint8_t channel) noexcept
   {
-    return detail::as_result<std::uint16_t>([channel]
-                                            { return adc_api_t<Backend>::template read_blocking<Config>(channel); });
+    // Extra forwarding layers can force Arm GCC to unpack and repack an already normalized result.
+    using raw = detail::raw_adc_api_t<Backend>;
+    if constexpr (std::is_same_v<decltype(raw::template read_blocking<Config>(channel)), result<std::uint16_t>>)
+      return raw::template read_blocking<Config>(channel);
+    else
+      return adc_api_t<Backend>::template read_blocking<Config>(channel);
   }
 
   /**

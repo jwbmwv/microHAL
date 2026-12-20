@@ -4,9 +4,9 @@ A header-only, zero-overhead hardware abstraction layer for microcontrollers, re
 
 microHAL provides typed peripheral facades for STM32Cube HAL, STM32Cube LL, NXP MCUXpresso,
 Zephyr, and NuttX — without virtual dispatch, dynamic allocation, exceptions, RTTI, or runtime
-backend indirection. Backend selection and capability checking happen in the type system. The
-zero-overhead probe verifies instruction equivalence for its tested UART call path; it is not a
-claim that every facade and backend combination has identical generated code.
+backend indirection. Backend selection and capability checking happen in the type system. CI
+compares selected facade calls with direct calls. This does not mean every backend or transfer
+mode has the same code size, RAM cost, or execution time.
 
 ```cpp
 #include <array>
@@ -227,12 +227,10 @@ The clock diagnostic fixture builds as `microhal_clock_i2c` and `microhal_clock_
 clang-tidy valid compilation-database entries for both configurations. The
 `microhal_clock_diagnostics` test separately checks invalid clocks and their compiler messages.
 
-### Proving the abstraction is free
+### Checking facade overhead
 
-The zero-overhead claim is checked, not asserted. `scripts/check_zero_overhead.sh` compiles
-`tests/zero_overhead_probe.cpp`, which performs the same UART write twice — once through the
-microHAL facade and once by calling the backend struct directly — then disassembles both and
-requires the instruction streams to be identical.
+`scripts/check_zero_overhead.sh` compares normalized disassembly for a synthetic UART write
+through the facade and directly through the backend on the host and three Cortex-M targets.
 
 ```bash
 ./scripts/check_zero_overhead.sh
@@ -241,7 +239,13 @@ requires the instruction streams to be identical.
 ./scripts/check_zero_overhead.sh arm-none-eabi-g++ -mcpu=cortex-m7 -mthumb -O3
 ```
 
-All four configurations currently pass. CI runs them on every push.
+The STM32F4 vendor job also checks nine pairs of calls against real STM32F407 headers at `-O2`.
+After fetching the vendor headers, run `bash scripts/validate_stm32_vendor_matrix.sh STM32F4`.
+The probes cover GPIO, automatic and polled UART, SPI, I2C, 16- and 32-bit PWM, ADC, and timer
+counter reads. Each facade entry point must be no larger than its direct counterpart and reference
+the same operations. Polled UART and ADC use their backend engines as the baseline, so ownership,
+timeouts and error handling are not counted as facade overhead. These are unlinked code-size
+checks, not cycle measurements or hardware tests.
 
 ### What CI checks
 
@@ -250,9 +254,9 @@ All four configurations currently pass. CI runs them on every push.
 | Host build and test | GCC and Clang build cleanly and all `ctest` targets pass |
 | Single-backend build | Each backend compiles on its own, with nothing else included first |
 | Freestanding compile | The header surface needs no hosted C++ runtime |
-| Zero-overhead | The facades cost nothing, on four target configurations |
+| Zero-overhead | Matching normalized UART disassembly on four target configurations |
 | clang-format / clang-tidy | Style and static analysis |
-| STM32 vendor validation | Real ST HAL/CMSIS headers for STM32C0, F4, and G4 |
+| STM32 vendor validation | HAL/LL compilation against real ST headers across 21 families and F407 code-generation checks |
 | Zephyr tests | The Zephyr backend's GPIO and UART paths run on `native_sim`; the board variants only build |
 
 ## Repository layout

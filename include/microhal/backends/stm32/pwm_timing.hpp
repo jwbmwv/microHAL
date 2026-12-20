@@ -20,8 +20,17 @@ namespace microhal::backends::stm32
 [[nodiscard]] constexpr std::uint32_t pwm_compare_value(const std::uint32_t auto_reload,
                                                         const std::uint16_t duty_permille) noexcept
 {
-  const std::uint64_t ticks = ((static_cast<std::uint64_t>(auto_reload) + 1U) * duty_permille) / 1000U;
-  return (ticks > 0xFFFF'FFFFU) ? 0xFFFF'FFFFU : static_cast<std::uint32_t>(ticks);
+  std::uint32_t whole_ticks = 0U;
+  std::uint32_t remainder = auto_reload;
+  // Use the live reload, not the initial period: only split the product if it might overflow.
+  if (auto_reload >= UINT32_MAX / 1'000U) [[unlikely]]
+  {
+    if (auto_reload == UINT32_MAX && duty_permille == 1'000U)
+      return UINT32_MAX;
+    whole_ticks = (auto_reload / 1'000U) * duty_permille;
+    remainder = auto_reload % 1'000U;
+  }
+  return whole_ticks + ((remainder + 1U) * duty_permille) / 1'000U;
 }
 
 } // namespace microhal::backends::stm32

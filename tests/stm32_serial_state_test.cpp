@@ -284,6 +284,12 @@ int main()
   check(spi_driver::starts == starts, "unsupported async does not start hardware");
   check(spi_engine::write<polled, nullptr>(tx) == status::ok && spi_driver::last_mode == transfer_mode::polled,
         "blocking poll uses polling driver");
+  spi_driver::submission = status::timeout;
+  check(spi_engine::read<polled, nullptr>(rx) == status::timeout &&
+            spi_engine::transfer_status<polled>() == status::timeout && spi_engine::abort<polled>() == status::ok &&
+            spi_driver::h.tx == original && spi_driver::h.error == original,
+        "polled failure releases ownership without touching IRQ callbacks");
+  spi_driver::submission = status::ok;
   check(spi_engine::initialize<dma>() == status::ok, "DMA initialize");
   check(spi_engine::read<dma, completed>(rx) == status::ok && spi_driver::last_mode == transfer_mode::dma &&
             spi_driver::last_receive,
@@ -305,6 +311,12 @@ int main()
   check(spi_engine::initialize<irq>() == status::ok, "reinitialize after timeout");
   tick_hook = finish_from_tick;
   check(spi_engine::write<irq, nullptr>(tx) == status::ok, "blocking IRQ waits for completion");
+  spi_driver::complete_inline = true;
+  spi_driver::error_value = status::busy;
+  check(spi_engine::write<irq, nullptr>(tx) == status::busy && spi_engine::initialize<irq>() == status::ok,
+        "terminal busy result does not keep the blocking IRQ wait active");
+  spi_driver::complete_inline = false;
+  spi_driver::error_value = status::ok;
   check(spi_engine::write<irq, completed>({}) == status::invalid_argument, "empty rejected");
   check(spi_engine::transfer<irq, completed>(tx, std::span{rx}.first(2)) == status::invalid_argument,
         "duplex size mismatch rejected");

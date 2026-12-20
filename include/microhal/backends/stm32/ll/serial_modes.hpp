@@ -147,7 +147,12 @@ template <auto Handler> void serial_complete(const status value) noexcept
     Handler();
 }
 
-struct serial_operation
+struct bus_dma_resources
+{
+  serial_dma_resource tx{}, rx{};
+};
+
+template <peripheral_kind Kind> struct serial_operation
 {
   std::atomic<bool> active{false};
   std::atomic<status> result{status::ok};
@@ -157,23 +162,23 @@ struct serial_operation
   std::uint32_t started{}, generation{};
   std::uint16_t address{};
   std::uint8_t address_stage{};
-  bool dma{}, idle{}, circular{}, addressed{}, reading{}, repeated{}, tx_done{}, rx_done{};
+  std::uint8_t dummy{Kind == peripheral_kind::spi ? 0xFFU : 0U};
+  bool idle{}, circular{}, addressed{}, reading{}, repeated{}, tx_done{}, rx_done{};
   void (*completion)(status) noexcept {};
   void (*data_completion)(status, std::span<std::uint8_t>) noexcept {};
-  serial_dma_resource tx_dma{}, rx_dma{};
-  std::uint8_t dummy{0xFFU};
+  using dma_type = std::conditional_t<Kind == peripheral_kind::uart, serial_dma_resource, bus_dma_resources>;
+  dma_type* dma{};
 
   /// @brief Attempts to claim the associated backend resource.
-  bool claim() noexcept
+  bool claim(const serial_guard&) noexcept
   {
-    serial_guard guard;
 #if defined(__arm__) || defined(__thumb__)
     if (active.load(std::memory_order_relaxed))
       return false;
     active.store(true, std::memory_order_relaxed);
     return true;
 #else
-    return !active.exchange(true);
+    return !active.exchange(true, std::memory_order_acquire);
 #endif
   }
   /// @brief Resets the associated backend state.
@@ -187,16 +192,22 @@ struct serial_operation
     address_stage = 0U;
     completion = nullptr;
     data_completion = nullptr;
-    tx_dma = {};
-    rx_dma = {};
-    result = status::busy;
+    dma = nullptr;
+    result.store(status::busy, std::memory_order_relaxed);
   }
   /// @brief Stops the DMA for the serial transfer.
   bool stop_dma() const noexcept
   {
-    const bool tx_stopped = tx_dma.stop();
-    const bool rx_stopped = rx_dma.stop();
-    return tx_stopped && rx_stopped;
+    if (!dma)
+      return true;
+    if constexpr (Kind == peripheral_kind::uart)
+      return dma->stop();
+    else
+    {
+      const bool tx_stopped = dma->tx.stop();
+      const bool rx_stopped = dma->rx.stop();
+      return tx_stopped && rx_stopped;
+    }
   }
   /// @brief Completes the current operation and updates its state.
   void finish(const status value, const std::size_t count = 0U) noexcept
@@ -204,7 +215,7 @@ struct serial_operation
     const auto callback = completion;
     const auto data_callback = data_completion;
     const auto data = value == status::ok ? rx.subspan(reported, count - reported) : std::span<std::uint8_t>{};
-    result = value;
+    result.store(value, std::memory_order_release);
     tx = {};
     rx = {};
     completion = nullptr;
@@ -219,7 +230,10 @@ struct serial_operation
 /// @brief Stores the state of a configured serial transfer.
 template <peripheral_kind Kind, std::uint32_t Instance> struct serial_storage
 {
-  static inline serial_operation bus{}, tx{}, rx{};
+  static inline serial_operation<Kind> bus{}, tx{}, rx{};
+  // Ownership is shared across modes. Only DMA submissions instantiate the register descriptors.
+  static inline bus_dma_resources bus_dma{};
+  static inline serial_dma_resource tx_dma{}, rx_dma{};
 };
 
 /// @brief Implements native serial transfers for a peripheral kind.
@@ -388,36 +402,33 @@ template <> struct native_serial_engine<peripheral_kind::uart>
       if constexpr (!serial_has_time<peripheral_kind::uart, C>)
         return status::unsupported;
     serial_guard guard;
-    if (!s.claim())
+    if (!s.claim(guard))
       return status::busy;
     s.reset();
     s.tx = output;
     s.rx = input;
-    s.dma = mode == transfer_mode::dma;
     s.idle = to_idle;
     s.circular = circular;
     s.started = serial_now<peripheral_kind::uart, C>();
     if constexpr (requires { H(status::ok, input); })
       s.data_completion = [](status v, std::span<std::uint8_t> data) noexcept { H(v, data); };
-    else
+    else if constexpr (!std::is_same_v<decltype(H), std::nullptr_t>)
       s.completion = serial_complete<H>;
     auto* p = device<C>();
-    if (s.dma)
+    if constexpr (mode == transfer_mode::dma)
     {
-      auto resource = serial_dma<peripheral_kind::uart, C>(transmit);
+      using storage = serial_storage<peripheral_kind::uart, serial_identity<C>()>;
+      auto& resource = transmit ? storage::tx_dma : storage::rx_dma;
+      resource = serial_dma<peripheral_kind::uart, C>(transmit);
       auto& opposite = transmit ? rx<C>() : tx<C>();
-      const auto other_resource = transmit ? opposite.rx_dma : opposite.tx_dma;
-      if (opposite.active && resource && resource.control == other_resource.control)
+      if (opposite.active && opposite.dma && resource && resource.control == opposite.dma->control)
       {
         s.completion = nullptr;
         s.data_completion = nullptr;
         s.finish(status::invalid_argument);
         return status::invalid_argument;
       }
-      if (transmit)
-        s.tx_dma = resource;
-      else
-        s.rx_dma = resource;
+      s.dma = &resource;
       const auto result = resource.start(data_address(p, transmit),
                                          reinterpret_cast<std::uintptr_t>(transmit ? output.data() : input.data()),
                                          size, transmit, circular);
@@ -444,7 +455,8 @@ template <> struct native_serial_engine<peripheral_kind::uart>
     return status::ok;
   }
   /// @brief Checks the deadline for the active operation.
-  template <typename C> static void check_deadline(serial_operation& s, const bool transmit) noexcept
+  template <typename C>
+  static void check_deadline(serial_operation<peripheral_kind::uart>& s, const bool transmit) noexcept
   {
     if constexpr (serial_has_time<peripheral_kind::uart, C>)
       if (s.active && !s.circular &&
@@ -455,13 +467,13 @@ template <> struct native_serial_engine<peripheral_kind::uart>
   template <typename C> static status tx_status() noexcept
   {
     check_deadline<C>(tx<C>(), true);
-    return tx<C>().result;
+    return tx<C>().result.load(std::memory_order_acquire);
   }
   /// @brief Queries the current or most recently completed receive status.
   template <typename C> static status rx_status() noexcept
   {
     check_deadline<C>(rx<C>(), false);
-    return rx<C>().result;
+    return rx<C>().result.load(std::memory_order_acquire);
   }
   /// @brief Queries the current or most recently completed transfer status.
   template <typename C> static status transfer_status() noexcept
@@ -495,7 +507,7 @@ template <> struct native_serial_engine<peripheral_kind::uart>
         continue;
       const bool transmit = s == &t;
       const auto generation = s->generation;
-      const auto resource = transmit ? s->tx_dma : s->rx_dma;
+      const auto& resource = *s->dma;
       const auto f = *resource.flags;
       *resource.clear = f & (resource.complete_mask | resource.half_mask | resource.error_mask);
       if (f & resource.error_mask)
@@ -572,12 +584,12 @@ template <> struct native_serial_engine<peripheral_kind::uart>
       if (r.dma)
       {
         if (r.circular)
-          report<C>(r.rx.size() - r.rx_dma.remaining());
+          report<C>(r.rx.size() - r.dma->remaining());
         else
         {
           disable<C>(false);
           if (r.stop_dma())
-            r.finish(status::ok, r.rx.size() - r.rx_dma.remaining());
+            r.finish(status::ok, r.rx.size() - r.dma->remaining());
           else
             r.result = status::io_error;
         }
@@ -613,7 +625,8 @@ template <> struct native_serial_engine<peripheral_kind::uart>
     constexpr bool blocking =
         configured_transfer_mode<C>() == transfer_mode::polled || std::is_same_v<decltype(H), std::nullptr_t>;
     if constexpr (blocking)
-      while (value == status::ok && tx<C>().active && tx<C>().result == status::busy)
+      while (value == status::ok && tx<C>().active.load(std::memory_order_acquire) &&
+             tx<C>().result.load(std::memory_order_acquire) == status::busy)
       {
         if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
           (void)handle_dma_interrupt<C>();
@@ -628,7 +641,8 @@ template <> struct native_serial_engine<peripheral_kind::uart>
     constexpr bool blocking =
         configured_transfer_mode<C>() == transfer_mode::polled || std::is_same_v<decltype(H), std::nullptr_t>;
     if constexpr (blocking)
-      while (value == status::ok && rx<C>().active && rx<C>().result == status::busy)
+      while (value == status::ok && rx<C>().active.load(std::memory_order_acquire) &&
+             rx<C>().result.load(std::memory_order_acquire) == status::busy)
       {
         if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
           (void)handle_dma_interrupt<C>();
@@ -707,7 +721,7 @@ template <peripheral_kind Kind> struct native_bus_engine
     if constexpr (serial_has_time<Kind, C>)
       if (s.active && static_cast<std::uint32_t>(serial_now<Kind, C>() - s.started) >= serial_timeout<C>())
         (void)cancel<C>(status::timeout);
-    return s.result;
+    return s.result.load(std::memory_order_acquire);
   }
   /// @brief Completes the active transfer and updates its state.
   template <typename C> static status complete(const status value) noexcept
@@ -744,16 +758,21 @@ template <peripheral_kind Kind> struct native_bus_engine
     {
       serial_guard guard;
       auto& s = state<C>();
-      if (!s.claim())
+      if (!s.claim(guard))
         return status::busy;
       s.reset();
       s.tx = tx;
       s.rx = rx;
       s.address = address;
       s.repeated = repeated;
-      s.dma = configured_transfer_mode<C>() == transfer_mode::dma;
+      if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
+      {
+        s.dma = &serial_storage<Kind, serial_identity<C>()>::bus_dma;
+        *s.dma = {};
+      }
       s.started = serial_now<Kind, C>();
-      s.completion = serial_complete<H>;
+      if constexpr (!std::is_same_v<decltype(H), std::nullptr_t>)
+        s.completion = serial_complete<H>;
       value = hardware::template start<C>();
       if (value != status::ok)
       {
@@ -768,13 +787,14 @@ template <peripheral_kind Kind> struct native_bus_engine
     }
     if constexpr (blocking)
     {
-      while (state<C>().active && state<C>().result == status::busy)
+      while (state<C>().active.load(std::memory_order_acquire) &&
+             state<C>().result.load(std::memory_order_acquire) == status::busy)
       {
         if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
           (void)handle_dma_interrupt<C>();
         (void)handle_interrupt<C>();
       }
-      return state<C>().result;
+      return state<C>().result.load(std::memory_order_acquire);
     }
     return value;
   }
@@ -828,7 +848,7 @@ template <peripheral_kind Kind> struct native_bus_engine
     const auto generation = s.generation;
     for (const bool transmit : {false, true})
     {
-      auto resource = transmit ? s.tx_dma : s.rx_dma;
+      const auto& resource = transmit ? s.dma->tx : s.dma->rx;
       if (!resource)
         continue;
       const auto flags = *resource.flags;
@@ -1018,27 +1038,28 @@ template <> struct native_serial_engine<peripheral_kind::spi> : native_bus_engin
       p->CR1 = transmit ? p->CR1 | SPI_CR1_BIDIOE : p->CR1 & ~SPI_CR1_BIDIOE;
 #endif
     const auto count = s.tx.empty() ? s.rx.size() : s.tx.size();
-    if (s.dma)
+    constexpr bool dma = configured_transfer_mode<C>() == transfer_mode::dma;
+    if constexpr (dma)
     {
       if (transmit)
-        s.tx_dma = serial_dma<peripheral_kind::spi, C>(true);
+        s.dma->tx = serial_dma<peripheral_kind::spi, C>(true);
       if (receive)
-        s.rx_dma = serial_dma<peripheral_kind::spi, C>(false);
-      if (transmit && receive && s.tx_dma && s.tx_dma.control == s.rx_dma.control)
+        s.dma->rx = serial_dma<peripheral_kind::spi, C>(false);
+      if (transmit && receive && s.dma->tx && s.dma->tx.control == s.dma->rx.control)
         return status::invalid_argument;
       if (receive)
       {
-        auto v = s.rx_dma.start(data_address<C>(false),
-                                reinterpret_cast<std::uintptr_t>(s.rx.empty() ? &s.dummy : s.rx.data()), count, false,
-                                false, !s.rx.empty());
+        auto v = s.dma->rx.start(data_address<C>(false),
+                                 reinterpret_cast<std::uintptr_t>(s.rx.empty() ? &s.dummy : s.rx.data()), count, false,
+                                 false, !s.rx.empty());
         if (v != status::ok)
           return v;
       }
       if (transmit)
       {
-        auto v = s.tx_dma.start(data_address<C>(true),
-                                reinterpret_cast<std::uintptr_t>(s.tx.empty() ? &s.dummy : s.tx.data()), count, true,
-                                false, !s.tx.empty());
+        auto v = s.dma->tx.start(data_address<C>(true),
+                                 reinterpret_cast<std::uintptr_t>(s.tx.empty() ? &s.dummy : s.tx.data()), count, true,
+                                 false, !s.tx.empty());
         if (v != status::ok)
           return v;
       }
@@ -1047,16 +1068,16 @@ template <> struct native_serial_engine<peripheral_kind::spi> : native_bus_engin
     p->IFCR = 0xFFFFFFFFU;
     p->CR2 = static_cast<std::uint32_t>(count);
     p->IER = SPI_IER_EOTIE | SPI_IER_OVRIE | SPI_IER_MODFIE | SPI_IER_UDRIE |
-             (s.dma ? 0U : (receive ? SPI_IER_RXPIE : 0U) | (transmit ? SPI_IER_TXPIE : 0U));
-    if (s.dma)
+             (dma ? 0U : (receive ? SPI_IER_RXPIE : 0U) | (transmit ? SPI_IER_TXPIE : 0U));
+    if constexpr (dma)
       p->CFG1 = p->CFG1 | (transmit ? SPI_CFG1_TXDMAEN : 0U) | (receive ? SPI_CFG1_RXDMAEN : 0U);
     p->CR1 = p->CR1 | SPI_CR1_SPE;
     if constexpr (!serial_slave<C>())
       p->CR1 = p->CR1 | SPI_CR1_CSTART;
 #else
     p->CR2 = p->CR2 | SPI_CR2_ERRIE |
-             (s.dma ? (transmit ? SPI_CR2_TXDMAEN : 0U) | (receive ? SPI_CR2_RXDMAEN : 0U)
-                    : (transmit ? SPI_CR2_TXEIE : 0U) | (receive ? SPI_CR2_RXNEIE : 0U));
+             (dma ? (transmit ? SPI_CR2_TXDMAEN : 0U) | (receive ? SPI_CR2_RXDMAEN : 0U)
+                  : (transmit ? SPI_CR2_TXEIE : 0U) | (receive ? SPI_CR2_RXNEIE : 0U));
     p->CR1 = p->CR1 | SPI_CR1_SPE;
 #endif
     return status::ok;
@@ -1115,8 +1136,8 @@ template <> struct native_serial_engine<peripheral_kind::spi> : native_bus_engin
         ++s.written;
       }
     }
-    const bool drained = (!needs_tx<C>() || (s.dma ? s.tx_done || s.tx_dma.remaining() == 0U : s.written == count)) &&
-                         (!needs_rx<C>() || (s.dma ? s.rx_done || s.rx_dma.remaining() == 0U : s.received == count));
+    const bool drained = (!needs_tx<C>() || (s.dma ? s.tx_done || s.dma->tx.remaining() == 0U : s.written == count)) &&
+                         (!needs_rx<C>() || (s.dma ? s.rx_done || s.dma->rx.remaining() == 0U : s.received == count));
 #if defined(SPI_CFG1_DSIZE)
     if (drained && (flags & SPI_SR_EOT))
       (void)complete<C>(status::ok);
@@ -1246,11 +1267,8 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
   template <typename C> static status arm_dma(const bool transmit) noexcept
   {
     auto& s = state<C>();
-    auto resource = serial_dma<peripheral_kind::i2c, C>(transmit);
-    if (transmit)
-      s.tx_dma = resource;
-    else
-      s.rx_dma = resource;
+    auto& resource = transmit ? s.dma->tx : s.dma->rx;
+    resource = serial_dma<peripheral_kind::i2c, C>(transmit);
     const auto value = resource.start(data_address<C>(transmit),
                                       reinterpret_cast<std::uintptr_t>(transmit ? s.tx.data() : s.rx.data()),
                                       transmit ? s.tx.size() : s.rx.size(), transmit);
@@ -1284,6 +1302,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
   {
     auto& s = state<C>();
     auto* p = device<C>();
+    constexpr bool dma = configured_transfer_mode<C>() == transfer_mode::dma;
     s.reading = s.tx.empty() && !s.rx.empty();
     if constexpr (serial_slave<C>())
       if (s.repeated)
@@ -1294,37 +1313,35 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
         return status::busy;
     p->ICR = 0x3F38U;
     p->CR1 = p->CR1 | I2C_CR1_PE | I2C_CR1_ERRIE | I2C_CR1_STOPIE | I2C_CR1_NACKIE | I2C_CR1_ADDRIE | I2C_CR1_TCIE;
-    if (!s.dma)
+    if constexpr (!dma)
       p->CR1 = p->CR1 | (s.reading ? I2C_CR1_RXIE : I2C_CR1_TXIE);
-    if (s.dma && (!s.tx.empty() || !s.rx.empty()))
-    {
-      auto value = arm_dma<C>(!s.reading);
-      if (value != status::ok)
-      {
-        stop<C>();
-        return value;
-      }
-    }
-    if constexpr (!serial_slave<C>())
-      frame<C>(true);
 #else
     if constexpr (!serial_slave<C>())
       if (p->SR2 & I2C_SR2_BUSY)
         return status::busy;
     p->CR1 = (p->CR1 & ~I2C_CR1_POS) | I2C_CR1_PE | I2C_CR1_ACK;
-    p->CR2 = p->CR2 | I2C_CR2_ITEVTEN | I2C_CR2_ITERREN | (s.dma ? 0U : I2C_CR2_ITBUFEN);
-    if (s.dma && (!s.tx.empty() || !s.rx.empty()))
+    p->CR2 = p->CR2 | I2C_CR2_ITEVTEN | I2C_CR2_ITERREN | (dma ? 0U : I2C_CR2_ITBUFEN);
+#endif
+    if constexpr (dma)
     {
-      const auto value = arm_dma<C>(!s.reading);
-      if (value != status::ok)
+      if (!s.tx.empty() || !s.rx.empty())
       {
-        stop<C>();
-        return value;
+        const auto value = arm_dma<C>(!s.reading);
+        if (value != status::ok)
+        {
+          stop<C>();
+          return value;
+        }
       }
     }
     if constexpr (!serial_slave<C>())
+    {
+#if defined(I2C_CR2_NBYTES)
+      frame<C>(true);
+#else
       p->CR1 = p->CR1 | I2C_CR1_START;
 #endif
+    }
     return status::ok;
   }
   /// @brief Handles completion of a DMA transfer.
@@ -1374,7 +1391,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
       p->ICR = I2C_ICR_ADDRCF;
     }
     if ((flags & I2C_ISR_NACKF) &&
-        !(serial_slave<C>() && !s.reading && (s.dma ? s.tx_dma.remaining() == 0U : s.written == s.tx.size())))
+        !(serial_slave<C>() && !s.reading && (s.dma ? s.dma->tx.remaining() == 0U : s.written == s.tx.size())))
     {
       (void)complete<C>(status::io_error);
       return;
@@ -1399,9 +1416,9 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
         if (s.dma)
         {
           if (s.reading)
-            s.received = s.rx.size() - s.rx_dma.remaining();
+            s.received = s.rx.size() - s.dma->rx.remaining();
           else
-            s.written = s.tx.size() - s.tx_dma.remaining();
+            s.written = s.tx.size() - s.dma->tx.remaining();
         }
         frame<C>(false);
       }
@@ -1410,7 +1427,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
         s.reading = true;
         if (s.dma)
         {
-          if (!s.tx_dma.stop())
+          if (!s.dma->tx.stop())
           {
             s.result = status::io_error;
             return;
@@ -1430,7 +1447,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
     }
     if (flags & I2C_ISR_STOPF)
     {
-      bool done = s.dma ? (s.tx.empty() || s.tx_dma.remaining() == 0U) && (s.rx.empty() || s.rx_dma.remaining() == 0U)
+      bool done = s.dma ? (s.tx.empty() || s.dma->tx.remaining() == 0U) && (s.rx.empty() || s.dma->rx.remaining() == 0U)
                         : s.written == s.tx.size() && s.received == s.rx.size();
       (void)complete<C>(done ? status::ok : status::io_error);
     }
@@ -1444,7 +1461,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
     if (flags & I2C_SR1_AF)
     {
       const bool done =
-          serial_slave<C>() && !s.reading && (s.dma ? s.tx_dma.remaining() == 0U : s.written == s.tx.size());
+          serial_slave<C>() && !s.reading && (s.dma ? s.dma->tx.remaining() == 0U : s.written == s.tx.size());
       (void)complete<C>(done ? status::ok : status::io_error);
       return;
     }
@@ -1512,7 +1529,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
     {
       if (!s.dma && (flags & I2C_SR1_TXE) && s.written < s.tx.size())
         p->DR = s.tx[s.written++];
-      if ((flags & I2C_SR1_BTF) && (s.dma ? s.tx_dma.remaining() == 0U : s.written == s.tx.size()))
+      if ((flags & I2C_SR1_BTF) && (s.dma ? s.dma->tx.remaining() == 0U : s.written == s.tx.size()))
       {
         if constexpr (!serial_slave<C>())
         {
@@ -1521,7 +1538,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
             p->CR2 = p->CR2 & ~I2C_CR2_DMAEN;
             if (s.dma)
             {
-              if (!s.tx_dma.stop())
+              if (!s.dma->tx.stop())
               {
                 s.result = status::io_error;
                 return;
@@ -1595,7 +1612,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
         const volatile auto sr1 = p->SR1;
         (void)sr1;
         p->CR1 = p->CR1;
-        const bool done = s.dma ? (s.reading ? s.rx_dma.remaining() == 0U : s.tx_dma.remaining() == 0U)
+        const bool done = s.dma ? (s.reading ? s.dma->rx.remaining() == 0U : s.dma->tx.remaining() == 0U)
                                 : s.received == s.rx.size() && s.written == s.tx.size();
         (void)complete<C>(done ? status::ok : status::io_error);
       }

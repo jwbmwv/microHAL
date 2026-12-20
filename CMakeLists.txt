@@ -399,6 +399,16 @@ if(MICROHAL_ENABLE_TESTS AND _microhal_build_full_matrix)
       add_library(microhal_stm32_serial_instantiation OBJECT tests/stm32_serial_instantiation.cpp)
       target_link_libraries(microhal_stm32_serial_instantiation PRIVATE microhal::microhal)
       add_dependencies(microhal_compile_time_smoke microhal_stm32_serial_instantiation)
+      if(MICROHAL_VENDOR_VALIDATION_STM32_DEVICE STREQUAL "STM32F407xx" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        add_library(microhal_stm32_overhead_probe OBJECT EXCLUDE_FROM_ALL tests/stm32_zero_overhead_probe.cpp)
+        target_link_libraries(microhal_stm32_overhead_probe PRIVATE microhal::microhal)
+        target_compile_options(microhal_stm32_overhead_probe PRIVATE -O2 -ffunction-sections -fno-ipa-icf -fno-lto)
+        add_custom_target(microhal_stm32_zero_overhead
+          COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_stm32_zero_overhead.sh"
+            "${CMAKE_CXX_COMPILER}" "$<TARGET_OBJECTS:microhal_stm32_overhead_probe>"
+          DEPENDS microhal_stm32_overhead_probe VERBATIM)
+        add_dependencies(microhal_compile_time_smoke microhal_stm32_zero_overhead)
+      endif()
     endif()
   endif()
 

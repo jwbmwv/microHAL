@@ -152,8 +152,7 @@ jobs:
       - name: Install toolchains
         run: sudo apt-get update && sudo apt-get install --yes g++ gcc-arm-none-eabi binutils-arm-none-eabi
 
-      # Asserts that calling through the microHAL facades produces byte-identical machine code to
-      # calling the backend directly. This is the claim the whole design rests on.
+      # Compare normalized synthetic UART disassembly. The STM32F4 vendor job checks real call sites.
       - name: Compare generated code
         run: |
           set -euo pipefail

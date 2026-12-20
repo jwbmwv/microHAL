@@ -26,18 +26,26 @@ inline status serial_status(const HAL_StatusTypeDef value) noexcept
 }
 
 /// @brief Attempts to claim the serial transfer resource.
-inline bool serial_claim(std::atomic<bool>& active) noexcept
+template <typename Config> bool serial_claim(std::atomic<bool>& active) noexcept
 {
 #if defined(__arm__) || defined(__thumb__)
+  if constexpr (configured_transfer_mode<Config>() == transfer_mode::polled)
+  {
+    // Only serialized blocking callers can submit to this slot, never a completion ISR.
+    if (active.load(std::memory_order_relaxed))
+      return false;
+    active.store(true, std::memory_order_relaxed);
+    return true;
+  }
   // Cortex-M0 has no lock-free atomic exchange.
   const auto mask = __get_PRIMASK();
   __disable_irq();
-  const bool was_active = active.load(std::memory_order_relaxed);
+  const bool was_active = active.load(std::memory_order_acquire);
   active.store(true, std::memory_order_relaxed);
   __set_PRIMASK(mask);
   return !was_active;
 #else
-  return !active.exchange(true);
+  return !active.exchange(true, std::memory_order_acquire);
 #endif
 }
 
@@ -594,6 +602,12 @@ template <> struct serial_driver<peripheral_kind::i2s>
 };
 #endif
 
+struct serial_slot
+{
+  std::atomic<bool> active{false};
+  std::atomic<status> result{status::unsupported};
+};
+
 /// @brief Implements serial transfers using the selected HAL driver.
 template <peripheral_kind Kind> struct serial_engine
 {
@@ -616,23 +630,34 @@ template <peripheral_kind Kind> struct serial_engine
     else
       return driver::rx_callback(h);
   }
-  /// @brief Stores the state of one configured transfer operation.
-  template <typename Config> struct operation
+  struct polled_operation : serial_slot
   {
-    std::atomic<bool> active{false};
-    std::atomic<bool> complete{false};
-    std::atomic<status> result{status::unsupported};
     std::atomic<bool> initialized{false};
+  };
+  struct async_operation : polled_operation
+  {
     std::atomic<bool> stopping{false};
     void (*notify)(status) noexcept {nullptr};
-    callback_type tx{}, rx{}, duplex{}, error{};
+    callback_type tx{}, rx{}, error{};
+  };
+  struct i2c_operation : async_operation
+  {
     std::span<std::uint8_t> next_rx{};
     std::uint16_t address{};
+  };
+  struct spi_operation : async_operation
+  {
+    callback_type duplex{};
   };
   /// @brief Returns the stored state associated with the configuration.
   template <typename Config> static auto& state() noexcept
   {
-    static operation<Config> value{};
+    using callback_operation =
+        std::conditional_t<Kind == peripheral_kind::i2c, i2c_operation,
+                           std::conditional_t<Kind == peripheral_kind::spi, spi_operation, async_operation>>;
+    static std::conditional_t<configured_transfer_mode<Config>() == transfer_mode::polled, polled_operation,
+                              callback_operation>
+        value{};
     return value;
   }
   /// @brief Invokes the configured completion handler.
@@ -654,9 +679,9 @@ template <peripheral_kind Kind> struct serial_engine
     if constexpr (!driver::callbacks && configured_transfer_mode<Config>() != transfer_mode::polled)
       return status::unsupported;
     auto& s = state<Config>();
-    if (s.active.load())
+    if (s.active.load(std::memory_order_acquire))
       return status::busy;
-    s.initialized = false;
+    s.initialized.store(false, std::memory_order_relaxed);
     const auto result = driver::template initialize<Config>();
     if (result != status::ok)
     {
@@ -676,8 +701,8 @@ template <peripheral_kind Kind> struct serial_engine
         }
       }
     }
-    s.initialized = true;
-    s.result = status::ok;
+    s.result.store(status::ok, std::memory_order_relaxed);
+    s.initialized.store(true, std::memory_order_release);
     return status::ok;
   }
   /// @brief Restores the previously saved backend state.
@@ -703,10 +728,10 @@ template <peripheral_kind Kind> struct serial_engine
     restore<Config>();
     const auto callback = s.notify;
     s.notify = nullptr;
-    s.next_rx = {};
-    s.result = result;
-    s.complete.store(true, std::memory_order_release);
-    s.active.store(false);
+    if constexpr (Kind == peripheral_kind::i2c)
+      s.next_rx = {};
+    s.result.store(result, std::memory_order_release);
+    s.active.store(false, std::memory_order_release);
     if (callback != nullptr)
       callback(result);
   }
@@ -765,7 +790,8 @@ template <peripheral_kind Kind> struct serial_engine
     auto& s = state<Config>();
     if (!s.active.load())
       return status::ok;
-    s.stopping = true;
+    if constexpr (configured_transfer_mode<Config>() != transfer_mode::polled)
+      s.stopping = true;
     const auto result = driver::stop(driver::template handle<Config>());
     s.initialized = false;
     if (result != status::ok)
@@ -773,8 +799,16 @@ template <peripheral_kind Kind> struct serial_engine
       s.result = result;
       return result;
     }
-    s.stopping = false;
-    finish<Config>(reason);
+    if constexpr (configured_transfer_mode<Config>() == transfer_mode::polled)
+    {
+      s.result.store(reason, std::memory_order_relaxed);
+      s.active.store(false, std::memory_order_release);
+    }
+    else
+    {
+      s.stopping = false;
+      finish<Config>(reason);
+    }
     return result;
   }
   /// @brief Attempts to cancel the active peripheral operation.
@@ -785,7 +819,7 @@ template <peripheral_kind Kind> struct serial_engine
   /// @brief Queries the current or most recently completed transfer status.
   template <typename Config> static status transfer_status() noexcept
   {
-    return state<Config>().result.load();
+    return state<Config>().result.load(std::memory_order_acquire);
   }
   /// @brief Probes the addressed device.
   template <typename Config> static status probe(const std::uint16_t address) noexcept
@@ -793,18 +827,16 @@ template <peripheral_kind Kind> struct serial_engine
     if constexpr (Kind == peripheral_kind::i2c)
     {
       auto& s = state<Config>();
-      if (s.active.load())
-        return status::busy;
-      if (!s.initialized)
-        return status::unsupported;
-      if (!serial_claim(s.active))
+      if (!s.initialized.load(std::memory_order_acquire))
+        return s.active.load(std::memory_order_acquire) ? status::busy : status::unsupported;
+      if (!serial_claim<Config>(s.active))
         return status::busy;
       auto& h = driver::template handle<Config>();
       const auto addr =
           Config::address_mode == i2c_address_mode::seven_bit ? static_cast<std::uint16_t>(address << 1U) : address;
       const auto result = serial_status(HAL_I2C_IsDeviceReady(&h, addr, 1U, timeout_for<Config>()));
-      s.result = result;
-      s.active.store(false);
+      s.result.store(result, std::memory_order_relaxed);
+      s.active.store(false, std::memory_order_release);
       return result;
     }
     return status::unsupported;
@@ -823,16 +855,14 @@ template <peripheral_kind Kind> struct serial_engine
     if (tx.size() > UINT16_MAX || rx.size() > UINT16_MAX)
       return status::invalid_argument;
     auto& s = state<Config>();
-    if (s.active.load())
-      return status::busy;
-    if (!s.initialized)
-      return status::unsupported;
-    if (!serial_claim(s.active))
+    if (!s.initialized.load(std::memory_order_acquire))
+      return s.active.load(std::memory_order_acquire) ? status::busy : status::unsupported;
+    if (!serial_claim<Config>(s.active))
       return status::busy;
     auto& h = driver::template handle<Config>();
     if (!driver::ready(h))
     {
-      s.active.store(false);
+      s.active.store(false, std::memory_order_release);
       return status::busy;
     }
     if constexpr (mode == transfer_mode::dma)
@@ -856,8 +886,8 @@ template <peripheral_kind Kind> struct serial_engine
     if constexpr (mode == transfer_mode::polled)
     {
       const auto result = driver::template start<Config>(h, tx, rx, address, true, !combined);
-      s.result = result;
-      s.active.store(false);
+      s.result.store(result, std::memory_order_relaxed);
+      s.active.store(false, std::memory_order_release);
       return result;
     }
     else if constexpr (driver::callbacks)
@@ -868,9 +898,8 @@ template <peripheral_kind Kind> struct serial_engine
           s.active.store(false);
           return status::unsupported;
         }
-      s.complete.store(false);
-      s.stopping = false;
-      s.result = status::busy;
+      s.stopping.store(false, std::memory_order_relaxed);
+      s.result.store(status::busy, std::memory_order_relaxed);
       if constexpr (synchronous)
         s.notify = nullptr;
       else
@@ -916,17 +945,19 @@ template <peripheral_kind Kind> struct serial_engine
       if constexpr (!synchronous)
         return status::ok;
       const auto start = HAL_GetTick();
-      while (!s.complete.load(std::memory_order_acquire))
+      // Completion releases the slot. A failed stop publishes an error but retains ownership.
+      while (s.active.load(std::memory_order_acquire))
       {
-        if (s.result.load() != status::busy)
-          return s.result.load();
+        const auto current = s.result.load(std::memory_order_acquire);
+        if (current != status::busy)
+          return current;
         if (HAL_GetTick() - start >= timeout_for<Config>())
         {
           const auto stopped = cancel<Config>(status::timeout);
           return stopped == status::ok ? status::timeout : stopped;
         }
       }
-      return s.result;
+      return s.result.load(std::memory_order_relaxed);
     }
     else
     {
@@ -1010,33 +1041,40 @@ template <typename Driver> struct uart_engine
   using driver = Driver;
   using handle_type = typename driver::handle_type;
   using callback_type = void (*)(handle_type*);
-  /// @brief Stores the state of one configured transfer operation.
-  template <typename Config> struct operation
+  struct async_operation : serial_slot
   {
-    std::atomic<bool> active{false};
-    std::atomic<status> result{status::unsupported};
     bool stopping{};
     void (*notify)(status) noexcept {};
-    void (*receive)(status, std::span<std::uint8_t>) noexcept {};
-    std::span<std::uint8_t> buffer;
-    std::size_t position{};
     std::size_t generation{};
-    bool streaming{}, circular{}, pending_full{};
     callback_type previous{};
+  };
+  template <typename Slot> struct basic_context
+  {
+    Slot tx{}, rx{};
+    bool initialized{};
+    std::atomic<status> result{status::unsupported};
+  };
+  struct interrupt_context : basic_context<async_operation>
+  {
+    bool error_installed{}, aborting{}, streaming{};
+    callback_type error{};
+    // Only RX can own a receive-to-idle buffer or an event callback.
+    void (*receive)(status, std::span<std::uint8_t>) noexcept {};
+    std::span<std::uint8_t> buffer{};
     void (*event)(handle_type*, std::uint16_t){};
   };
-  /// @brief Stores the state associated with a configured UART transfer.
-  template <typename Config> struct context
+  struct dma_context : interrupt_context
   {
-    operation<Config> tx{}, rx{};
-    bool initialized{}, error_installed{}, aborting{};
-    std::atomic<status> result{status::unsupported};
-    callback_type error{};
+    std::size_t position{};
+    bool circular{}, pending_full{};
   };
   /// @brief Returns the stored state associated with the configuration.
   template <typename Config> static auto& state() noexcept
   {
-    static context<Config> value;
+    constexpr auto mode = configured_transfer_mode<Config>();
+    static std::conditional_t<mode == transfer_mode::polled, basic_context<serial_slot>,
+                              std::conditional_t<mode == transfer_mode::dma, dma_context, interrupt_context>>
+        value{};
     return value;
   }
   /// @brief Returns the state associated with the selected transfer direction.
@@ -1049,26 +1087,22 @@ template <typename Driver> struct uart_engine
   template <typename Config> static status initialize() noexcept
   {
     auto& s = state<Config>();
-    if (s.tx.active || s.rx.active)
+    if (s.tx.active.load(std::memory_order_acquire) || s.rx.active.load(std::memory_order_acquire))
       return status::busy;
     s.initialized = false;
     if constexpr (configured_transfer_mode<Config>() == transfer_mode::automatic ||
                   (!driver::callbacks && configured_transfer_mode<Config>() != transfer_mode::polled))
       return status::unsupported;
     auto result = driver::template initialize<Config>();
-    if (result != status::ok)
-    {
-      s.tx.result = s.rx.result = result;
-      s.result = result;
-      return result;
-    }
-    auto& h = driver::template handle<Config>();
     if constexpr (configured_transfer_mode<Config>() == transfer_mode::dma &&
-                  requires { Config::binding::configure_dma(h); })
-      result = microhal::detail::as_status([&] { return Config::binding::configure_dma(h); });
+                  requires { Config::binding::configure_dma(driver::template handle<Config>()); })
+      if (result == status::ok)
+        result = microhal::detail::as_status(
+            [] { return Config::binding::configure_dma(driver::template handle<Config>()); });
     s.initialized = result == status::ok;
-    s.tx.result = s.rx.result = result;
-    s.result = result;
+    s.tx.result.store(result, std::memory_order_relaxed);
+    s.rx.result.store(result, std::memory_order_relaxed);
+    s.result.store(result, std::memory_order_release);
     return result;
   }
   /// @brief Completes the current operation and updates its state.
@@ -1083,8 +1117,8 @@ template <typename Driver> struct uart_engine
       auto& h = driver::template handle<Config>();
       (tx ? driver::tx_callback(h) : driver::rx_callback(h)) = op.previous;
       if constexpr (driver::idle_supported)
-        if (!tx && op.streaming)
-          driver::event_callback(h) = op.event;
+        if (!tx && s.streaming)
+          driver::event_callback(h) = s.event;
       if (!(tx ? s.rx.active.load() : s.tx.active.load()))
       {
         driver::error_callback(h) = s.error;
@@ -1092,14 +1126,18 @@ template <typename Driver> struct uart_engine
       }
     }
     const auto notify = op.notify;
-    const auto receive = op.receive;
+    const auto receive = tx ? nullptr : s.receive;
     op.notify = nullptr;
-    op.receive = nullptr;
-    op.buffer = {};
-    op.result = result;
-    s.result = result;
+    if (!tx)
+    {
+      s.receive = nullptr;
+      s.buffer = {};
+      s.streaming = false;
+    }
+    op.result.store(result, std::memory_order_release);
+    s.result.store(result, std::memory_order_release);
     op.stopping = false;
-    op.active = false;
+    op.active.store(false, std::memory_order_release);
     if (receive != nullptr)
       receive(result, result == status::ok ? bytes : std::span<std::uint8_t>{});
     else if (notify != nullptr)
@@ -1111,17 +1149,29 @@ template <typename Driver> struct uart_engine
     auto& op = direction<Config>(tx);
     if (!op.active)
       return status::ok;
-    op.stopping = true;
-    state<Config>().aborting = true;
+    constexpr bool polled = configured_transfer_mode<Config>() == transfer_mode::polled;
+    if constexpr (!polled)
+    {
+      op.stopping = true;
+      state<Config>().aborting = true;
+    }
     const auto stopped = driver::stop_direction(driver::template handle<Config>(), tx);
-    state<Config>().aborting = false;
+    if constexpr (!polled)
+      state<Config>().aborting = false;
     if (stopped != status::ok)
     {
       op.result = stopped;
       state<Config>().result = stopped;
       return stopped;
     }
-    finish<Config>(tx, reason);
+    if constexpr (polled)
+    {
+      op.result.store(reason, std::memory_order_relaxed);
+      state<Config>().result.store(reason, std::memory_order_relaxed);
+      op.active.store(false, std::memory_order_release);
+    }
+    else
+      finish<Config>(tx, reason);
     return status::ok;
   }
   /// @brief Handles completion of a transmit operation.
@@ -1133,7 +1183,7 @@ template <typename Driver> struct uart_engine
   /// @brief Handles completion of a receive operation.
   template <typename Config> static void rx_completed(handle_type* h) noexcept
   {
-    if (h == &driver::template handle<Config>() && !state<Config>().rx.stopping && !state<Config>().rx.streaming)
+    if (h == &driver::template handle<Config>() && !state<Config>().rx.stopping && !state<Config>().streaming)
       finish<Config>(false, status::ok);
   }
   /// @brief Handles failure of the active transfer.
@@ -1164,21 +1214,24 @@ template <typename Driver> struct uart_engine
   /// @brief Handles a backend event for the active operation.
   template <typename Config> static void event(handle_type* h, std::uint16_t position) noexcept
   {
-    auto& op = state<Config>().rx;
-    if (h != &driver::template handle<Config>() || !op.active || op.stopping || !op.streaming ||
-        position > op.buffer.size())
+    auto& s = state<Config>();
+    if (h != &driver::template handle<Config>() || !s.rx.active || s.rx.stopping || !s.streaming ||
+        position > s.buffer.size())
       return;
-    if (!op.circular)
+    if constexpr (configured_transfer_mode<Config>() == transfer_mode::dma)
     {
+      if (s.circular)
+        return circular_event<Config>(h, position);
       // DMA half-transfer is progress, not the end of a finite receive.
-      if constexpr (configured_transfer_mode<Config>() == transfer_mode::dma)
-        if (!driver::direction_ready(*h, false))
-          return;
-      finish<Config>(false, status::ok, op.buffer.first(position));
-      return;
+      if (!driver::direction_ready(*h, false))
+        return;
     }
-    const auto end = static_cast<std::size_t>(position);
-    const auto generation = op.generation;
+    finish<Config>(false, status::ok, s.buffer.first(position));
+  }
+  template <typename Config> static void circular_event(handle_type* h, std::size_t end) noexcept
+  {
+    auto& op = state<Config>();
+    const auto generation = op.rx.generation;
     bool half = false;
     bool full = false;
     if constexpr (requires {
@@ -1211,7 +1264,7 @@ template <typename Driver> struct uart_engine
     if (end < previous)
     {
       deliver(previous, op.buffer.size());
-      if (!op.active || op.stopping || op.generation != generation)
+      if (!op.rx.active || op.rx.stopping || op.rx.generation != generation)
         return;
       deliver(0U, end);
     }
@@ -1257,12 +1310,12 @@ template <typename Driver> struct uart_engine
     auto& op = direction<Config>(transmit);
     if (!s.initialized)
       return status::unsupported;
-    if (!serial_claim(op.active))
+    if (!serial_claim<Config>(op.active))
       return status::busy;
     auto& h = driver::template handle<Config>();
     if (!driver::direction_ready(h, transmit))
     {
-      op.active = false;
+      op.active.store(false, std::memory_order_release);
       return status::busy;
     }
     if constexpr (mode == transfer_mode::dma)
@@ -1282,18 +1335,18 @@ template <typename Driver> struct uart_engine
     if constexpr (mode == transfer_mode::polled)
     {
       const auto result = driver::template start<Config>(h, tx, rx, 0, true, true);
-      op.result = result;
-      s.result = result;
-      op.active = false;
+      // No completion ISR in polled mode: publish both status values with the slot release.
+      op.result.store(result, std::memory_order_relaxed);
+      s.result.store(result, std::memory_order_relaxed);
+      op.active.store(false, std::memory_order_release);
       return result;
     }
     else if constexpr (driver::callbacks)
     {
-      op.result = status::busy;
-      s.result = status::busy;
+      op.result.store(status::busy, std::memory_order_relaxed);
+      s.result.store(status::busy, std::memory_order_relaxed);
       ++op.generation;
-      op.stopping = op.streaming = op.circular = false;
-      op.receive = nullptr;
+      op.stopping = false;
       if constexpr (sync)
         op.notify = nullptr;
       else
@@ -1312,17 +1365,18 @@ template <typename Driver> struct uart_engine
       if constexpr (!sync)
         return status::ok;
       const auto start = HAL_GetTick();
-      while (op.active)
+      while (op.active.load(std::memory_order_acquire))
       {
-        if (op.result != status::busy)
-          return op.result;
+        const auto current = op.result.load(std::memory_order_acquire);
+        if (current != status::busy)
+          return current;
         if (HAL_GetTick() - start >= timeout_for<Config>())
         {
           const auto stopped = cancel<Config>(transmit, status::timeout);
           return stopped == status::ok ? status::timeout : stopped;
         }
       }
-      return op.result;
+      return op.result.load(std::memory_order_relaxed);
     }
     op.active = false;
     return status::unsupported;
@@ -1345,7 +1399,7 @@ template <typename Driver> struct uart_engine
       auto& op = s.rx;
       if (!s.initialized)
         return status::unsupported;
-      if (!serial_claim(op.active))
+      if (!serial_claim<Config>(op.active))
         return status::busy;
       auto& h = driver::template handle<Config>();
       if (!driver::direction_ready(h, false))
@@ -1359,24 +1413,27 @@ template <typename Driver> struct uart_engine
           op.active = false;
           return status::unsupported;
         }
-      op.result = status::busy;
-      s.result = status::busy;
+      op.result.store(status::busy, std::memory_order_relaxed);
+      s.result.store(status::busy, std::memory_order_relaxed);
       ++op.generation;
       op.stopping = false;
-      op.streaming = true;
-      op.circular = Circular;
-      op.pending_full = false;
-      op.buffer = buffer;
-      op.position = 0;
+      s.streaming = true;
+      if constexpr (mode == transfer_mode::dma)
+      {
+        s.circular = Circular;
+        s.pending_full = false;
+        s.position = 0;
+      }
+      s.buffer = buffer;
       op.notify = nullptr;
-      op.receive = [](status result, std::span<std::uint8_t> bytes) noexcept { Handler(result, bytes); };
+      s.receive = [](status result, std::span<std::uint8_t> bytes) noexcept { Handler(result, bytes); };
       install<Config>(false);
-      op.event = driver::event_callback(h);
+      s.event = driver::event_callback(h);
       driver::event_callback(h) = event<Config>;
       const auto result = driver::template start_idle<Config>(h, buffer);
       if (result != status::ok)
       {
-        op.receive = nullptr;
+        s.receive = nullptr;
         if (result == status::unsupported || result == status::busy || result == status::invalid_argument)
           finish<Config>(false, result);
         else
@@ -1426,24 +1483,27 @@ template <typename Driver> struct uart_engine
   /// @brief Queries the current or most recently completed transmit status.
   template <typename Config> static status tx_status() noexcept
   {
-    return state<Config>().tx.result;
+    return state<Config>().tx.result.load(std::memory_order_acquire);
   }
   /// @brief Queries the current or most recently completed receive status.
   template <typename Config> static status rx_status() noexcept
   {
-    return state<Config>().rx.result;
+    return state<Config>().rx.result.load(std::memory_order_acquire);
   }
   /// @brief Queries the current or most recently completed transfer status.
   template <typename Config> static status transfer_status() noexcept
   {
     auto& s = state<Config>();
-    if (s.tx.active && s.tx.result != status::busy)
-      return s.tx.result;
-    if (s.rx.active && s.rx.result != status::busy)
-      return s.rx.result;
-    if (s.tx.active || s.rx.active)
-      return status::busy;
-    return s.result;
+    const bool tx_active = s.tx.active.load(std::memory_order_acquire);
+    if (tx_active)
+    {
+      const auto result = tx_status<Config>();
+      if (result != status::busy)
+        return result;
+    }
+    if (s.rx.active.load(std::memory_order_acquire))
+      return rx_status<Config>();
+    return tx_active ? status::busy : s.result.load(std::memory_order_acquire);
   }
   /// @brief Handles the interrupt for the UART peripheral.
   template <typename Config> static status handle_interrupt() noexcept

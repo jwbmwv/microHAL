@@ -49,6 +49,10 @@ struct tim2_clock_binding final
 using slow_pwm_cfg =
     microhal::pwm::pwm_config<2U, 1U, 1U, microhal::pwm_polarity::active_high, false, tim2_clock_binding>;
 static_assert(slow_pwm_cfg::period == 84'000'000U);
+static_assert(microhal::backends::stm32::pwm_compare_value(65'535U, 333U) == 21'823U);
+static_assert(microhal::backends::stm32::pwm_compare_value(4'294'966U, 1'000U) == 4'294'967U);
+static_assert(microhal::backends::stm32::pwm_compare_value(4'294'967U, 1'000U) == 4'294'968U);
+static_assert(microhal::backends::stm32::pwm_compare_value(4'294'999U, 999U) == 4'290'705U);
 static_assert(microhal::backends::stm32::pwm_compare_value(slow_pwm_cfg::period - 1U, 500U) == 42'000'000U);
 static_assert(microhal::backends::stm32::pwm_compare_value(0xFFFF'FFFFU, 250U) == 0x4000'0000U);
 static_assert(microhal::backends::stm32::pwm_compare_value(0xFFFF'FFFFU, 1'000U) == 0xFFFF'FFFFU);
