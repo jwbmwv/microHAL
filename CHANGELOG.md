@@ -135,7 +135,11 @@ is the tree existing users of the repository are on.
 - STM32 PWM no longer wraps 100% duty to 0% at the default `period_max`. The default is now 65 535
   ticks, and 16-bit timers saturate the compare value at `UINT16_MAX`.
 - STM32 LL PWM `start()` sets `BDTR.MOE` on advanced timers, and `stop()` disables the counter (and MOE)
-  only after the last channel is disabled.
+  only after the last channel is disabled. A host register-fake test (`stm32_pwm_backend`, Linux only)
+  covers both the LL and HAL PWM backends: 32-bit compare values, 16-bit full-duty saturation, `MOE`, and
+  a shared counter that keeps running while another channel (or a complementary output) is enabled.
+- Zephyr UART interrupt-driven RX ignores the result of `uart_irq_update()`, which returns `void` from
+  Zephyr 4.5 onward and `int` in earlier releases, so the backend builds against both.
 - STM32 LL IWDG starts the watchdog before waiting for the prescaler and reload registers, disables the
   window on window-capable parts, reloads the counter, and returns `status::timeout` if the registers
   never update. STM32 HAL IWDG disables the window instead of leaving it at zero.

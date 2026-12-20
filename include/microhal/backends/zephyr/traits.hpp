@@ -955,8 +955,9 @@ struct uart_api final
   template <typename Config, auto Handler> static void async_rx_isr(const struct device* dev, void*) noexcept
   {
     using state = async_rx_state<Config>;
-    if (uart_irq_update(dev) <= 0)
-      return;
+    // Zephyr 4.5 changed uart_irq_update() to return void; older releases return int. An unimplemented API makes
+    // uart_irq_rx_ready() report <= 0 as well, so its result is not needed.
+    (void)uart_irq_update(dev);
     while (uart_irq_rx_ready(dev) > 0)
     {
       if (atomic_get(&state::active) != 2)
