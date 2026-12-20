@@ -47,7 +47,7 @@ jobs:
         run: ./scripts/clone_vendor_support.sh
 
       - name: Install Arm GNU toolchain
-        run: sudo apt-get update && sudo apt-get install --yes gcc-arm-none-eabi binutils-arm-none-eabi
+        run: bash ./scripts/ci_apt_install.sh gcc-arm-none-eabi binutils-arm-none-eabi
 
       - name: Compile vendor smoke target and check F407 code generation on F4
         env:

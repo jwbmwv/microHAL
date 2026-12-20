@@ -42,7 +42,7 @@ jobs:
         run: bash ./scripts/check_release_metadata.sh "${TAG}"
 
       - name: Install toolchain
-        run: sudo apt-get update && sudo apt-get install --yes g++-13 cmake ninja-build
+        run: bash ./scripts/ci_apt_install.sh g++-13 cmake ninja-build
 
       - name: Configure
         env:

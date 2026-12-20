@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install toolchain
-        run: sudo apt-get update && sudo apt-get install --yes ${{ matrix.package }} cmake ninja-build
+        run: bash ./scripts/ci_apt_install.sh ${{ matrix.package }} cmake ninja-build
 
       - name: Configure
         env:
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install toolchain
-        run: sudo apt-get update && sudo apt-get install --yes cmake ninja-build
+        run: bash ./scripts/ci_apt_install.sh cmake ninja-build
 
       # Compiling exactly one backend is the configuration real firmware uses. It also catches
       # headers that only compile because some other backend happened to be included first.
@@ -127,7 +127,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install Arm GNU toolchain
-        run: sudo apt-get update && sudo apt-get install --yes gcc-arm-none-eabi
+        run: bash ./scripts/ci_apt_install.sh gcc-arm-none-eabi
 
       # microHAL claims to be usable without a hosted C++ runtime. The backend-agnostic test source
       # pulls in the whole core surface plus every peripheral facade, so compiling it with
@@ -150,7 +150,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install toolchains
-        run: sudo apt-get update && sudo apt-get install --yes g++ gcc-arm-none-eabi binutils-arm-none-eabi
+        run: bash ./scripts/ci_apt_install.sh g++ gcc-arm-none-eabi binutils-arm-none-eabi
 
       # Compare normalized synthetic UART disassembly. The STM32F4 vendor job checks real call sites.
       - name: Compare generated code
@@ -167,7 +167,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - {name: Install clang-format, run: "sudo apt-get update && sudo apt-get install --yes clang-format-18"}
+      - {name: Install clang-format, run: "bash ./scripts/ci_apt_install.sh clang-format-18"}
 
       - name: Check formatting
         run: |
@@ -186,8 +186,7 @@ jobs:
       - name: Download pinned PlantUML
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install --yes default-jre-headless graphviz librsvg2-bin fonts-dejavu-core curl
+          bash ./scripts/ci_apt_install.sh default-jre-headless graphviz librsvg2-bin fonts-dejavu-core curl
           mkdir -p .tools
           curl -fsSL -o .tools/plantuml.jar \
             "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
@@ -204,7 +203,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install clang-tidy
-        run: sudo apt-get update && sudo apt-get install --yes clang-tidy cmake ninja-build
+        run: bash ./scripts/ci_apt_install.sh clang-tidy cmake ninja-build
 
       - name: Configure with a compilation database
         run: cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -225,8 +224,7 @@ jobs:
 
       - name: Install Arm GNU toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+          bash ./scripts/ci_apt_install.sh cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
 
       - name: Validate Nordic native drivers
         env:
@@ -242,8 +240,7 @@ jobs:
 
       - name: Install toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+          bash ./scripts/ci_apt_install.sh cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
 
       - name: Configure Nordic vendor validation preset
         env:
@@ -276,7 +273,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install --yes cmake
+        run: bash ./scripts/ci_apt_install.sh cmake
 
       - name: Configure NuttX vendor validation preset
         env:
