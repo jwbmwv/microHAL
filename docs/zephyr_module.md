@@ -1,6 +1,6 @@
 # microHAL Zephyr Module
 
-microHAL can now be consumed as a Zephyr module in the same style as micrOSAL.
+microHAL can be used as a Zephyr module in the same style as micrOSAL.
 The module entry points are:
 
 - `zephyr/module.yml`

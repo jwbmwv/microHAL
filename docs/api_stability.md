@@ -3,7 +3,7 @@
 microHAL follows [Semantic Versioning 2.0.0](https://semver.org/). This document defines what the
 version number promises, which surfaces it covers, and how breaking changes are introduced.
 
-Releases `0.x` carry no compatibility promise. The promise below starts with `1.0.0`.
+`v1.0.0` is the initial release of microHAL.
 
 ## Source compatibility, not binary compatibility
 
@@ -44,8 +44,7 @@ Breaking one of these requires a new major version.
 - `backend_traits<B>` specialisations and the raw per-peripheral backend API structs reached through
   `*_api_t<B>`. These are the contract between a facade and a backend. In-tree users are the facades;
   out-of-tree backends (`backend_kind::custom`) depend on them directly.
-- Changes are listed under **Backend interface** in the [CHANGELOG](../CHANGELOG.md). Out-of-tree
-  backends should pin a minor version.
+- Out-of-tree backends should pin a minor version.
 
 ### Tier 3 — not covered
 
@@ -65,11 +64,11 @@ Breaking one of these requires a new major version.
 | New backend or new capability on an existing backend | MINOR |
 | New `status` enumerator | MINOR (see below) |
 | New `[[deprecated]]` marking | MINOR |
-| Correction of a capability claim that was never backed by a working code path | PATCH or MINOR, recorded under **Fixed** |
+| Correction of a capability claim not backed by a working code path | PATCH or MINOR |
 | Removing or changing a Tier 1 name, signature, default, or documented behaviour | MAJOR |
 | Removing a capability a backend implemented and validated | MAJOR |
 | Raising the minimum language standard above C++20 or the minimum CMake above 3.24 | MAJOR |
-| Changing a Tier 2 interface | MINOR, recorded under **Backend interface** |
+| Changing a Tier 2 interface | MINOR |
 
 `status` may gain enumerators in a minor release. Code that switches over `status` must keep a
 default branch. The `microhal_status_t` enum in the C-shim examples is kept in lockstep with
@@ -82,7 +81,7 @@ not change the C++20 API or runtime behaviour.
 
 1. A feature is deprecated with `[[deprecated("reason and replacement")]]` where the language allows
    it, and always with a `@deprecated` Doxygen tag, in a minor release.
-2. The deprecation is listed in the CHANGELOG with the replacement and the planned removal version.
+2. The API documentation identifies the replacement and the planned removal version.
 3. A deprecated feature keeps working, with unchanged behaviour, for the rest of the major series
    and is removed no earlier than the next major version.
 
@@ -104,7 +103,7 @@ These are part of the stable surface, with the limits stated here.
   requires `binding::base_address`; CAN additionally requires `binding::clock_hz`, and PWM requires
   `binding::timer_clock_hz`.
 - `pwm_config`, `can_config`, `timer_config` and `watchdog_config` accept an optional trailing
-  binding type. Existing template argument lists remain valid.
+  binding type.
 - The `automatic` serial transfer mode and the legacy `automatic` I2S adapter. Prefer an explicit
   `polled`, `interrupt` or `dma` mode.
 - Bool-returning raw backend entry points. The facades convert them to `status`
@@ -155,5 +154,5 @@ those above are not exercised in CI.
   at least `1.0` (`SameMajorVersion`).
 - `microhal/version.hpp` exposes `MICROHAL_VERSION_MAJOR`, `MICROHAL_VERSION_MINOR`,
   `MICROHAL_VERSION_PATCH` and `MICROHAL_VERSION_STRING` for code that must branch on the version.
-- Releases are tagged `vMAJOR.MINOR.PATCH`. The tag must match `VERSION` and have a matching
-  CHANGELOG section; the release workflow enforces both.
+- Releases are tagged `vMAJOR.MINOR.PATCH`. The release workflow verifies that the tag matches
+  `VERSION` and `microhal/version.hpp` and points to a commit on `main`.

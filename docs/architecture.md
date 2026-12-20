@@ -10,7 +10,7 @@
 Optional newer-standard features must provide a material benefit and preserve the C++20 API
 and runtime behavior. Feature-test macros, rather than language-version checks alone, gate
 these additions. I2C/SPI clock validation uses C++26 generated assertion messages when available
-to include the requested frequency and backend maximum, with the original fixed messages otherwise.
+to include the requested frequency and backend maximum, with fixed messages otherwise.
 
 ## Diagram Set
 
@@ -222,7 +222,7 @@ to branch on.
 
 - Resource binding is a first-class integration concern across all backends, not just Zephyr.
 - Applications are expected to own a board directory outside the microHAL library tree that names concrete resources such as `status_led`, `console_uart`, `sensor_i2c`, `motor_pwm`, and `log_flash`.
-- Public configs may continue to use legacy numeric locators such as `instance_index`, `port_index`, `pin_index`, `timer_index`, and `channel`, but new integrations should prefer a nested `binding` type.
+- Public configs may use numeric locators such as `instance_index`, `port_index`, `pin_index`, `timer_index`, and `channel`, but board integrations should prefer a nested `binding` type.
 - The `binding` type carries backend-specific resource identity while the config keeps transport and policy choices such as baud rate, transfer mode, polarity, IRQ use, DMA intent, or sample rate.
 - The currently implemented Zephyr convention is: GPIO bindings expose `binding::spec` as a `gpio_dt_spec`, device-backed peripherals expose `binding::device` (resolved with `DEVICE_DT_GET()` in board code), and SPI bindings additionally expose `binding::spi_config`.
 - The currently implemented STM32 and Kinetis convention is: register-backed peripherals expose `binding::base_address`, while GPIO bindings expose `binding::port_index`, `binding::pin_index`, and backend-specific routing data such as `binding::alternate_function` or `binding::mux`.
@@ -324,10 +324,9 @@ away `const`, which keeps the unsafe operation reviewable.
 
 ### Timeouts are configuration, not policy baked into the backend
 
-Blocking transfers previously used a hardcoded 1000 ms. `timeout_for<Config>()` reads
-`Config::timeout_ms` when the configuration provides one and otherwise falls back to
-`default_timeout_ms`, so `uart::port_config`, `i2c::master_config`, and `spi::master_config` can set
-their own deadline without breaking configurations written before the field existed.
+For blocking transfers, `timeout_for<Config>()` reads `Config::timeout_ms` when provided and
+otherwise uses `default_timeout_ms` (1000 ms). `uart::port_config`, `i2c::master_config`, and
+`spi::master_config` can each set their own deadline.
 
 ### Branch Prediction Hints
 Some backend paths use `[[likely]]` and `[[unlikely]]` to provide compiler branch-probability hints:

@@ -70,8 +70,8 @@ runs in CTest). Operations a backend does not implement return `unsupported` ins
   `automatic` mode without a binding.
 - STM32 LL flash forwards to the STM32 HAL flash backend when `MICROHAL_ENABLE_STM32_HAL` is set
   and reports `unsupported` otherwise (the LL driver set has no flash-programming API).
-- Flash is blocking-only on every backend. `non_blocking`, `isr` and `dma` are not advertised (STM32 and
-  Zephyr no longer claim them), and `flash_config<..., EnableDma = true>` is rejected at compile time.
+- Flash is blocking-only on every backend. `non_blocking`, `isr` and `dma` are not advertised,
+  and `flash_config<..., EnableDma = true>` is rejected at compile time.
   The `EnableDma`/`EnableInterrupts` template parameters are reserved for a future non-blocking flash API.
 - No backend currently advertises UART `autobaud`; `arm_autobaud`/`apply_autobaud` return `unsupported`
   everywhere, and the generic `autobaud_helper` is therefore not instantiable.
@@ -83,7 +83,7 @@ runs in CTest). Operations a backend does not implement return `unsupported` ins
   interrupt and SD erase operations return `unsupported`. The legacy raw-backend fallbacks in
   `backend_selector.hpp` also return `unsupported`.
 
-STM32 HAL Ethernet and SD/MMC now route to real HAL calls and should be instantiated through binding-backed configs so board code can provide the concrete MAC and host resources. NuttX Ethernet uses raw packet sockets only when `CONFIG_NET_PKT` and Ethernet support are enabled. NuttX SD/MMC and Nordic flash support are likewise configuration/target-gated.
+STM32 HAL Ethernet and SD/MMC use HAL calls and should be instantiated through binding-backed configs so board code can provide the concrete MAC and host resources. NuttX Ethernet uses raw packet sockets only when `CONFIG_NET_PKT` and Ethernet support are enabled. NuttX SD/MMC and Nordic flash support are likewise configuration/target-gated.
 
 STM32 LL QSPI and SD/MMC route through Cube HAL module APIs when the corresponding HAL modules are enabled in the Cube configuration (`HAL_QSPI_MODULE_ENABLED` / `HAL_SD_MODULE_ENABLED`) and the MCU family exposes those peripherals.
 
@@ -116,7 +116,7 @@ facade concept. Generic Zephyr/NuttX SD block APIs do not expose native block er
 I2C, SPI, UART, and I2S additionally expose
 `transfer_modes.{polled,interrupt,dma}` and `transfer_modes.supports(mode)`.
 These describe explicit selectable execution engines, not merely silicon DMA
-availability. `automatic` preserves existing configurations on every backend.
+availability. `automatic` is the default on every backend.
 STM32 HAL implements polling, interrupt and DMA engines with matching enabled
 HAL modules; interrupt/DMA additionally require callback registration and board
 IRQ/DMA resources. LL UART/SPI/I2C explicit modes use independent native engines.

@@ -268,7 +268,7 @@ checks, not cycle measurements or hardware tests.
 | `include/microhal/<peripheral>/` | Public facades and configuration types |
 | `examples/` | Contractual usage examples, compiled by the default build |
 | `tests/` | Compile-time and runtime test suites |
-| `docs/` | Architecture, capability matrix, vendor migration and validation, Zephyr module |
+| `docs/` | Architecture, capability matrix, backend integration and validation, Zephyr module |
 | `scripts/` | Vendor mirror fetch, cross-compile validation, zero-overhead check |
 | `.github/workflows/` | CI: host build, single-backend matrix, freestanding, overhead, lint |
 
@@ -276,9 +276,8 @@ checks, not cycle measurements or hardware tests.
 
 - [Architecture](docs/architecture.md) — layering, tag dispatch, error model, concurrency contract
 - [API stability and versioning](docs/api_stability.md) — SemVer policy, stable surface, deprecation rules
-- [Changelog](CHANGELOG.md) — what changed in each release
 - [Capability matrix](docs/capability_matrix.md) — what each backend actually implements
-- [Vendor migration](docs/vendor_migration.md) — moving existing vendor-HAL code onto microHAL
+- [Adding a vendor backend](docs/vendor_migration.md) — backend tags, traits and capability requirements
 - [Vendor validation](docs/vendor_validation.md) — building against real SDK headers
 - [Backend SDK requirements](docs/backend_sdk_requirements.md) — per-backend SDK, include, and binding contract
 - [Zephyr module](docs/zephyr_module.md) — using microHAL inside a Zephyr workspace
@@ -311,8 +310,8 @@ own part, and report results so this table can be updated.
 
 Worth knowing before you adopt it:
 
-- **Backend coverage is uneven.** STM32Cube HAL is still the most complete backend. Kinetis now uses
-  SDK-discovery-based compilation across broader Kinetis/i.MX RT families, but runtime coverage still
+- **Backend coverage is uneven.** STM32Cube HAL is the most complete backend. Kinetis uses
+  SDK-discovery-based compilation across Kinetis/i.MX RT families, but runtime coverage
   depends on which MCUXpresso peripheral modules are available for your selected part. Nordic nrfx
   coverage is also hardware/SDK-gated across nRF52840, nRF5340-app, nRF54L15-app and
   nRF54H20-app. See the [Nordic integration contract](docs/backend_sdk_requirements.md#nordic-board-integration)
@@ -325,8 +324,6 @@ Worth knowing before you adopt it:
 - **The C API is example-level.** `examples/*_c_shim.*` show the pattern — including a
   `microhal_status_t` enum kept in lockstep with `microhal::status` by `static_assert` — but they
   are not an installed, supported C library.
-- **Only the backends listed in `backend_kind` exist.** There is no Renesas RA or TI SimpleLink
-  backend; those placeholder enumerators and tags were removed before 1.0.
 
 ## License
 

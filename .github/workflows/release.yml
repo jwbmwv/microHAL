@@ -1,7 +1,7 @@
 name: Release
 
-# Publishes a GitHub release when a vMAJOR.MINOR.PATCH tag is pushed. The tag must match the VERSION file,
-# include/microhal/version.hpp and a dated CHANGELOG.md section, and must point at a commit on main.
+# Publishes a GitHub release when a vMAJOR.MINOR.PATCH tag is pushed. The tag must match VERSION
+# and include/microhal/version.hpp and point at a commit on main.
 on:
   push:
     tags:
@@ -36,7 +36,7 @@ jobs:
             exit 1
           fi
 
-      - name: Check tag, VERSION, version header and CHANGELOG agree
+      - name: Check that the tag, VERSION and version header agree
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: bash ./scripts/check_release_metadata.sh "${TAG}"
@@ -64,18 +64,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.ref }}
-
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          bash ./scripts/check_release_metadata.sh "${TAG}" "${RUNNER_TEMP}/release-notes.md"
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --title "microHAL ${TAG#v}" \
-            --notes-file "${RUNNER_TEMP}/release-notes.md"
+            --notes "See the [README](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${TAG}/README.md) for setup and supported backends."

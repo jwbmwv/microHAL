@@ -150,9 +150,8 @@ namespace detail
 
 /**
  * @brief Normalises a backend call into a @ref status.
- * @details Backends predate this vocabulary and variously return `void` (operation cannot fail),
- *          `bool` (success flag), or @ref status. Centralising the conversion here keeps the
- *          facades uniform without forcing a lockstep rewrite of every backend.
+ * @details Backends return `void` (operation cannot fail), `bool` (success flag), or @ref status.
+ *          Centralising the conversion here keeps the facades uniform.
  */
 template <typename Fn> [[nodiscard]] constexpr status as_status(Fn&& fn) noexcept
 {

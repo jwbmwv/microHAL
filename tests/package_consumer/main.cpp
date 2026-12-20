@@ -26,7 +26,7 @@ static_assert(__cplusplus > 202302L, "microHAL must preserve the consumer's C++2
 
 namespace
 {
-// microHAL no longer exports a backend count, so derive it from the selection the consumer actually sees.
+// Derive the backend count from the selection the consumer actually sees.
 constexpr std::size_t enabled_backend_count =
     static_cast<std::size_t>(MICROHAL_ENABLE_STM32_HAL) + static_cast<std::size_t>(MICROHAL_ENABLE_STM32_LL) +
     static_cast<std::size_t>(MICROHAL_ENABLE_KINETIS_ESPRESSO) + static_cast<std::size_t>(MICROHAL_ENABLE_ZEPHYR) +

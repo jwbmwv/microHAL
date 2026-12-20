@@ -109,7 +109,7 @@ inline constexpr std::uint32_t default_timeout_ms = 1000U;
 /**
  * @brief Blocking-transfer timeout for @p Config.
  * @details Timeout is application policy, so it is read from the configuration type when present.
- *          Configurations predating `timeout_ms` fall back to @ref default_timeout_ms.
+ *          Configurations without `timeout_ms` use @ref default_timeout_ms.
  */
 template <typename Config> [[nodiscard]] consteval std::uint32_t timeout_for() noexcept
 {

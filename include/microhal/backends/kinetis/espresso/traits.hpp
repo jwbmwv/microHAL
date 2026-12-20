@@ -139,13 +139,9 @@
 /**
  * @def MICROHAL_KINETIS_SDK_PRESENT
  * @brief True only when an NXP MCUXpresso SDK is actually being compiled against.
- * @details The GPIO helpers below used to be guarded by `#if defined(GPIOA)`, but `GPIOA` is a
- *          generic name that ST's CMSIS headers also define. In a mixed translation unit — an
- *          STM32 vendor-validation build that still compiles every backend — that guard fired
- *          against STM32 headers and the Kinetis code failed to parse on types such as
- *          `GPIO_Type` and `PORT_Type` that only NXP defines. Keying off MCUXpresso SDK header
- *          discovery (`fsl_common.h`) keeps the guard accurate across a wider range of Kinetis
- *          and i.MX RT family part macros.
+ * @details ST's CMSIS headers also define `GPIOA`, so that macro alone cannot identify an NXP
+ *          target. Checking for `fsl_common.h` keeps the GPIO helpers from referencing NXP types
+ *          such as `GPIO_Type` and `PORT_Type` in builds without the MCUXpresso SDK.
  */
 #define MICROHAL_KINETIS_SDK_DETECTED MICROHAL_KINETIS_SDK_PRESENT
 

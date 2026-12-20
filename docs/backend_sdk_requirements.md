@@ -16,7 +16,7 @@ This document defines what each microHAL backend needs from its vendor SDK or en
 
 ## Kinetis/MCUXpresso Family Coverage Model
 
-Kinetis backend support is now keyed to **SDK availability** instead of a short hardcoded CPU allowlist:
+Kinetis backend support depends on **SDK availability**:
 
 - If `fsl_common.h` is visible, `MICROHAL_KINETIS_SDK_PRESENT=1`.
 - Optional peripheral support is enabled by the presence of the relevant SDK headers (`fsl_i2c.h`, `fsl_lpi2c.h`, `fsl_ftm.h`, `fsl_pit.h`, etc.) and SoC symbols.
@@ -32,15 +32,14 @@ What this means in practice:
 ### Explicit serial transfer modes
 
 I2C, SPI, UART, and I2S configurations accept a final `microhal::transfer_mode`
-parameter: `automatic` (the backward-compatible default), `polled`, `interrupt`, or
+parameter: `automatic` (the default), `polled`, `interrupt`, or
 `dma`. Custom binding-backed configurations expose `transfer_mode_value` with the
-same enum. Explicit selection takes precedence over the older DMA/interrupt
+same enum. Explicit selection takes precedence over the DMA/interrupt
 request flags. Query `backend_traits<Backend>::<peripheral>_capability().transfer_modes`
-to check the actual implemented engines; the older `dma`/`isr` booleans alone do
+to check the implemented engines; the `dma`/`isr` booleans alone do
 not identify how a blocking call transfers data. Explicit modes are currently
 implemented for STM32 HAL/LL and supported MCUXpresso modules. Other backends
-retain their existing `automatic` paths, rather than claiming modes they cannot
-select.
+use `automatic`.
 
 Blocking calls in interrupt/DMA mode start the selected engine and wait for its
 completion, bounded by `Config::timeout_ms` (1000 ms when absent). They need live
