@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "microhal/backends/stm32/pwm_timing.hpp"
 #include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/core/backend_config.hpp"
 #include <array>
@@ -3059,7 +3060,7 @@ struct pwm_api final
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
     const std::uint32_t period = LL_TIM_GetAutoReload(instance);
-    const std::uint32_t compare_value = ((period + 1U) * duty_permille) / 1000U;
+    const std::uint32_t compare_value = ::microhal::backends::stm32::pwm_compare_value(period, duty_permille);
     if constexpr (Config::channel == 1U)
       LL_TIM_OC_SetCompareCH1(instance, compare_value);
     else if constexpr (Config::channel == 2U)

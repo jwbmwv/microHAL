@@ -96,6 +96,7 @@
 #endif
 
 #include "microhal/backends/stm32/adc_registers.hpp"
+#include "microhal/backends/stm32/pwm_timing.hpp"
 #include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/core/traits.hpp"
 
@@ -3190,28 +3191,41 @@ struct can_api final
 #if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
   template <typename Config> static consteval can_bit_timing initial_timing() noexcept
   {
+    can_bit_timing best{};
     if constexpr (requires { Config::binding::clock_hz; })
     {
       constexpr std::uint64_t clock_hz = Config::binding::clock_hz;
-      constexpr std::uint32_t baudrate = Config::baudrate;
-      for (std::uint32_t total_quanta = 16U; total_quanta >= 8U; --total_quanta)
+      constexpr std::uint64_t baudrate = Config::baudrate;
+      // BS1 must fit both propagation and phase 1, so the shortest representable bit is 1 + 2 + 1 quanta.
+      std::uint32_t best_error = 0U;
+      std::uint32_t best_quanta = 0U;
+      for (std::uint32_t total_quanta = 25U; total_quanta >= 4U; --total_quanta)
       {
-        const std::uint64_t divisor = static_cast<std::uint64_t>(baudrate) * total_quanta;
+        const std::uint64_t divisor = baudrate * total_quanta;
         if ((divisor == 0U) || (clock_hz % divisor != 0U))
           continue;
         const std::uint64_t prescaler = clock_hz / divisor;
         if ((prescaler == 0U) || (prescaler > 1'024U))
           continue;
-        const std::uint32_t phase2 = (total_quanta + 7U) / 8U;
-        const std::uint32_t phase1 = total_quanta - 2U - phase2;
-        if ((phase1 <= 16U) && (phase2 <= 8U))
+        for (std::uint32_t phase2 = 1U; (phase2 <= 8U) && (phase2 + 3U <= total_quanta); ++phase2)
         {
-          return {static_cast<std::uint16_t>(prescaler), 1U, 1U, static_cast<std::uint8_t>(phase1),
-                  static_cast<std::uint8_t>(phase2)};
+          const std::uint32_t bs1 = total_quanta - 1U - phase2;
+          if (bs1 > 16U)
+            continue;
+          // At an 87.5% sample point BS2 is 1/8 of the bit. Compare relative errors, keeping more quanta on ties.
+          const auto scaled_bs2 = 8U * phase2;
+          const auto error = scaled_bs2 > total_quanta ? scaled_bs2 - total_quanta : total_quanta - scaled_bs2;
+          if (best_quanta == 0U || error * best_quanta < best_error * total_quanta)
+          {
+            best = {static_cast<std::uint16_t>(prescaler), 1U, 1U, static_cast<std::uint8_t>(bs1 - 1U),
+                    static_cast<std::uint8_t>(phase2)};
+            best_error = error;
+            best_quanta = total_quanta;
+          }
         }
       }
     }
-    return {};
+    return best;
   }
 
   template <typename Config> static consteval std::uint32_t mode() noexcept
@@ -4131,7 +4145,7 @@ struct pwm_api final
 #if MICROHAL_STM32_HAL_HAS_TIM
     auto& handle_storage = handle<Config>();
     const std::uint32_t compare_value =
-        (static_cast<std::uint32_t>(handle_storage.Init.Period + 1U) * duty_permille) / 1000U;
+        ::microhal::backends::stm32::pwm_compare_value(handle_storage.Init.Period, duty_permille);
     __HAL_TIM_SET_COMPARE(&handle_storage, channel<Config>(), compare_value);
 #else
     (void)duty_permille;

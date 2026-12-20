@@ -23,8 +23,8 @@ using backend = microhal::stm32_hal_tag;
 // This is TIM1 on the STM32F407 (RM0090 memory map, APB2 base 0x40010000).
 struct tim1_binding final
 {
-  static constexpr std::uintptr_t base_address{0x40010000U};
-  static constexpr std::uint32_t timer_clock_hz{84'000'000U};
+  [[maybe_unused]] static constexpr std::uintptr_t base_address{0x40010000U};
+  [[maybe_unused]] static constexpr std::uint32_t timer_clock_hz{84'000'000U};
 };
 
 constexpr std::uint32_t timer_clock_hz = 84'000'000U; // TIM1 input clock, owned by board clock setup

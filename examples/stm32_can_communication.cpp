@@ -23,8 +23,8 @@ using backend = microhal::stm32_hal_tag;
 // This is CAN1 on the STM32F407 (RM0090 memory map, APB1 base 0x40000000 + 0x6400).
 struct can1_binding final
 {
-  static constexpr std::uintptr_t base_address{0x40006400U};
-  static constexpr std::uint32_t clock_hz{42'000'000U};
+  [[maybe_unused]] static constexpr std::uintptr_t base_address{0x40006400U};
+  [[maybe_unused]] static constexpr std::uint32_t clock_hz{42'000'000U};
 };
 
 // CAN Configuration: CAN1, 500 kbps, normal mode, no CAN FD, RX interrupts enabled.

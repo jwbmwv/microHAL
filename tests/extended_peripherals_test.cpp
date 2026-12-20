@@ -444,6 +444,36 @@ static_assert(microhal::WatchdogConcept<backend_kinetis, wdog_cfg>);
 static_assert(microhal::WatchdogConcept<backend_zephyr, wdog_cfg>);
 static_assert(!microhal::WatchdogConcept<backend_nuttx, wdog_cfg>);
 
+// Backends that report a watchdog mode enforce the requested one.
+using window_wdog_cfg = microhal::watchdog::watchdog_config<0U, 1000U, false, true>;
+static_assert(microhal::WatchdogConcept<backend_zephyr, window_wdog_cfg>);
+static_assert(!microhal::WatchdogConcept<backend_kinetis, window_wdog_cfg>);
+static_assert(!microhal::WatchdogConcept<backend_kinetis, microhal::watchdog::watchdog_config<0U, 1000U, false>>);
+
+// A backend that reports neither mode (NuttX `/dev/watchdog`) leaves the mode to the platform but cannot do window.
+struct platform_watchdog_tag final
+{
+};
+
+namespace microhal
+{
+template <> struct backend_traits<platform_watchdog_tag> final
+{
+  using backend_tag = platform_watchdog_tag;
+  static constexpr std::string_view name{"platform-watchdog"};
+  static constexpr vendor_kind vendor{vendor_kind::mock};
+  static constexpr backend_kind kind{backend_kind::custom};
+  static consteval struct watchdog_capability watchdog_capability() noexcept
+  {
+    return {.supported = true, .blocking = true, .instance_count = 1U, .runtime_refresh = true};
+  }
+};
+} // namespace microhal
+
+static_assert(microhal::WatchdogConcept<platform_watchdog_tag, wdog_cfg>);
+static_assert(microhal::validate_watchdog_config<platform_watchdog_tag, wdog_cfg>());
+static_assert(!microhal::WatchdogConcept<platform_watchdog_tag, window_wdog_cfg>);
+
 // I2S Configuration
 using i2s_cfg = microhal::i2s::i2s_config<1U, microhal::i2s_mode::master_tx, microhal::i2s_standard::philips, 48000U>;
 using blocking_i2s_cfg =

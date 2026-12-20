@@ -62,8 +62,14 @@ is the tree existing users of the repository are on.
   and PWM dead time fail at compile time.
 - STM32 IWDG now derives prescaler/reload from `timeout_ms` and optional `binding::lsi_hz` (nominal
   32 kHz otherwise). LL readiness polling is bounded.
-- STM32 bxCAN now derives exact baud timing from `binding::clock_hz` and configured `baudrate`, applies
-  all four modes, rejects CAN FD and supports runtime timing reconfiguration.
+- STM32 bxCAN now derives exact baud timing from `binding::clock_hz` and configured `baudrate`, searching
+  all timings representable by microHAL and bxCAN (4-25 quanta, prescaler up to 1024) for the sample
+  point nearest 87.5%. It applies all four modes, rejects CAN FD and supports runtime reconfiguration.
+- STM32 HAL and LL PWM duty updates compute the compare value in 64 bits, so 32-bit timer periods no
+  longer overflow.
+- `WatchdogConcept` rejects `window_mode` on a backend that does not advertise `window`. When a backend
+  reports `independent` or `window`, the mode selected by `independent_mode` must also be advertised; a
+  backend that reports neither (NuttX `/dev/watchdog`) leaves the hardware mode to the platform.
 - Public CAN, timer, PWM and watchdog config templates accept an optional trailing binding type.
 - `scripts/check_capability_claim_policy.sh` now inspects capability blocks. Its extraction pattern
   never matched the headers, so it previously passed without checking anything; it now fails when it

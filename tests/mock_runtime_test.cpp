@@ -244,7 +244,6 @@ struct hooked_i2c final
   static constexpr microhal::transfer_mode transfer_mode_value{microhal::transfer_mode::automatic};
   static constexpr bool enable_dma{false};
   static constexpr bool enable_interrupts{false};
-  static constexpr std::uint32_t timeout_ms{1000U};
   static constexpr microhal::i2c_clock_stretch_policy clock_stretch_policy{
       microhal::i2c_clock_stretch_policy::backend_default};
   static constexpr std::uint32_t clock_stretch_timeout_us{0U};

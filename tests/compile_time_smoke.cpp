@@ -8,6 +8,7 @@
 
 #include <array>
 
+#include "microhal/backends/stm32/pwm_timing.hpp"
 #include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/can/can.hpp"
 #include "microhal/dac/dac.hpp"
@@ -40,6 +41,18 @@ using derived_pwm_cfg =
 static_assert(derived_pwm_cfg::prescaler == 0U);
 static_assert(derived_pwm_cfg::period == 4'200U);
 
+struct tim2_clock_binding final
+{
+  static constexpr std::uint32_t timer_clock_hz{84'000'000U};
+  static constexpr std::uint32_t period_max{0xFFFF'FFFFU};
+};
+using slow_pwm_cfg =
+    microhal::pwm::pwm_config<2U, 1U, 1U, microhal::pwm_polarity::active_high, false, tim2_clock_binding>;
+static_assert(slow_pwm_cfg::period == 84'000'000U);
+static_assert(microhal::backends::stm32::pwm_compare_value(slow_pwm_cfg::period - 1U, 500U) == 42'000'000U);
+static_assert(microhal::backends::stm32::pwm_compare_value(0xFFFF'FFFFU, 250U) == 0x4000'0000U);
+static_assert(microhal::backends::stm32::pwm_compare_value(0xFFFF'FFFFU, 1'000U) == 0xFFFF'FFFFU);
+
 struct watchdog_clock_binding final
 {
   static constexpr std::uint32_t lsi_hz{32'000U};
@@ -63,6 +76,19 @@ using bound_can_cfg =
 static_assert(microhal::backends::stm32::hal::can_api::initial_timing<bound_can_cfg>().prescaler == 6U);
 static_assert(microhal::backends::stm32::hal::can_api::initial_timing<bound_can_cfg>().phase_segment1 == 10U);
 static_assert(microhal::backends::stm32::hal::can_api::initial_timing<bound_can_cfg>().phase_segment2 == 2U);
+
+// 19 MHz / 1 Mbit/s needs 19 quanta, outside the common 8-16 range: BS1 = 16 (1 propagation + 15), BS2 = 2.
+struct can_19mhz_binding final
+{
+  static constexpr std::uint32_t clock_hz{19'000'000U};
+};
+using can_1mbit_cfg =
+    microhal::can::can_config<1U, 1'000'000U, microhal::can_mode::normal, false, false, can_19mhz_binding>;
+constexpr auto can_1mbit_timing = microhal::backends::stm32::hal::can_api::initial_timing<can_1mbit_cfg>();
+static_assert(can_1mbit_timing.prescaler == 1U);
+static_assert(can_1mbit_timing.propagation_segment == 1U);
+static_assert(can_1mbit_timing.phase_segment1 == 15U);
+static_assert(can_1mbit_timing.phase_segment2 == 2U);
 #endif
 
 using led_pin_cfg = microhal::gpio::pin_config<0U, 5U, microhal::gpio_mode::output>;

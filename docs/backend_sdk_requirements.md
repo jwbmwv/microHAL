@@ -110,9 +110,10 @@ STM32 CAN, timer and PWM configs require a typed binding with `base_address`;
 `can_config`, `timer_config` and `pwm_config` accept that binding as a trailing
 template parameter. CAN bindings also provide the APB clock as `clock_hz`, and
 PWM bindings provide the timer input as `timer_clock_hz`. CAN initialization
-computes an exact bxCAN bitrate and maps all four `can_mode` values; unsupported
-CAN FD and unreachable bitrates fail at compile time. `configure_timing()` stops,
-reconfigures and restarts the controller.
+computes an exact bxCAN bitrate and maps all four `can_mode` values. Among exact
+timings it selects the sample point nearest 87.5%, preferring more time quanta
+on ties. CAN FD and unreachable bitrates fail at compile time. `configure_timing()`
+stops, reconfigures and restarts the controller.
 
 The public PWM config derives prescaler and counter ticks from `frequency_hz` and
 `binding::timer_clock_hz`, accepting at most 0.5% frequency error. `binding::period_max`
@@ -504,6 +505,8 @@ including actual enabled nrfx C drivers and public facade calls. This is not phy
 ### NuttX validation guidance
 
 - Configure NuttX for the target board and enabled drivers before compiling microHAL; generated `nuttx/config.h` is required.
+- With `CONFIG_WATCHDOG`, the NuttX driver selects the hardware mode. Ordinary watchdog configurations
+  can start and refresh the device; explicit window mode is not supported.
 - Include the NuttX public headers, architecture headers, and board headers in `MICROHAL_VENDOR_VALIDATION_NUTTX_INCLUDE_DIRS`.
 - Nucleo-H743ZI targets can expose Ethernet through the NuttX network stack, but raw-frame access additionally requires packet sockets (`CONFIG_NET_PKT`). The `nucleo-h743zi:netnsh` configuration used for validation does not enable `CONFIG_I2C`, MTD, or packet sockets; enable and register the corresponding drivers before claiming those runtime paths on that configuration.
 

@@ -447,7 +447,9 @@ if(MICROHAL_ENABLE_TESTS AND MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALI
     target_compile_options(microhal_stm32_ll_only_instantiation PRIVATE
       -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic)
   endif()
-  add_dependencies(microhal_compile_time_smoke microhal_stm32_ll_only_instantiation)
+  if(TARGET microhal_compile_time_smoke)
+    add_dependencies(microhal_compile_time_smoke microhal_stm32_ll_only_instantiation)
+  endif()
 endif()
 
 # Backend-agnostic: these test targets build under any MICROHAL_BACKENDS selection.
