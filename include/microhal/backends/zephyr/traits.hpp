@@ -9,7 +9,10 @@
 #pragma once
 
 #include <array>
+#include <climits>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 // Zephyr RTOS driver includes - conditional compilation when building for Zephyr
 #ifdef CONFIG_ZEPHYR_KERNEL
@@ -896,54 +899,133 @@ struct uart_api final
   }
 
   /// @copybrief microhal::uart::port::read_blocking
-  template <typename Config> static bool read_blocking(std::span<std::uint8_t> payload) noexcept
+  template <typename Config> static status read_blocking(std::span<std::uint8_t> payload) noexcept
   {
 #if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
-      return false;
+      return status::error;
     }
 
+    constexpr std::int64_t timeout_ms = []
+    {
+      if constexpr (requires { Config::timeout_ms; })
+        return static_cast<std::int64_t>(Config::timeout_ms);
+      return std::int64_t{1000};
+    }();
+    // uart_poll_in() is non-blocking: -1 only means the next byte has not arrived yet. The bound covers the whole
+    // call. k_busy_wait() keeps the FIFO serviced between polls and also advances simulated time on native_sim.
+    const std::int64_t start_ms = k_uptime_get();
     for (std::uint8_t& byte : payload)
     {
-      if (uart_poll_in(dev, reinterpret_cast<unsigned char*>(&byte)) != 0)
+      for (;;)
       {
-        return false;
+        const int result = uart_poll_in(dev, reinterpret_cast<unsigned char*>(&byte));
+        if (result == 0)
+          break;
+        if (result == -ENOSYS)
+          return status::unsupported;
+        if (result != -1)
+          return (result == -EBUSY) ? status::busy : status::io_error;
+        if ((k_uptime_get() - start_ms) >= timeout_ms)
+          return status::timeout;
+        k_busy_wait(10U);
       }
     }
-    return true;
+    return status::ok;
 #else
     (void)payload;
-    return false;
+    return status::unsupported;
 #endif
   }
 
-  /// @brief Starts an asynchronous receive operation.
-  template <typename Config, auto Handler> static bool start_async_rx(std::span<std::uint8_t> payload) noexcept
+#if defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN)
+  /// @brief Receive progress owned by the backend between start_async_rx() and its completion callback.
+  template <typename Config> struct async_rx_state final
   {
-#if defined(CONFIG_SERIAL)
+    static inline std::uint8_t* data{nullptr};
+    static inline std::size_t size{0U};
+    static inline std::size_t received{0U};
+    /// 0 idle, 1 being armed by start_async_rx(), 2 receiving.
+    static inline atomic_t active{ATOMIC_INIT(0)};
+  };
+
+  /// @brief Zephyr UART IRQ callback: drains the RX FIFO into the caller's buffer and completes the request.
+  template <typename Config, auto Handler> static void async_rx_isr(const struct device* dev, void*) noexcept
+  {
+    using state = async_rx_state<Config>;
+    if (uart_irq_update(dev) <= 0)
+      return;
+    while (uart_irq_rx_ready(dev) > 0)
+    {
+      if (atomic_get(&state::active) != 2)
+      {
+        // No armed request owns the RX interrupt; stop it instead of spinning on unread data.
+        // start_async_rx() re-enables it once its request is armed.
+        uart_irq_rx_disable(dev);
+        return;
+      }
+      const int count =
+          uart_fifo_read(dev, state::data + state::received, static_cast<int>(state::size - state::received));
+      if (count <= 0)
+        return;
+      state::received += static_cast<std::size_t>(count);
+      if (state::received == state::size)
+      {
+        uart_irq_rx_disable(dev);
+        atomic_clear(&state::active);
+        if constexpr (std::is_null_pointer_v<decltype(Handler)>)
+          return;
+        else if constexpr (requires { Handler(status::ok); })
+          Handler(status::ok);
+        else
+          Handler();
+        return;
+      }
+    }
+  }
+#endif
+
+  /**
+   * @brief Starts an interrupt-driven receive that completes after `payload.size()` bytes.
+   * @details Needs `CONFIG_UART_INTERRUPT_DRIVEN`; otherwise reports @ref status::unsupported. The backend owns the
+   *          device's UART IRQ callback while the request is active, fills `payload` from the RX FIFO in interrupt
+   *          context, disables the RX interrupt and then invokes `Handler(status::ok)` (or `Handler()`), also in
+   *          interrupt context; a `nullptr` handler only fills the buffer. Returns @ref status::busy while a
+   *          receive for this configuration is active and @ref status::invalid_argument for an empty payload. There
+   *          is no automatic-mode RX abort.
+   */
+  template <typename Config, auto Handler> static status start_async_rx(std::span<std::uint8_t> payload) noexcept
+  {
+    static_assert(std::is_null_pointer_v<decltype(Handler)> || valid_serial_completion_handler<Handler>(),
+                  "microHAL: Zephyr UART receive completion handler must be nullptr or accept status or no arguments.");
+#if defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
-    {
-      return false;
-    }
+      return status::error;
+    if (payload.empty() || (payload.size() > static_cast<std::size_t>(INT_MAX)))
+      return status::invalid_argument;
 
-    if constexpr (requires { uart_irq_callback_set(dev, Handler); })
+    using state = async_rx_state<Config>;
+    if (!atomic_cas(&state::active, 0, 1))
+      return status::busy;
+    // Claimed but not armed: an interrupt arriving now sees no receiver until the fields are published.
+    state::data = payload.data();
+    state::size = payload.size();
+    state::received = 0U;
+    const int registered = uart_irq_callback_user_data_set(dev, &async_rx_isr<Config, Handler>, nullptr);
+    if (registered != 0)
     {
-      uart_irq_callback_set(dev, Handler);
-      uart_irq_rx_enable(dev);
-      (void)payload;
-      return true;
+      atomic_clear(&state::active);
+      return (registered == -ENOSYS || registered == -ENOTSUP) ? status::unsupported : status::error;
     }
-
-    (void)payload;
-    (void)Handler;
-    return false;
+    atomic_set(&state::active, 2);
+    uart_irq_rx_enable(dev);
+    return status::ok;
 #else
     (void)payload;
-    (void)Handler;
-    return false;
+    return status::unsupported;
 #endif
   }
 

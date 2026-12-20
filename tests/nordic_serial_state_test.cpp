@@ -382,13 +382,13 @@ void i2c_master()
   detail::twim_states[0].finish(status::io_error);
   assert(last_result == status::io_error && i2c_api::transfer_status<config>() == status::io_error);
 }
-void check_driver_released_for_recovery()
+void check_driver_uninitialized_and_claimed_for_recovery()
 {
-  // nrfx may drive the pins only while the TWIM driver is uninitialized, and re-initialization needs the claim free.
+  // nrfx may drive the pins only while the TWIM driver is uninitialized; the TWIM claim must still exclude other
+  // serial personalities sharing the register block while the pins are driven.
   auto* instance = detail::twim_instance(0U);
   assert(!nrfx_twim_init_check(instance));
-  assert(detail::serial_claim(instance->p_twim, 4U) == status::ok);
-  detail::serial_release(instance->p_twim, 4U);
+  assert(detail::serial_claim(instance->p_twim, 2U) == status::busy);
 }
 void i2c_recovery()
 {
@@ -399,7 +399,7 @@ void i2c_recovery()
   instance->cb.initialized = false;
   assert(detail::initialize_twim<config>() == status::ok);
   const auto initial_inits = fake::twim_inits;
-  fake::recover_hook = check_driver_released_for_recovery;
+  fake::recover_hook = check_driver_uninitialized_and_claimed_for_recovery;
 
   assert(i2c_api::recover_bus<config>() == status::ok);
   assert(fake::recover_calls == 1U && fake::recover_scl_pin == 5U && fake::recover_sda_pin == 6U);
@@ -414,13 +414,26 @@ void i2c_recovery()
   fake::twim_init_error = -EBUSY;
   assert(i2c_api::recover_bus<config>() == status::busy);
   assert(!nrfx_twim_init_check(instance));
+  // A re-initialization failure outranks a bus that also stayed stuck.
+  assert(detail::initialize_twim<config>() == status::busy);
+  fake::twim_init_error = 0;
+  assert(detail::initialize_twim<config>() == status::ok);
+  fake::recover_error = -ECANCELED;
+  fake::twim_init_error = -EBUSY;
+  assert(i2c_api::recover_bus<config>() == status::busy);
+  fake::recover_error = 0;
   fake::twim_init_error = 0;
 
   // An uninitialized instance is recovered without being initialized by the call.
-  fake::recover_hook = nullptr;
   const auto uninits = fake::twim_uninits, inits = fake::twim_inits;
   assert(i2c_api::recover_bus<config>() == status::ok);
   assert(fake::twim_uninits == uninits && fake::twim_inits == inits && !nrfx_twim_init_check(instance));
+  fake::recover_hook = nullptr;
+  // Another serial personality owning the shared block keeps the pins: no recovery, busy reported.
+  const auto calls_before_owner = fake::recover_calls;
+  assert(detail::serial_claim(instance->p_twim, 2U) == status::ok);
+  assert(i2c_api::recover_bus<config>() == status::busy && fake::recover_calls == calls_before_owner);
+  detail::serial_release(instance->p_twim, 2U);
   assert(detail::initialize_twim<config>() == status::ok);
 
   const auto calls = fake::recover_calls;

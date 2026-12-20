@@ -119,23 +119,35 @@ PWM bindings provide the timer input as `timer_clock_hz`. CAN initialization
 computes an exact bxCAN bitrate and maps all four `can_mode` values. Among exact
 timings it selects the sample point nearest 87.5%, preferring more time quanta
 on ties. CAN FD and unreachable bitrates fail at compile time. `configure_timing()`
-stops, reconfigures and restarts the controller.
+stops a running controller, reconfigures and restarts it; an initialized but stopped
+controller (including one whose start failed) is reconfigured without a stop, and a controller
+that was never initialized reports `status::error`.
 
 The public PWM config derives prescaler and counter ticks from `frequency_hz` and
-`binding::timer_clock_hz`, accepting at most 0.5% frequency error. `binding::period_max`
-can raise the default 16-bit period limit for a 32-bit timer. Period is counter ticks
+`binding::timer_clock_hz`, accepting at most 0.5% frequency error. The default period
+limit is 65,535 ticks so that the 100% duty compare value (equal to the period) still fits a
+16-bit capture/compare register; `binding::period_max` can raise it for a 32-bit timer. If a
+16-bit timer nevertheless runs with a 65,536-tick period, both backends saturate the full-duty
+compare at 65,535 instead of letting it wrap to 0%. Period is counter ticks
 and STM32 programs auto-reload as `period - 1`. Duty updates use the HAL handle's period or
 the live LL auto-reload value. LL uses the device header's timer-width checks when available.
 Both backends split large products into quotient and remainder to avoid 64-bit division;
 100% duty at the maximum 32-bit reload saturates at `UINT32_MAX`.
-Channels 1–4 and active polarity are applied. STM32 PWM DMA, complementary output and dead-time generation are not
+Channels 1–4 and active polarity are applied. LL `start()` also sets `BDTR.MOE` on
+break-capable (advanced-control) timers, and LL `stop()` disables the shared counter (and
+MOE) only once no other channel output of that timer remains enabled, matching
+`HAL_TIM_PWM_Stop`. STM32 PWM DMA, complementary output and dead-time generation are not
 implemented and are not advertised; requesting dead time is a compile-time error.
 
 STM32 IWDG derives prescaler/reload from `timeout_ms`. `watchdog_config` accepts an
 optional trailing binding type with `lsi_hz`; without it, the calculation assumes a
 nominal 32 kHz LSI. Actual timeout accuracy follows the board's LSI tolerance.
-Independent mode is supported; window mode is not. The LL readiness poll is bounded
-and returns `status::timeout`.
+Independent mode is supported; window mode is not. On window-capable IWDGs both backends
+program the window as disabled, so a value left in WINR cannot reject ordinary refreshes.
+Like `HAL_IWDG_Init`, the LL backend starts IWDG (which turns on LSI) before programming
+it, then reloads the counter so the first interval uses the requested timeout. Because
+the watchdog is already running, the bounded LL readiness poll returning `status::timeout`
+leaves it running with the previous prescaler/reload.
 
 STM32 timer configs use `binding::base_address`; up/down/center-aligned counting is
 applied where the family supports it. Only the internal clock source is implemented;

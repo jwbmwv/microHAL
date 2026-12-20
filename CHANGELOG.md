@@ -122,6 +122,27 @@ is the tree existing users of the repository are on.
 - **`i2c::master::recover_bus()` never reached a backend.** The facade looked for `recover_bus` on the
   `i2c_api_adapter`, which did not forward it, so the existing Zephyr implementation was unreachable and
   every backend reported `unsupported`. The adapter now forwards it.
+- Zephyr UART `read_blocking()` treated the first empty `uart_poll_in()` poll as a failure. It now retries
+  until the payload is complete or `Config::timeout_ms` (default 1000 ms) expires, returning
+  `status::timeout`.
+- Zephyr UART `start_async_rx()` registered the completion handler directly as the Zephyr IRQ callback,
+  which has a different signature and never read the RX FIFO. A backend trampoline now fills the buffer
+  and invokes the handler once it is full. It requires `CONFIG_UART_INTERRUPT_DRIVEN` and otherwise
+  returns `status::unsupported`.
+- Nordic TWIM `recover_bus()` holds the TWIM resource claim while recovering an uninitialized instance,
+  returns `status::busy` if another personality owns the block, reports a restore failure ahead of a
+  stuck bus, and re-masks the IRQ for polled configurations after re-initialization.
+- STM32 PWM no longer wraps 100% duty to 0% at the default `period_max`. The default is now 65 535
+  ticks, and 16-bit timers saturate the compare value at `UINT16_MAX`.
+- STM32 LL PWM `start()` sets `BDTR.MOE` on advanced timers, and `stop()` disables the counter (and MOE)
+  only after the last channel is disabled.
+- STM32 LL IWDG starts the watchdog before waiting for the prescaler and reload registers, disables the
+  window on window-capable parts, reloads the counter, and returns `status::timeout` if the registers
+  never update. STM32 HAL IWDG disables the window instead of leaving it at zero.
+- STM32 HAL CAN `configure_timing()` stops only a `LISTENING` controller and returns `status::error`
+  for an uninitialized (`RESET`) handle.
+- The installed CMake package uses `CMAKE_INSTALL_INCLUDEDIR` for its include path instead of a
+  hard-coded `include`.
 
 ### Backend interface
 

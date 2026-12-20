@@ -31,8 +31,9 @@ The Zephyr test application lives under `tests/zephyr/` and is run through
 Twister. The suites are:
 
 - `microhal.ztest.native_sim` — runs on the host (`native_sim/native/64`)
-  against Zephyr's GPIO emulator and PTY UART. This is the only suite CI
-  executes.
+  against Zephyr's GPIO emulator, PTY UART and an emulated UART
+  (`zephyr,uart-emul`, added by `tests/zephyr/boards/native_sim_native_64.overlay`)
+  used to inject receive data. This is the only suite CI executes.
 - `microhal.ztest.nrf52840dk` — builds for the nRF52840 DK; runs on the board
   with `--device-testing`.
 - `microhal.ztest.renode_stm32f4_disco` and `microhal.ztest.renode_frdm_k64f` —
@@ -76,7 +77,7 @@ present and dependable on the reference targets without extra external devices.
 
 | Platform | Runner | Peripherals exercised | Status |
 | --- | --- | --- | --- |
-| `native_sim/native/64` | Host executable via Twister | GPIO (emulated), UART (PTY) | Executed in CI (Zephyr v4.5.0) and locally on NCS v3.4.1 (Zephyr 4.4.2): 2/2 pass. |
+| `native_sim/native/64` | Host executable via Twister | GPIO (emulated), UART (PTY TX; emulated RX) | Executed in CI (Zephyr v4.5.0) and locally on NCS v3.4.1 (Zephyr 4.4.2): 4/4 pass. |
 | `nrf52840dk/nrf52840` | Board via `--device-testing` | GPIO, UART | Builds locally on NCS v3.4.1; not run on hardware. |
 | `stm32f4_disco` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
 | `frdm_k64f` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
@@ -85,7 +86,24 @@ Each test binds `led0` through `gpio_dt_spec`, toggles it through the microHAL
 GPIO facade and checks the level, then binds `zephyr_console` and performs a
 blocking UART transmit through the Zephyr backend. On `native_sim` the LED level
 is read from the GPIO emulator's output latch because `gpio_emul` does not
-report output-only pins through `gpio_pin_get`.
+report output-only pins through `gpio_pin_get`. The `native_sim` suite also
+checks that `read_blocking()` waits for bytes that arrive mid-call and returns
+`status::timeout` after `Config::timeout_ms`, and that `start_async_rx()` fills
+the whole buffer before its completion handler runs.
+
+### UART receive semantics
+
+- `read_blocking()` polls with `uart_poll_in()` until every byte has arrived or
+  `Config::timeout_ms` (default 1000 ms) has elapsed for the whole call, then
+  returns `status::timeout`. Driver errors map to `status::busy`,
+  `status::unsupported` or `status::io_error`.
+- `start_async_rx()` requires `CONFIG_UART_INTERRUPT_DRIVEN=y`; otherwise it
+  returns `status::unsupported`. While a request is active the backend owns the
+  device's UART IRQ callback (`uart_irq_callback_user_data_set`), so do not
+  install another callback on the same device. The handler runs in interrupt
+  context once `payload.size()` bytes have been received. A second request for
+  the same configuration returns `status::busy`, and there is no abort in
+  automatic mode.
 
 Peripherals such as I2C, SPI, CAN, flash, DMA, PWM,
 watchdog, and I2S are binding-aware in the Zephyr backend,

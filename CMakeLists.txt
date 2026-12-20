@@ -33,6 +33,7 @@ if(NOT "${_microhal_header_MAJOR}.${_microhal_header_MINOR}.${_microhal_header_P
 endif()
 
 include(cmake/microhal-options.cmake)
+include(GNUInstallDirs)
 
 add_library(microhal INTERFACE)
 add_library(microhal::microhal ALIAS microhal)
@@ -40,7 +41,7 @@ add_library(microhal::microhal ALIAS microhal)
 target_compile_features(microhal INTERFACE cxx_std_20)
 target_include_directories(microhal INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>)
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
 # The INTERFACE target carries only what a consumer needs: the include path, the C++20 minimum and the
 # backend selection below. Warning policy, -fno-exceptions/-fno-rtti, the missing-MCU suppression and the
@@ -812,8 +813,6 @@ if(MICROHAL_ENABLE_TESTS AND MICROHAL_ENABLE_EXAMPLES AND NOT MICROHAL_VENDOR_VA
     add_test(NAME example_stm32_i2c_spi_c_api COMMAND example_stm32_i2c_spi_c_api)
   endif()
 endif()
-
-include(GNUInstallDirs)
 
 install(DIRECTORY include/microhal
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

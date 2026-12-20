@@ -5,6 +5,8 @@ project(microhal_package_consumer LANGUAGES CXX)
 option(MICROHAL_TEST_ADD_SUBDIRECTORY "Test source-tree consumption instead of find_package" OFF)
 set(MICROHAL_TEST_CONSUMER_BACKENDS "" CACHE STRING
   "Backends the consumer selects for itself with target_compile_definitions (the documented find_package route)")
+set(MICROHAL_TEST_EXPECTED_BACKEND_COUNT "" CACHE STRING
+  "Number of backends the consumer must see when it does not select any itself (for example one baked in at install)")
 set(_consumer_cxx_standard "${CMAKE_CXX_STANDARD}")
 
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../../VERSION" MICROHAL_EXPECTED_VERSION)
@@ -52,6 +54,9 @@ if(MICROHAL_TEST_CONSUMER_BACKENDS)
   foreach(_consumer_backend IN LISTS MICROHAL_TEST_CONSUMER_BACKENDS)
     target_compile_definitions(microhal_package_consumer PRIVATE MICROHAL_ENABLE_${_consumer_backend}=1)
   endforeach()
+elseif(NOT MICROHAL_TEST_EXPECTED_BACKEND_COUNT STREQUAL "")
+  target_compile_definitions(microhal_package_consumer PRIVATE
+    MICROHAL_TEST_EXPECTED_BACKEND_COUNT=${MICROHAL_TEST_EXPECTED_BACKEND_COUNT})
 endif()
 if(NOT _consumer_cxx_standard STREQUAL "")
   target_compile_definitions(microhal_package_consumer PRIVATE

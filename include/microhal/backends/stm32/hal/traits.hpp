@@ -3392,7 +3392,11 @@ struct can_api final
     auto& handle_storage = handle<Config>();
     if (!timing_supported(timing))
       return status::invalid_argument;
-    if (HAL_CAN_Stop(&handle_storage) != HAL_OK)
+    // RESET means the controller was never initialized. A READY (stopped) or ERROR (failed start) controller can be
+    // re-initialized directly; HAL_CAN_Stop accepts only LISTENING.
+    if (handle_storage.State == HAL_CAN_STATE_RESET)
+      return status::error;
+    if ((handle_storage.State == HAL_CAN_STATE_LISTENING) && (HAL_CAN_Stop(&handle_storage) != HAL_OK))
       return status::error;
     if (set_timing(handle_storage, timing) != status::ok)
       return status::invalid_argument;
@@ -4144,8 +4148,14 @@ struct pwm_api final
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
     auto& handle_storage = handle<Config>();
-    const std::uint32_t compare_value =
+    std::uint32_t compare_value =
         ::microhal::backends::stm32::pwm_compare_value(handle_storage.Init.Period, duty_permille);
+#if defined(IS_TIM_INSTANCE) && defined(IS_TIM_32B_COUNTER_INSTANCE)
+    // A full-duty compare of 65536 would truncate to 0 (0% duty) in a 16-bit CCR; saturate instead.
+    if (IS_TIM_INSTANCE(handle_storage.Instance) && !IS_TIM_32B_COUNTER_INSTANCE(handle_storage.Instance) &&
+        (compare_value > UINT16_MAX))
+      compare_value = UINT16_MAX;
+#endif
     __HAL_TIM_SET_COMPARE(&handle_storage, channel<Config>(), compare_value);
 #else
     (void)duty_permille;
@@ -4220,6 +4230,10 @@ struct watchdog_api final
     handle_storage.Instance = IWDG;
     handle_storage.Init.Prescaler = prescaler<Config>();
     handle_storage.Init.Reload = timing.reload;
+#if defined(IWDG_WINDOW_DISABLE)
+    // HAL_IWDG_Init programs Init.Window into WINR on window-capable parts; zero would reject normal refreshes.
+    handle_storage.Init.Window = IWDG_WINDOW_DISABLE;
+#endif
 
     if (HAL_IWDG_Init(&handle_storage) == HAL_OK) [[likely]]
     {

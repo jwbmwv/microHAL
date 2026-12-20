@@ -34,7 +34,8 @@ template <typename Binding, std::uint32_t FrequencyHz> consteval pwm_timing timi
     {
       if constexpr (requires { Binding::period_max; })
         return static_cast<std::uint64_t>(Binding::period_max);
-      return std::uint64_t{65'536U};
+      // ARR is 16 bits, but 100% duty needs CCR = period; 65'535 keeps that compare representable.
+      return std::uint64_t{65'535U};
     }();
     for (std::uint64_t divider = 1U; divider <= 65'536U; ++divider)
     {
@@ -57,7 +58,8 @@ template <typename Binding, std::uint32_t FrequencyHz> consteval pwm_timing timi
 /**
  * @brief Compile-time PWM configuration (typically timer-based).
  * @tparam Binding Optional board binding with `base_address` and `timer_clock_hz`. A `period_max` member may
- *         override the default 16-bit timer period limit.
+ *         override the default 16-bit timer period limit of 65'535 ticks, which keeps the full-duty compare value
+ *         (equal to the period) representable in a 16-bit capture/compare register.
  */
 template <std::uint8_t TimerIndex, std::uint8_t Channel, std::uint32_t FrequencyHz,
           pwm_polarity Polarity = pwm_polarity::active_high, bool EnableDeadTime = false, typename Binding = void>

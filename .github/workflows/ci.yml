@@ -106,7 +106,7 @@ jobs:
         run: |
           cmake --install build --prefix "$PWD/build/install"
           cmake -S tests/package_consumer -B build/consumer-baked -G Ninja \
-            -DCMAKE_PREFIX_PATH="$PWD/build/install"
+            -DCMAKE_PREFIX_PATH="$PWD/build/install" -DMICROHAL_TEST_EXPECTED_BACKEND_COUNT=1
           cmake --build build/consumer-baked
           ctest --test-dir build/consumer-baked --output-on-failure
 

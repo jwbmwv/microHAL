@@ -112,7 +112,9 @@ extern "C"
     if (duty > 1'000U)
       return status::invalid_argument;
     const auto reload = static_cast<std::uint16_t>(LL_TIM_GetAutoReload(TIM3));
-    LL_TIM_OC_SetCompareCH1(TIM3, ((reload + 1U) * duty) / 1'000U);
+    const std::uint32_t compare = ((reload + 1U) * duty) / 1'000U;
+    // TIM3 has a 16-bit CCR: full duty at ARR = 0xFFFF must saturate rather than wrap to 0.
+    LL_TIM_OC_SetCompareCH1(TIM3, (compare > 0xFFFFU) ? 0xFFFFU : compare);
     return status::ok;
   }
 

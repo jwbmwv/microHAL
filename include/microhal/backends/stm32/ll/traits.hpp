@@ -3060,12 +3060,19 @@ struct pwm_api final
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
     std::uint32_t reload = LL_TIM_GetAutoReload(instance);
+    std::uint32_t compare_max = UINT32_MAX;
 #if defined(IS_TIM_INSTANCE) && defined(IS_TIM_32B_COUNTER_INSTANCE)
     // The register is declared uint32_t even on 16-bit timers. Let the SDK identify those instances.
     if (IS_TIM_INSTANCE(instance) && !IS_TIM_32B_COUNTER_INSTANCE(instance))
+    {
       reload = static_cast<std::uint16_t>(reload);
+      compare_max = UINT16_MAX;
+    }
 #endif
-    const std::uint32_t compare_value = ::microhal::backends::stm32::pwm_compare_value(reload, duty_permille);
+    std::uint32_t compare_value = ::microhal::backends::stm32::pwm_compare_value(reload, duty_permille);
+    // A full-duty compare of ARR + 1 = 65536 would truncate to 0 (0% duty) in a 16-bit CCR; saturate instead.
+    if (compare_value > compare_max)
+      compare_value = compare_max;
     if constexpr (Config::channel == 1U)
       LL_TIM_OC_SetCompareCH1(instance, compare_value);
     else if constexpr (Config::channel == 2U)
@@ -3085,6 +3092,11 @@ struct pwm_api final
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
     LL_TIM_CC_EnableChannel(instance, channel<Config>());
+#if defined(IS_TIM_BREAK_INSTANCE)
+    // Advanced-control timers (TIM1/TIM8, ...) gate every output behind BDTR.MOE.
+    if (IS_TIM_BREAK_INSTANCE(instance))
+      LL_TIM_EnableAllOutputs(instance);
+#endif
     LL_TIM_EnableCounter(instance);
     return true;
 #else
@@ -3098,7 +3110,21 @@ struct pwm_api final
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
     LL_TIM_CC_DisableChannel(instance, channel<Config>());
-    LL_TIM_DisableCounter(instance);
+    // Other channels of this timer may still be generating PWM; stop the shared counter only for the last one.
+    // Complementary enables count too, since MOE also gates them (HAL_TIM_PWM_Stop applies the same rule).
+    constexpr std::uint32_t output_enables = TIM_CCER_CC1E | TIM_CCER_CC2E | TIM_CCER_CC3E | TIM_CCER_CC4E
+#if defined(TIM_CCER_CC1NE) && defined(TIM_CCER_CC2NE) && defined(TIM_CCER_CC3NE)
+                                             | TIM_CCER_CC1NE | TIM_CCER_CC2NE | TIM_CCER_CC3NE
+#endif
+        ;
+    if ((READ_REG(instance->CCER) & output_enables) == 0U)
+    {
+#if defined(IS_TIM_BREAK_INSTANCE)
+      if (IS_TIM_BREAK_INSTANCE(instance))
+        LL_TIM_DisableAllOutputs(instance);
+#endif
+      LL_TIM_DisableCounter(instance);
+    }
     return true;
 #else
     return false;
@@ -3138,9 +3164,16 @@ struct watchdog_api final
     static_assert(!Config::window_mode, "microHAL: STM32 watchdog window mode is not implemented.");
     constexpr auto timing = ::microhal::backends::stm32::iwdg_timing_for<Config>();
     static_assert(timing.valid, "microHAL: STM32 watchdog timeout is outside the IWDG range for its LSI clock.");
+    // The PR/RLR/WINR update flags clear only while LSI runs, and starting IWDG is what turns LSI on, so the
+    // watchdog is started before it is programmed (the reference-manual sequence, as HAL_IWDG_Init does).
+    LL_IWDG_Enable(IWDG);
     LL_IWDG_EnableWriteAccess(IWDG);
     LL_IWDG_SetPrescaler(IWDG, prescaler<Config>());
     LL_IWDG_SetReloadCounter(IWDG, timing.reload);
+#if defined(IWDG_WINR_WIN)
+    // Window-capable parts keep WINR across a warm reset; disable the window so ordinary refreshes are accepted.
+    LL_IWDG_SetWindow(IWDG, IWDG_WINR_WIN);
+#endif
     std::uint32_t wait_count = 0U;
     while ((LL_IWDG_IsReady(IWDG) != 1U) && (wait_count < 1'000'000U))
     {
@@ -3148,7 +3181,8 @@ struct watchdog_api final
     }
     if (LL_IWDG_IsReady(IWDG) != 1U)
       return status::timeout;
-    LL_IWDG_Enable(IWDG);
+    // Writing RLR does not reload the down-counter; reload it so the first period uses the requested timeout.
+    LL_IWDG_ReloadCounter(IWDG);
     return status::ok;
 #else
     return status::unsupported;
