@@ -449,6 +449,40 @@ struct i2c_api final
 #endif
   }
 
+  /**
+   * @brief Resets the bus through the NuttX lower half so a target that holds SDA low can release it.
+   * @details Issues `I2CIOC_RESET` on the configured device node. NuttX handles that command only when
+   *          `CONFIG_I2C_RESET` is enabled and the board's lower-half driver implements `reset`; otherwise the call
+   *          reports @ref status::unsupported.
+   * @copybrief microhal::i2c::master::recover_bus
+   */
+  template <typename Config> static status recover_bus() noexcept
+  {
+#if defined(__NUTTX__) && defined(CONFIG_I2C) && defined(CONFIG_I2C_DRIVER) && defined(CONFIG_I2C_RESET)
+    const int fd = open(i2c_device_path<Config>(), O_RDWR);
+    if (fd < 0)
+    {
+      return status::error;
+    }
+
+    const int rc = ioctl(fd, I2CIOC_RESET, 0UL);
+    status result = status::ok;
+    if (rc < 0)
+    {
+      result = ((errno == ENOTTY) || (errno == ENOSYS)) ? status::unsupported : transfer_status(rc);
+    }
+    const int close_result = close(fd);
+    if ((result == status::ok) && (close_result < 0))
+    {
+      return status::error;
+    }
+    return result;
+#else
+    (void)sizeof(Config);
+    return status::unsupported;
+#endif
+  }
+
   /// @brief Writes data and then reads data using the blocking transfer path.
   template <typename Config>
   static status write_read_blocking(const std::span<const std::uint8_t> tx_payload,
@@ -2909,6 +2943,11 @@ template <> struct backend_traits<nuttx_tag> final
             .repeated_start = false,
 #endif
             .address_probe = true,
+#if defined(CONFIG_I2C_RESET)
+            .bus_recovery = true,
+#else
+            .bus_recovery = false,
+#endif
             .clock_stretching = true,
             .smbus_pec = true};
 #else

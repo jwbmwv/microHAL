@@ -24,7 +24,13 @@ validate_family() {
     -DMICROHAL_VENDOR_VALIDATION_STM32_FAMILY="$family" \
     -DMICROHAL_VENDOR_VALIDATION_STM32_DEVICE="$device" \
     -DMICROHAL_VENDOR_VALIDATION_STM32_SUPPORT_ROOT="$support_root" || return
-  cmake --build "$build_dir" --target microhal_compile_time_smoke
+  cmake --build "$build_dir" --target microhal_compile_time_smoke || return
+
+  # The contractual examples bind concrete STM32F407 peripherals, so they are compiled (not linked) against the real
+  # vendor headers for the F4 row only.
+  if [[ "$family" == "STM32F4" ]]; then
+    cmake --build "$build_dir" --target microhal_contractual_examples
+  fi
 }
 
 if [[ ! -d "$support_root" ]]; then

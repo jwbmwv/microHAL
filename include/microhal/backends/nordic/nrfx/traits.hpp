@@ -194,6 +194,13 @@ inline constexpr std::uint32_t nordic_gpio_port_count =
     2U;
 #endif
 
+/// @brief Detects whether the nrfx TWIM driver provides `nrfx_twim_bus_recover`.
+/// @details The probe is dependent on @p Pin so a missing function is a substitution failure, not a hard error.
+template <typename Pin> constexpr bool twim_bus_recover_available() noexcept
+{
+  return requires(Pin pin) { nrfx_twim_bus_recover(pin, pin); };
+}
+
 #if MICROHAL_NORDIC_TWIM_API_AVAILABLE
 using twim_transfer_state = transfer_state;
 
@@ -1169,38 +1176,38 @@ struct rram_api final
 
 struct dac_api final
 {
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool initialize() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no DAC driver.
+  template <typename Config> static status initialize() noexcept
   {
     (void)sizeof(Config);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool write_blocking(const std::uint16_t value) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no DAC driver.
+  template <typename Config> static status write_blocking(const std::uint16_t value) noexcept
   {
     (void)sizeof(Config);
     (void)value;
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool write_dual(const std::uint16_t a, const std::uint16_t b) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no DAC driver.
+  template <typename Config> static status write_dual(const std::uint16_t a, const std::uint16_t b) noexcept
   {
     (void)sizeof(Config);
     (void)a;
     (void)b;
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend has no DAC driver.
   template <typename Config, auto Handler>
-  static bool start_dma_waveform(const std::span<const std::uint16_t> waveform) noexcept
+  static status start_dma_waveform(const std::span<const std::uint16_t> waveform) noexcept
   {
     (void)sizeof(Config);
     (void)Handler;
     (void)waveform;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -1210,33 +1217,33 @@ struct dac_api final
 
 struct ethernet_api final
 {
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool initialize() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status initialize() noexcept
   {
     (void)sizeof(Config);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool start() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status start() noexcept
   {
     (void)sizeof(Config);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool stop() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status stop() noexcept
   {
     (void)sizeof(Config);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool transmit_frame(const std::span<const std::uint8_t> frame) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status transmit_frame(const std::span<const std::uint8_t> frame) noexcept
   {
     (void)sizeof(Config);
     (void)frame;
-    return false;
+    return status::unsupported;
   }
 
   /// @brief Returns zero because Ethernet frame reception is not implemented.
@@ -1247,52 +1254,52 @@ struct ethernet_api final
     return 0U;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
   {
     (void)sizeof(Config);
     (void)address;
-    return false;
+    return status::unsupported;
   }
 };
 
 struct sd_api final
 {
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool initialize() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no SD/MMC driver.
+  template <typename Config> static status initialize() noexcept
   {
     (void)sizeof(Config);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend has no SD/MMC driver.
   template <typename Config>
-  static bool read_blocks(const std::uint32_t start_block, const std::span<std::uint8_t> buffer) noexcept
-  {
-    (void)sizeof(Config);
-    (void)start_block;
-    (void)buffer;
-    return false;
-  }
-
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config>
-  static bool write_blocks(const std::uint32_t start_block, const std::span<const std::uint8_t> buffer) noexcept
+  static status read_blocks(const std::uint32_t start_block, const std::span<std::uint8_t> buffer) noexcept
   {
     (void)sizeof(Config);
     (void)start_block;
     (void)buffer;
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend has no SD/MMC driver.
   template <typename Config>
-  static bool erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
+  static status write_blocks(const std::uint32_t start_block, const std::span<const std::uint8_t> buffer) noexcept
+  {
+    (void)sizeof(Config);
+    (void)start_block;
+    (void)buffer;
+    return status::unsupported;
+  }
+
+  /// @brief Reports @ref status::unsupported because this backend has no SD/MMC driver.
+  template <typename Config>
+  static status erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
     (void)sizeof(Config);
     (void)start_block;
     (void)block_count;
-    return false;
+    return status::unsupported;
   }
 
   /// @brief Returns zero because SD card access is not implemented.
@@ -1311,7 +1318,7 @@ struct sd_api final
 struct crc_api final
 {
   /// @copybrief microhal::crc::accelerator::initialize
-  template <typename Config> static bool initialize() noexcept
+  template <typename Config> static status initialize() noexcept
   {
     (void)sizeof(Config);
     if constexpr (requires {
@@ -1319,8 +1326,8 @@ struct crc_api final
                     Config::instance_index;
                   })
       if constexpr (Config::enable_rng && Config::instance_index == 0U)
-        return system_detail::entropy_driver::initialize() == status::ok;
-    return false;
+        return system_detail::entropy_driver::initialize();
+    return status::unsupported;
   }
 
   /// @brief Returns zero because CRC calculation is not implemented.
@@ -1432,6 +1439,7 @@ template <> struct backend_traits<nordic_nrf_tag> final
             .ten_bit_addressing = false,
             .repeated_start = supported,
             .address_probe = supported && MICROHAL_NORDIC_SYSTEM_CORE_CLOCK,
+            .bus_recovery = supported && backends::nordic::nrfx::detail::twim_bus_recover_available<std::uint32_t>(),
             .clock_stretching = supported,
             .smbus_pec = supported && (MICROHAL_NORDIC_SYSTEM_CORE_CLOCK != 0),
             .transfer_modes = {.polled = supported && MICROHAL_NORDIC_SYSTEM_CORE_CLOCK, .dma = supported}};

@@ -50,6 +50,11 @@ jobs:
         working-directory: zephyr-ws
         run: west twister -T ../tests/zephyr -p frdm_k64f --build-only --inline-logs --outdir twister-out-k64f
 
+      - name: Run native_sim runtime test
+        if: matrix.version != 'v3.7.0'
+        working-directory: zephyr-ws
+        run: west twister -T ../tests/zephyr -p native_sim/native/64 --inline-logs --outdir twister-out-native-sim
+
       - name: Upload Twister logs
         if: always()
         uses: actions/upload-artifact@v6

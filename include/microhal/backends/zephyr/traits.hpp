@@ -866,7 +866,7 @@ struct uart_api final
   /// @copybrief microhal::uart::port::initialize
   template <typename Config> static bool initialize() noexcept
   {
-#if defined(CONFIG_UART)
+#if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     return (dev != nullptr) && device_is_ready(dev);
 #else
@@ -877,7 +877,7 @@ struct uart_api final
   /// @copybrief microhal::uart::port::write_blocking
   template <typename Config> static bool write_blocking(std::span<const std::uint8_t> payload) noexcept
   {
-#if defined(CONFIG_UART)
+#if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
@@ -898,7 +898,7 @@ struct uart_api final
   /// @copybrief microhal::uart::port::read_blocking
   template <typename Config> static bool read_blocking(std::span<std::uint8_t> payload) noexcept
   {
-#if defined(CONFIG_UART)
+#if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
@@ -922,7 +922,7 @@ struct uart_api final
   /// @brief Starts an asynchronous receive operation.
   template <typename Config, auto Handler> static bool start_async_rx(std::span<std::uint8_t> payload) noexcept
   {
-#if defined(CONFIG_UART)
+#if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
@@ -947,28 +947,28 @@ struct uart_api final
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config, auto Handler> static bool start_async_tx(std::span<const std::uint8_t> payload) noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement asynchronous transmit.
+  template <typename Config, auto Handler> static status start_async_tx(std::span<const std::uint8_t> payload) noexcept
   {
     (void)payload;
     (void)Handler;
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig, typename AutobaudConfig> static bool arm_autobaud() noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig, typename AutobaudConfig> static status arm_autobaud() noexcept
   {
     (void)sizeof(UartConfig);
     (void)sizeof(AutobaudConfig);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig> static bool apply_autobaud(const std::uint32_t baud_rate) noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig> static status apply_autobaud(const std::uint32_t baud_rate) noexcept
   {
     (void)sizeof(UartConfig);
     (void)baud_rate;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -1063,14 +1063,14 @@ struct rtc_api final
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend does not implement RTC alarms.
   template <typename Config, auto Handler, typename AlarmType>
-  static bool enable_alarm(const AlarmType& alarm_time) noexcept
+  static status enable_alarm(const AlarmType& alarm_time) noexcept
   {
     (void)sizeof(Config);
     (void)Handler;
     (void)alarm_time;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -1148,7 +1148,7 @@ struct flash_api final
     if (rc == 0)
     {
       return flash_erase_region{.start_address = static_cast<std::uint32_t>(info.start_offset),
-                                .size_bytes = info.size};
+                                .size_bytes = static_cast<std::uint32_t>(info.size)};
     }
     if ((rc == -ENOTSUP) || (rc == -ENOSYS))
     {
@@ -1397,31 +1397,22 @@ struct adc_api final
 #endif
   }
 
-  /// @brief Returns false because ADC DMA is not implemented.
+  /// @brief Reports @ref status::unsupported because ADC DMA is not implemented.
   template <typename Config, auto Handler>
-  static bool start_dma(const std::uint8_t channel, std::span<std::uint16_t> buffer) noexcept
+  static status start_dma(const std::uint8_t channel, std::span<std::uint16_t> buffer) noexcept
   {
-#if defined(CONFIG_ADC)
     (void)channel;
     (void)buffer;
     (void)Handler;
-    return false;
-#else
-    (void)channel;
-    (void)buffer;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::adc::converter::start_continuous
-  template <typename Config> static bool start_continuous(const std::span<const std::uint8_t> channels) noexcept
+  template <typename Config> static status start_continuous(const std::span<const std::uint8_t> channels) noexcept
   {
-    if (channels.empty())
-    {
-      return false;
-    }
-    return read_blocking<Config>(channels.front()).has_value();
+    (void)sizeof(Config);
+    (void)channels;
+    return status::unsupported;
   }
 
   /// @copybrief microhal::adc::converter::start_async
@@ -1432,11 +1423,11 @@ struct adc_api final
 
   /// @copybrief microhal::adc::converter::start_dma_scan
   template <typename Config, auto Handler>
-  static bool start_dma_scan(const std::span<const std::uint8_t> channels, std::span<std::uint16_t> results) noexcept
+  static status start_dma_scan(const std::span<const std::uint8_t> channels, std::span<std::uint16_t> results) noexcept
   {
     if (channels.empty())
     {
-      return false;
+      return status::invalid_argument;
     }
     return start_dma<Config, Handler>(channels.front(), results);
   }
@@ -1498,21 +1489,14 @@ struct dac_api final
 #endif
   }
 
-  /// @brief Returns false because DAC DMA is not implemented.
+  /// @brief Reports @ref status::unsupported because DAC DMA is not implemented.
   template <typename Config, auto Handler>
-  static bool start_dma(const std::span<const std::uint16_t> data, const std::uint8_t channel) noexcept
+  static status start_dma(const std::span<const std::uint16_t> data, const std::uint8_t channel) noexcept
   {
-#if defined(CONFIG_DAC)
     (void)data;
     (void)channel;
     (void)Handler;
-    return false;
-#else
-    (void)data;
-    (void)channel;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::dac::converter::write_blocking
@@ -1523,7 +1507,7 @@ struct dac_api final
 
   /// @copybrief microhal::dac::converter::start_dma_waveform
   template <typename Config, auto Handler>
-  static bool start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
+  static status start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
   {
     return start_dma<Config, Handler>(samples, Config::channel);
   }
@@ -1819,17 +1803,11 @@ struct can_api final
 #endif
   }
 
-  /// @brief Returns false because CAN receive interrupts are not implemented.
-  template <typename Config, auto Handler> static bool enable_rx_interrupt() noexcept
+  /// @brief Reports @ref status::unsupported because CAN receive interrupts are not implemented.
+  template <typename Config, auto Handler> static status enable_rx_interrupt() noexcept
   {
-#if defined(CONFIG_CAN)
-    (void)device_from_config<Config>();
     (void)Handler;
-    return false;
-#else
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 };
 
@@ -2050,20 +2028,14 @@ struct sd_api final
 #endif
   }
 
-  /// @brief Returns false because generic SD block erase is not implemented.
+  /// @brief Reports @ref status::unsupported because generic SD block erase is not implemented.
+  /// @note The Zephyr disk access API has no block erase call that works across all media.
   template <typename Config>
-  static bool erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
+  static status erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
-#if defined(CONFIG_SDHC) || defined(CONFIG_DISK_ACCESS)
     (void)start_block;
     (void)block_count;
-    // Zephyr disk access API does not provide a generic block erase call across all media.
-    return false;
-#else
-    (void)start_block;
-    (void)block_count;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::sd::card::capacity_blocks
@@ -2648,7 +2620,7 @@ template <> struct backend_traits<zephyr_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = gpio_port_count,
             .max_frequency_hz = 0U,
             .alternate_function = true,
@@ -2718,12 +2690,12 @@ template <> struct backend_traits<zephyr_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = 12U,
             .max_frequency_hz = 12'500'000U,
             .fifo = true,
             .lpuart = true,
-            .autobaud = true,
+            .autobaud = false,
             .fifo_depth = 64U,
             .data_bits_mask = uart_data_bits_mask(uart_data_bits::eight)};
   }
@@ -2749,9 +2721,9 @@ template <> struct backend_traits<zephyr_tag> final
   {
     return {.supported = true,
             .blocking = true,
-            .non_blocking = true,
-            .isr = true,
-            .dma = true,
+            .non_blocking = false,
+            .isr = false,
+            .dma = false,
             .instance_count = 2U,
             .max_frequency_hz = 0U,
             .alignment_bytes = 4U,

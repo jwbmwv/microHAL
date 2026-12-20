@@ -140,7 +140,7 @@ microHAL/
   the typed `backend_traits<B>::x_capability()` accessors.
 - Per-peripheral aliases `uart_api_t<B>`, `i2c_api_t<B>`, ... resolve a backend's API struct. Because
   an alias template is only instantiated on use, a backend may implement a subset of the twenty
-  peripherals. `backend_dispatch_table<B>` still exists for compatibility but is deprecated: naming
+  peripherals. `backend_dispatch_table<B>` is marked `[[deprecated]]` and is removed in 2.0: naming
   it forces the backend to define all twenty.
 - Public peripheral facades are constrained by concepts and contain only `static inline` entry
   points. They hold no state.
@@ -280,6 +280,9 @@ struct console_uart_cfg final
 - `autobaud_config` names the GPIO sense pin, timer resource, supported baud range, and whether the UART RX pin is temporarily reconfigured as GPIO.
 - `autobaud_helper` is ISR-oriented: capture deltas arrive from a timer capture interrupt, are converted to a `baud_rate`, and are applied through the backend-specific UART hook.
 - When unused, no autobaud code is referenced or instantiated.
+- No backend currently advertises `uart_capability().autobaud`, so `autobaud_helper` cannot be instantiated
+  yet; every backend's `arm_autobaud`/`apply_autobaud` entry point returns `status::unsupported`. A backend
+  that implements both hooks must set the capability flag in the same change.
 
 ## Implementation Patterns
 
@@ -422,7 +425,10 @@ The `static_assert` targets are compile-time only: they have a no-op `main()` an
 behaviour. The mock backend exists to close that gap — see
 `include/microhal/backends/mock/traits.hpp`.
 
-Tests and examples are built with `-Werror` (`MICROHAL_WERROR`), which is what stops discarded
-`[[nodiscard]]` statuses from reappearing in code that is meant to demonstrate correct error
-handling. The flag is applied to microHAL's own targets only, never to the `INTERFACE` target that
-downstream projects consume.
+Tests and examples are built with `-Werror` (`MICROHAL_WERROR`) and the strict profile
+(`MICROHAL_ENABLE_STRICT`: `-fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic`), which is what stops
+discarded `[[nodiscard]]` statuses from reappearing in code that is meant to demonstrate correct error
+handling. These settings, the missing-MCU warning suppression and the expected backend count used by the
+tests are applied to microHAL's own targets only, never to the `INTERFACE` target that downstream projects
+consume. Tests that name a backend are defined only when `MICROHAL_BACKENDS` covers it, and both tests and
+examples are off by default when microHAL is not the top-level project.

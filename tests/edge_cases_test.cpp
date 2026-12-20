@@ -47,7 +47,7 @@ using mock_usb = microhal::usb::device<microhal::mock_tag, mock_usb_config>;
 static_assert(!mock_can::has_timing_configuration);
 static_assert(!mock_can::has_error_state);
 static_assert(!mock_can::has_bus_recovery);
-static_assert(!mock_i2c::has_bus_recovery);
+static_assert(mock_i2c::has_bus_recovery);
 static_assert(microhal::I2cMasterConcept<microhal::mock_tag, mock_i2c_config>);
 static_assert(!microhal::I2cMasterConcept<microhal::mock_tag, disallowed_stretch_i2c_config>);
 static_assert(!microhal::I2cMasterConcept<microhal::mock_tag, timed_stretch_i2c_config>);
@@ -260,8 +260,10 @@ int main()
 
   static std::array<std::uint8_t, std::numeric_limits<std::uint16_t>::max() + 1U> oversized_i2c_payload{};
   using stm32_i2c = microhal::i2c::master<test_backend, microhal::i2c::master_config<1U, 100'000U>>;
+  // STM32 leaves SCL/SDA ownership to the board binding, so without a hook recovery is unsupported.
+  static_assert(!stm32_i2c::has_bus_recovery);
   if ((stm32_i2c::write_blocking(0x50U, oversized_i2c_payload) != microhal::status::invalid_argument) ||
-      (mock_i2c::recover_bus() != microhal::status::unsupported))
+      (stm32_i2c::recover_bus() != microhal::status::unsupported))
   {
     return 1;
   }

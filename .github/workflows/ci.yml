@@ -91,14 +91,34 @@ jobs:
 
       # Compiling exactly one backend is the configuration real firmware uses. It also catches
       # headers that only compile because some other backend happened to be included first.
+      # Tests and examples that need other backends are not defined for a partial selection, so the
+      # documented full build and test run must pass for every single backend.
       - name: Configure with a single backend
         run: cmake -S . -B build -G Ninja -DMICROHAL_BACKENDS=${{ matrix.backend }}
 
-      - name: Build the header surface
-        run: cmake --build build --target microhal_backend_selection microhal_backend_api_contract
+      - name: Build
+        run: cmake --build build
 
-      - name: Verify the registry matches the selection
-        run: ctest --test-dir build --output-on-failure -R "microhal_backend_selection|microhal_backend_api_contract"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Test the installed package with the backend baked in at install time
+        run: |
+          cmake --install build --prefix "$PWD/build/install"
+          cmake -S tests/package_consumer -B build/consumer-baked -G Ninja \
+            -DCMAKE_PREFIX_PATH="$PWD/build/install"
+          cmake --build build/consumer-baked
+          ctest --test-dir build/consumer-baked --output-on-failure
+
+      - name: Test per-target backend selection against an unrestricted install
+        run: |
+          cmake -S . -B build-all -G Ninja -DMICROHAL_ENABLE_TESTS=OFF -DMICROHAL_ENABLE_EXAMPLES=OFF
+          cmake --install build-all --prefix "$PWD/build/install-all"
+          cmake -S tests/package_consumer -B build/consumer-per-target -G Ninja \
+            -DCMAKE_PREFIX_PATH="$PWD/build/install-all" \
+            -DMICROHAL_TEST_CONSUMER_BACKENDS=${{ matrix.backend }}
+          cmake --build build/consumer-per-target
+          ctest --test-dir build/consumer-per-target --output-on-failure
 
   freestanding:
     name: Freestanding compile

@@ -10,7 +10,11 @@
  *          #define MICROHAL_BACKENDS_EXPLICIT 1
  *          #define MICROHAL_ENABLE_STM32_HAL 1
  *          @endcode
- *          The equivalent CMake option is `MICROHAL_BACKENDS`, which forwards these definitions.
+ *          The equivalent CMake option is `MICROHAL_BACKENDS`, which forwards these definitions to
+ *          the `microhal::microhal` target. It only takes effect when microHAL itself is configured
+ *          (`add_subdirectory`, `FetchContent`, or `cmake --install` with the option set). A
+ *          `find_package` consumer of an unrestricted install selects per target with
+ *          `target_compile_definitions(app PRIVATE MICROHAL_BACKENDS_EXPLICIT=1 MICROHAL_ENABLE_<BACKEND>=1)`.
  * @copyright Copyright (c) 2026 James Baldwin
  * @author microHAL contributors
  * @ingroup backend_support

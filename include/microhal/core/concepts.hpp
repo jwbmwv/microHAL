@@ -245,6 +245,18 @@ template <typename Backend, peripheral_kind Peripheral> consteval bool validate_
 template <typename Config>
 concept BindingBackedConfig = requires { typename Config::binding; };
 
+namespace detail
+{
+template <typename Binding, bool = std::is_void_v<Binding>> struct config_binding_base
+{
+};
+
+template <typename Binding> struct config_binding_base<Binding, false>
+{
+  using binding = Binding;
+};
+} // namespace detail
+
 /**
  * @brief Tests whether a GPIO pin configuration matches a backend's GPIO contract.
  * @tparam Backend Backend tag to validate against.
@@ -960,7 +972,8 @@ template <typename Backend, typename Config> consteval bool pwm_config_compatibl
   }
   else
   {
-    return Config::frequency_hz > 0U;
+    return (Config::frequency_hz > 0U) &&
+           (!Config::enable_dead_time || backend_traits<Backend>::pwm_capability().dead_time);
   }
 }
 
@@ -991,7 +1004,9 @@ template <typename Backend, typename Config> consteval bool watchdog_config_comp
   }
   else
   {
-    return Config::timeout_ms > 0U;
+    constexpr auto capability = backend_traits<Backend>::watchdog_capability();
+    constexpr bool mode_supported = Config::independent_mode ? capability.independent : capability.window;
+    return (Config::timeout_ms > 0U) && mode_supported && (!Config::window_mode || capability.window);
   }
 }
 
@@ -1821,6 +1836,8 @@ template <typename Backend, typename Config> consteval bool validate_pwm_config(
         Config::enable_dead_time;
       }, "microHAL: PWM configuration must expose frequency_hz, polarity, and enable_dead_time.");
   static_assert(Config::frequency_hz > 0U, "microHAL: PWM frequency must be non-zero.");
+  static_assert(!Config::enable_dead_time || backend_traits<Backend>::pwm_capability().dead_time,
+                "microHAL: selected backend does not support PWM dead-time generation.");
   return true;
 }
 
@@ -1853,6 +1870,11 @@ template <typename Backend, typename Config> consteval bool validate_watchdog_co
         Config::window_mode;
       }, "microHAL: watchdog configuration must expose timeout_ms, independent_mode, and window_mode.");
   static_assert(Config::timeout_ms > 0U, "microHAL: watchdog timeout must be non-zero.");
+  static_assert(Config::independent_mode ? backend_traits<Backend>::watchdog_capability().independent
+                                         : backend_traits<Backend>::watchdog_capability().window,
+                "microHAL: selected backend does not support the requested watchdog mode.");
+  static_assert(!Config::window_mode || backend_traits<Backend>::watchdog_capability().window,
+                "microHAL: selected backend does not support watchdog window mode.");
   return true;
 }
 

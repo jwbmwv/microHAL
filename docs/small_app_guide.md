@@ -33,8 +33,11 @@ find_package(microhal REQUIRED)
 add_executable(my_app src/main.cpp)
 target_link_libraries(my_app PRIVATE microhal::microhal)
 
-# Pick one backend for production firmware builds.
-# set(MICROHAL_BACKENDS "STM32_HAL" CACHE STRING "" FORCE)
+# Pick one backend for production firmware builds. MICROHAL_BACKENDS only affects an
+# add_subdirectory/FetchContent build of microHAL; with find_package, select per target instead:
+target_compile_definitions(my_app PRIVATE
+  MICROHAL_BACKENDS_EXPLICIT=1
+  MICROHAL_ENABLE_STM32_HAL=1)
 ```
 
 ## 3) Small App Example (UART + GPIO)
@@ -90,11 +93,17 @@ Change one line in your app:
 using backend = microhal::zephyr_tag;
 ```
 
-Or constrain compiled backends in CMake:
+Or constrain compiled backends with `target_compile_definitions` (works with `find_package`):
 
 ```cmake
-set(MICROHAL_BACKENDS "ZEPHYR" CACHE STRING "" FORCE)
+target_compile_definitions(my_app PRIVATE
+  MICROHAL_BACKENDS_EXPLICIT=1
+  MICROHAL_ENABLE_ZEPHYR=1)
 ```
+
+When consuming microHAL through `add_subdirectory` or `FetchContent`, set
+`set(MICROHAL_BACKENDS "ZEPHYR" CACHE STRING "" FORCE)` before adding it instead. See the README's
+"Selecting backends" for installing with the selection baked in.
 
 ## 6) Host-Only Driver Testing Pattern
 

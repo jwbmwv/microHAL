@@ -59,6 +59,30 @@ through generic Zephyr or NuttX block I/O and is reported as unsupported. Kineti
 clock readback, but clock configuration and peripheral gating require application-provided bindings,
 so the RCC entry is conditional. The remaining ⚠️ entries identify partial or scaffolded paths.
 
+Capability claims must be backed by a working code path (`scripts/check_capability_claim_policy.sh`
+runs in CTest). Operations a backend does not implement return `unsupported` instead of a generic error:
+
+- The CRC facade exposes `random_number_generator` only on backends with a native entropy source
+  (Nordic, STM32 LL on families with an RNG block, Zephyr, mock). STM32 HAL and Kinetis provide
+  hardware CRC only and do not advertise an RNG; `crc::accelerator::read_random()` returns `unsupported`.
+- Kinetis ADC and DAC do not advertise DMA; `start_dma`, `start_continuous` and the DAC DMA entry
+  points return `unsupported`. Kinetis I2S operations return `unsupported` for the legacy
+  `automatic` mode without a binding.
+- STM32 LL flash forwards to the STM32 HAL flash backend when `MICROHAL_ENABLE_STM32_HAL` is set
+  and reports `unsupported` otherwise (the LL driver set has no flash-programming API).
+- Flash is blocking-only on every backend. `non_blocking`, `isr` and `dma` are not advertised (STM32 and
+  Zephyr no longer claim them), and `flash_config<..., EnableDma = true>` is rejected at compile time.
+  The `EnableDma`/`EnableInterrupts` template parameters are reserved for a future non-blocking flash API.
+- No backend currently advertises UART `autobaud`; `arm_autobaud`/`apply_autobaud` return `unsupported`
+  everywhere, and the generic `autobaud_helper` is therefore not instantiable.
+- RTC `alarm` is advertised only by Nordic and the mock backend; `enable_alarm` returns `unsupported` on
+  STM32 HAL/LL, Kinetis, Zephyr and NuttX.
+- GPIO `isr` is not advertised by Kinetis (no verifiable SDK path). STM32 LL advertises it only when the
+  HAL backend is enabled, because the LL `enable_interrupt` forwards to the HAL implementation.
+- Ethernet on STM32 LL, Kinetis and Nordic, DAC and SD/MMC on Nordic, and Zephyr ADC/DAC DMA, CAN RX
+  interrupt and SD erase operations return `unsupported`. The legacy raw-backend fallbacks in
+  `backend_selector.hpp` also return `unsupported`.
+
 STM32 HAL Ethernet and SD/MMC now route to real HAL calls and should be instantiated through binding-backed configs so board code can provide the concrete MAC and host resources. NuttX Ethernet uses raw packet sockets only when `CONFIG_NET_PKT` and Ethernet support are enabled. NuttX SD/MMC and Nordic flash support are likewise configuration/target-gated.
 
 STM32 LL QSPI and SD/MMC route through Cube HAL module APIs when the corresponding HAL modules are enabled in the Cube configuration (`HAL_QSPI_MODULE_ENABLED` / `HAL_SD_MODULE_ENABLED`) and the MCU family exposes those peripherals.
@@ -69,6 +93,13 @@ Legacy `automatic` adapters and other peripherals may still forward to HAL.
 I2S, generic stream-DMA callbacks, and flash erase-geometry queries retain their
 existing HAL dependencies. Both STM32 ADC tags share native acquisition with
 finite/circular DMA, hardware triggers, callbacks, and lifecycle APIs.
+
+GPIO DMA triggering is not provided by the STM32 HAL/LL, Kinetis or Zephyr GPIO
+facades; those capability flags are false. STM32 timer and PWM DMA, PWM
+complementary output/dead time, and watchdog window mode are also not implemented
+and are not advertised. Zephyr UART uses the generic unsupported DMA-mode adapter,
+so its UART DMA capability is false. Zephyr ADC `start_continuous()` is currently
+unsupported rather than a single blocking conversion.
 
 `*` Capability is conditional on the target SDK and/or hardware: STM32 LL forwards to HAL when the
 selected family supports the peripheral; Kinetis QSPI, SD, USB, and I2S require the relevant
@@ -131,6 +162,11 @@ capability record.
 
 Backends additionally publish two GPIO validation hooks that are not capability fields:
 `is_valid_gpio_pin<PinConfig>()` and `is_valid_alternate_function<PinConfig>()`.
+
+I2C `bus_recovery` is advertised only where the vendor SDK provides a recovery primitive (mock, Zephyr, NuttX with
+`CONFIG_I2C_RESET`, Nordic nrfx with `nrfx_twim_bus_recover`). STM32 and Kinetis report `false` because pin ownership is
+board-owned; `i2c::master::has_bus_recovery` is still true there when the binding supplies `recover_i2c_bus<Config>()`.
+See [I2C bus recovery](backend_sdk_requirements.md#i2c-bus-recovery).
 
 ## Concept-Level Validation Coverage
 

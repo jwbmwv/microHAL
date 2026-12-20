@@ -382,6 +382,53 @@ void i2c_master()
   detail::twim_states[0].finish(status::io_error);
   assert(last_result == status::io_error && i2c_api::transfer_status<config>() == status::io_error);
 }
+void check_driver_released_for_recovery()
+{
+  // nrfx may drive the pins only while the TWIM driver is uninitialized, and re-initialization needs the claim free.
+  auto* instance = detail::twim_instance(0U);
+  assert(!nrfx_twim_init_check(instance));
+  assert(detail::serial_claim(instance->p_twim, 4U) == status::ok);
+  detail::serial_release(instance->p_twim, 4U);
+}
+void i2c_recovery()
+{
+  // Earlier fixtures leave claims on the shared fake register block.
+  for (auto& resource : detail::serial_resources)
+    resource.store(0U);
+  auto* instance = detail::twim_instance(0U);
+  instance->cb.initialized = false;
+  assert(detail::initialize_twim<config>() == status::ok);
+  const auto initial_inits = fake::twim_inits;
+  fake::recover_hook = check_driver_released_for_recovery;
+
+  assert(i2c_api::recover_bus<config>() == status::ok);
+  assert(fake::recover_calls == 1U && fake::recover_scl_pin == 5U && fake::recover_sda_pin == 6U);
+  assert(fake::twim_uninits == 1U && fake::twim_inits == initial_inits + 1U);
+  assert(nrfx_twim_init_check(instance) && detail::serial_claim(instance->p_twim, 2U) == status::busy);
+
+  fake::recover_error = -ECANCELED;
+  assert(i2c_api::recover_bus<config>() == status::io_error);
+  assert(nrfx_twim_init_check(instance));
+  fake::recover_error = 0;
+
+  fake::twim_init_error = -EBUSY;
+  assert(i2c_api::recover_bus<config>() == status::busy);
+  assert(!nrfx_twim_init_check(instance));
+  fake::twim_init_error = 0;
+
+  // An uninitialized instance is recovered without being initialized by the call.
+  fake::recover_hook = nullptr;
+  const auto uninits = fake::twim_uninits, inits = fake::twim_inits;
+  assert(i2c_api::recover_bus<config>() == status::ok);
+  assert(fake::twim_uninits == uninits && fake::twim_inits == inits && !nrfx_twim_init_check(instance));
+  assert(detail::initialize_twim<config>() == status::ok);
+
+  const auto calls = fake::recover_calls;
+  assert(detail::twim_states[0].begin(completed));
+  assert(i2c_api::recover_bus<config>() == status::busy && fake::recover_calls == calls);
+  detail::twim_states[0].finish(status::error);
+  assert(i2c_api::recover_bus<slave_config>() == status::unsupported && fake::recover_calls == calls);
+}
 } // namespace
 int main()
 {
@@ -390,4 +437,5 @@ int main()
   slaves();
   resources();
   i2c_master();
+  i2c_recovery();
 }

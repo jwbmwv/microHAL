@@ -7,7 +7,7 @@
  */
 
 // STM32 PWM Motor Control Example
-// Demonstrates: Center-aligned PWM output, alternate-function pin muxing, soft-start ramp
+// Demonstrates: Edge-aligned PWM output, alternate-function pin muxing, soft-start ramp
 
 #include "microhal/gpio/gpio.hpp"
 #include "microhal/pwm/pwm.hpp"
@@ -19,20 +19,24 @@ namespace
 
 using backend = microhal::stm32_hal_tag;
 
-// Timer Configuration: TIM1 clocked from the 84 MHz timer domain in center-aligned mode
-using timer_cfg =
-    microhal::timers::timer_config<1U,        // TIM1
-                                   84000000U, // 84 MHz
-                                   microhal::timer_counter_mode::center_aligned, microhal::timer_clock_source::internal,
-                                   true, // Preload enable
-                                   false // One-pulse mode
-                                   >;
+// Board binding: the STM32 backends take the register block from `binding::base_address`.
+// This is TIM1 on the STM32F407 (RM0090 memory map, APB2 base 0x40010000).
+struct tim1_binding final
+{
+  static constexpr std::uintptr_t base_address{0x40010000U};
+  static constexpr std::uint32_t timer_clock_hz{84'000'000U};
+};
 
-// PWM Configuration: Channel 1 at 20 kHz with backend-managed duty updates
-using pwm_cfg = microhal::pwm::pwm_config<1U,    // TIM1
-                                          1U,    // Channel 1
-                                          20000U // 20 kHz PWM frequency
-                                          >;
+constexpr std::uint32_t timer_clock_hz = 84'000'000U; // TIM1 input clock, owned by board clock setup
+constexpr std::uint32_t pwm_frequency_hz = 20'000U;
+
+// Timer period is expressed in counter ticks; hardware auto-reload is programmed to period - 1.
+using timer_cfg = microhal::timers::timer_config<1U, timer_clock_hz, microhal::timer_counter_mode::up,
+                                                 microhal::timer_clock_source::internal, false, false, 0U,
+                                                 timer_clock_hz / pwm_frequency_hz, tim1_binding>;
+
+using pwm_cfg =
+    microhal::pwm::pwm_config<1U, 1U, pwm_frequency_hz, microhal::pwm_polarity::active_high, false, tim1_binding>;
 
 // GPIO: TIM1_CH1 (PA8), TIM1_CH1N (PA7) - alternate-function outputs for the power stage
 using pwm_high_side = microhal::gpio::pin_config<0U, 8U, microhal::gpio_mode::alternate, microhal::gpio_pull::none,

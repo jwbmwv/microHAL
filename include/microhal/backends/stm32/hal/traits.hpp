@@ -96,6 +96,7 @@
 #endif
 
 #include "microhal/backends/stm32/adc_registers.hpp"
+#include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/core/traits.hpp"
 
 namespace microhal::backends::stm32::hal
@@ -2570,20 +2571,20 @@ struct uart_api final
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig, typename AutobaudConfig> static bool arm_autobaud() noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig, typename AutobaudConfig> static status arm_autobaud() noexcept
   {
     (void)sizeof(UartConfig);
     (void)sizeof(AutobaudConfig);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig> static bool apply_autobaud(const std::uint32_t baud_rate) noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig> static status apply_autobaud(const std::uint32_t baud_rate) noexcept
   {
     (void)sizeof(UartConfig);
     (void)baud_rate;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -2673,14 +2674,14 @@ struct rtc_api final
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend does not implement RTC alarms.
   template <typename Config, auto Handler, typename AlarmType>
-  static bool enable_alarm(const AlarmType& alarm_time) noexcept
+  static status enable_alarm(const AlarmType& alarm_time) noexcept
   {
     (void)sizeof(Config);
     (void)Handler;
     (void)alarm_time;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -2867,6 +2868,26 @@ struct flash_api final
 struct timer_api final
 {
 #if MICROHAL_STM32_HAL_HAS_TIM
+  template <typename Config> static consteval std::uint32_t counter_mode() noexcept
+  {
+    static_assert(Config::clock_source == timer_clock_source::internal,
+                  "microHAL: STM32 timer external and core-cycle clock sources are not implemented.");
+    if constexpr (Config::counter_mode == timer_counter_mode::up)
+      return TIM_COUNTERMODE_UP;
+    else if constexpr (Config::counter_mode == timer_counter_mode::down)
+      return TIM_COUNTERMODE_DOWN;
+    else
+    {
+#if defined(TIM_COUNTERMODE_CENTERALIGNED3)
+      return TIM_COUNTERMODE_CENTERALIGNED3;
+#else
+      static_assert(dependent_false_v<Config>,
+                    "microHAL: center-aligned counting is unavailable for this STM32 family.");
+      return TIM_COUNTERMODE_UP;
+#endif
+    }
+  }
+
   /// @brief Returns the backend handle for the selected configuration.
   template <typename Config> static auto& handle() noexcept
   {
@@ -2882,7 +2903,7 @@ struct timer_api final
     auto& handle_storage = handle<Config>();
     handle_storage.Instance = peripheral_instance<TIM_TypeDef, Config>();
     handle_storage.Init.Prescaler = Config::prescaler;
-    handle_storage.Init.CounterMode = TIM_COUNTERMODE_UP;
+    handle_storage.Init.CounterMode = counter_mode<Config>();
     handle_storage.Init.Period = Config::period - 1U;
     handle_storage.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     handle_storage.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -3167,6 +3188,146 @@ struct dac_api final
 struct can_api final
 {
 #if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
+  template <typename Config> static consteval can_bit_timing initial_timing() noexcept
+  {
+    if constexpr (requires { Config::binding::clock_hz; })
+    {
+      constexpr std::uint64_t clock_hz = Config::binding::clock_hz;
+      constexpr std::uint32_t baudrate = Config::baudrate;
+      for (std::uint32_t total_quanta = 16U; total_quanta >= 8U; --total_quanta)
+      {
+        const std::uint64_t divisor = static_cast<std::uint64_t>(baudrate) * total_quanta;
+        if ((divisor == 0U) || (clock_hz % divisor != 0U))
+          continue;
+        const std::uint64_t prescaler = clock_hz / divisor;
+        if ((prescaler == 0U) || (prescaler > 1'024U))
+          continue;
+        const std::uint32_t phase2 = (total_quanta + 7U) / 8U;
+        const std::uint32_t phase1 = total_quanta - 2U - phase2;
+        if ((phase1 <= 16U) && (phase2 <= 8U))
+        {
+          return {static_cast<std::uint16_t>(prescaler), 1U, 1U, static_cast<std::uint8_t>(phase1),
+                  static_cast<std::uint8_t>(phase2)};
+        }
+      }
+    }
+    return {};
+  }
+
+  template <typename Config> static consteval std::uint32_t mode() noexcept
+  {
+    if constexpr (Config::mode == can_mode::normal)
+      return CAN_MODE_NORMAL;
+    else if constexpr (Config::mode == can_mode::loopback)
+      return CAN_MODE_LOOPBACK;
+    else if constexpr (Config::mode == can_mode::silent)
+      return CAN_MODE_SILENT;
+    else
+      return CAN_MODE_SILENT_LOOPBACK;
+  }
+
+  static std::uint32_t sjw_value(const std::uint8_t quanta) noexcept
+  {
+    switch (quanta)
+    {
+    case 1U:
+      return CAN_SJW_1TQ;
+    case 2U:
+      return CAN_SJW_2TQ;
+    case 3U:
+      return CAN_SJW_3TQ;
+    case 4U:
+      return CAN_SJW_4TQ;
+    default:
+      return CAN_SJW_1TQ;
+    }
+  }
+
+  static std::uint32_t bs1_value(const std::uint8_t quanta) noexcept
+  {
+    switch (quanta)
+    {
+    case 1U:
+      return CAN_BS1_1TQ;
+    case 2U:
+      return CAN_BS1_2TQ;
+    case 3U:
+      return CAN_BS1_3TQ;
+    case 4U:
+      return CAN_BS1_4TQ;
+    case 5U:
+      return CAN_BS1_5TQ;
+    case 6U:
+      return CAN_BS1_6TQ;
+    case 7U:
+      return CAN_BS1_7TQ;
+    case 8U:
+      return CAN_BS1_8TQ;
+    case 9U:
+      return CAN_BS1_9TQ;
+    case 10U:
+      return CAN_BS1_10TQ;
+    case 11U:
+      return CAN_BS1_11TQ;
+    case 12U:
+      return CAN_BS1_12TQ;
+    case 13U:
+      return CAN_BS1_13TQ;
+    case 14U:
+      return CAN_BS1_14TQ;
+    case 15U:
+      return CAN_BS1_15TQ;
+    case 16U:
+      return CAN_BS1_16TQ;
+    default:
+      return CAN_BS1_1TQ;
+    }
+  }
+
+  static std::uint32_t bs2_value(const std::uint8_t quanta) noexcept
+  {
+    switch (quanta)
+    {
+    case 1U:
+      return CAN_BS2_1TQ;
+    case 2U:
+      return CAN_BS2_2TQ;
+    case 3U:
+      return CAN_BS2_3TQ;
+    case 4U:
+      return CAN_BS2_4TQ;
+    case 5U:
+      return CAN_BS2_5TQ;
+    case 6U:
+      return CAN_BS2_6TQ;
+    case 7U:
+      return CAN_BS2_7TQ;
+    case 8U:
+      return CAN_BS2_8TQ;
+    default:
+      return CAN_BS2_1TQ;
+    }
+  }
+
+  static bool timing_supported(const can_bit_timing& timing) noexcept
+  {
+    const std::uint16_t bs1 = static_cast<std::uint16_t>(timing.propagation_segment) + timing.phase_segment1;
+    return timing.is_valid() && (timing.synchronization_jump_width <= 4U) && (bs1 <= 16U) &&
+           (timing.phase_segment2 <= 8U) && (timing.prescaler <= 1'024U);
+  }
+
+  static status set_timing(CAN_HandleTypeDef& handle_storage, const can_bit_timing& timing) noexcept
+  {
+    if (!timing_supported(timing))
+      return status::invalid_argument;
+    const std::uint8_t bs1 = static_cast<std::uint8_t>(timing.propagation_segment + timing.phase_segment1);
+    handle_storage.Init.Prescaler = timing.prescaler;
+    handle_storage.Init.SyncJumpWidth = sjw_value(timing.synchronization_jump_width);
+    handle_storage.Init.TimeSeg1 = bs1_value(bs1);
+    handle_storage.Init.TimeSeg2 = bs2_value(timing.phase_segment2);
+    return status::ok;
+  }
+
   /// @brief Returns the backend handle for the selected configuration.
   template <typename Config> static auto& handle() noexcept
   {
@@ -3179,13 +3340,17 @@ struct can_api final
   template <typename Config> static bool initialize() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
+    static_assert(!Config::enable_can_fd, "microHAL: STM32 bxCAN does not support CAN FD.");
+    static_assert(
+        requires { Config::binding::clock_hz; },
+        "microHAL: STM32 CAN binding must expose the CAN peripheral clock_hz.");
+    constexpr auto timing = initial_timing<Config>();
+    static_assert(timing.is_valid(), "microHAL: STM32 CAN baudrate is not exactly achievable from binding::clock_hz.");
     auto& handle_storage = handle<Config>();
     handle_storage.Instance = peripheral_instance<CAN_TypeDef, Config>();
-    handle_storage.Init.Prescaler = 16U;
-    handle_storage.Init.Mode = CAN_MODE_NORMAL;
-    handle_storage.Init.SyncJumpWidth = CAN_SJW_1TQ;
-    handle_storage.Init.TimeSeg1 = CAN_BS1_1TQ;
-    handle_storage.Init.TimeSeg2 = CAN_BS2_1TQ;
+    handle_storage.Init.Mode = mode<Config>();
+    if (set_timing(handle_storage, timing) != status::ok)
+      return false;
     handle_storage.Init.TimeTriggeredMode = DISABLE;
     handle_storage.Init.AutoBusOff = DISABLE;
     handle_storage.Init.AutoWakeUp = DISABLE;
@@ -3203,6 +3368,26 @@ struct can_api final
     return false;
 #else
     return false;
+#endif
+  }
+
+  /// @copybrief microhal::can::bus::configure_timing
+  template <typename Config> static status configure_timing(const can_bit_timing& timing) noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
+    auto& handle_storage = handle<Config>();
+    if (!timing_supported(timing))
+      return status::invalid_argument;
+    if (HAL_CAN_Stop(&handle_storage) != HAL_OK)
+      return status::error;
+    if (set_timing(handle_storage, timing) != status::ok)
+      return status::invalid_argument;
+    if (HAL_CAN_Init(&handle_storage) != HAL_OK)
+      return status::error;
+    return (HAL_CAN_Start(&handle_storage) == HAL_OK) ? status::ok : status::error;
+#else
+    (void)timing;
+    return status::unsupported;
 #endif
   }
 
@@ -3886,6 +4071,19 @@ struct dma_api final
 struct pwm_api final
 {
 #if MICROHAL_STM32_HAL_HAS_TIM
+  template <typename Config> static consteval std::uint32_t channel() noexcept
+  {
+    static_assert(Config::channel >= 1U && Config::channel <= 4U, "microHAL: STM32 PWM channel must be 1 through 4.");
+    if constexpr (Config::channel == 1U)
+      return TIM_CHANNEL_1;
+    else if constexpr (Config::channel == 2U)
+      return TIM_CHANNEL_2;
+    else if constexpr (Config::channel == 3U)
+      return TIM_CHANNEL_3;
+    else
+      return TIM_CHANNEL_4;
+  }
+
   /// @brief Returns the backend handle for the selected configuration.
   template <typename Config> static auto& handle() noexcept
   {
@@ -3898,11 +4096,14 @@ struct pwm_api final
   template <typename Config> static bool initialize() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
+    static_assert(!Config::enable_dead_time, "microHAL: STM32 PWM dead-time generation is not implemented.");
+    static_assert(Config::prescaler <= 65'535U, "microHAL: STM32 PWM prescaler exceeds the hardware limit.");
+    static_assert(Config::period >= 2U, "microHAL: STM32 PWM needs a valid binding timer clock and period.");
     auto& handle_storage = handle<Config>();
     handle_storage.Instance = peripheral_instance<TIM_TypeDef, Config>();
     handle_storage.Init.Prescaler = Config::prescaler;
     handle_storage.Init.CounterMode = TIM_COUNTERMODE_UP;
-    handle_storage.Init.Period = Config::period;
+    handle_storage.Init.Period = Config::period - 1U;
     handle_storage.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     handle_storage.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
 
@@ -3911,9 +4112,9 @@ struct pwm_api final
       TIM_OC_InitTypeDef oc_config{};
       oc_config.OCMode = TIM_OCMODE_PWM1;
       oc_config.Pulse = 0U;
-      oc_config.OCPolarity = TIM_OCPOLARITY_HIGH;
+      oc_config.OCPolarity = (Config::polarity == pwm_polarity::active_high) ? TIM_OCPOLARITY_HIGH : TIM_OCPOLARITY_LOW;
       oc_config.OCFastMode = TIM_OCFAST_DISABLE;
-      if (HAL_TIM_PWM_ConfigChannel(&handle_storage, &oc_config, TIM_CHANNEL_1) == HAL_OK) [[likely]]
+      if (HAL_TIM_PWM_ConfigChannel(&handle_storage, &oc_config, channel<Config>()) == HAL_OK) [[likely]]
       {
         return true;
       }
@@ -3930,8 +4131,8 @@ struct pwm_api final
 #if MICROHAL_STM32_HAL_HAS_TIM
     auto& handle_storage = handle<Config>();
     const std::uint32_t compare_value =
-        (static_cast<std::uint32_t>(handle_storage.Init.Period) * duty_permille) / 1000U;
-    __HAL_TIM_SET_COMPARE(&handle_storage, TIM_CHANNEL_1, compare_value);
+        (static_cast<std::uint32_t>(handle_storage.Init.Period + 1U) * duty_permille) / 1000U;
+    __HAL_TIM_SET_COMPARE(&handle_storage, channel<Config>(), compare_value);
 #else
     (void)duty_permille;
 #endif
@@ -3942,7 +4143,7 @@ struct pwm_api final
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
     auto& handle_storage = handle<Config>();
-    if (HAL_TIM_PWM_Start(&handle_storage, TIM_CHANNEL_1) == HAL_OK) [[likely]]
+    if (HAL_TIM_PWM_Start(&handle_storage, channel<Config>()) == HAL_OK) [[likely]]
     {
       return true;
     }
@@ -3957,7 +4158,7 @@ struct pwm_api final
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
     auto& handle_storage = handle<Config>();
-    if (HAL_TIM_PWM_Stop(&handle_storage, TIM_CHANNEL_1) == HAL_OK) [[likely]]
+    if (HAL_TIM_PWM_Stop(&handle_storage, channel<Config>()) == HAL_OK) [[likely]]
     {
       return true;
     }
@@ -3972,23 +4173,47 @@ struct watchdog_api final
 {
 #if defined(IWDG)
   static inline IWDG_HandleTypeDef handle_storage{};
+
+  template <typename Config> static consteval std::uint32_t prescaler() noexcept
+  {
+    constexpr auto timing = ::microhal::backends::stm32::iwdg_timing_for<Config>();
+    static_assert(timing.valid, "microHAL: STM32 watchdog timeout is outside the IWDG range for its LSI clock.");
+    if constexpr (timing.prescaler_divisor == 4U)
+      return IWDG_PRESCALER_4;
+    else if constexpr (timing.prescaler_divisor == 8U)
+      return IWDG_PRESCALER_8;
+    else if constexpr (timing.prescaler_divisor == 16U)
+      return IWDG_PRESCALER_16;
+    else if constexpr (timing.prescaler_divisor == 32U)
+      return IWDG_PRESCALER_32;
+    else if constexpr (timing.prescaler_divisor == 64U)
+      return IWDG_PRESCALER_64;
+    else if constexpr (timing.prescaler_divisor == 128U)
+      return IWDG_PRESCALER_128;
+    else
+      return IWDG_PRESCALER_256;
+  }
 #endif
 
   /// @copybrief microhal::watchdog::timer::initialize
-  template <typename Config> static bool initialize() noexcept
+  template <typename Config> static status initialize() noexcept
   {
 #if defined(IWDG)
+    static_assert(Config::independent_mode, "microHAL: STM32 only implements the independent watchdog.");
+    static_assert(!Config::window_mode, "microHAL: STM32 watchdog window mode is not implemented.");
+    constexpr auto timing = ::microhal::backends::stm32::iwdg_timing_for<Config>();
+    static_assert(timing.valid, "microHAL: STM32 watchdog timeout is outside the IWDG range for its LSI clock.");
     handle_storage.Instance = IWDG;
-    handle_storage.Init.Prescaler = IWDG_PRESCALER_32;
-    handle_storage.Init.Reload = 4095U;
+    handle_storage.Init.Prescaler = prescaler<Config>();
+    handle_storage.Init.Reload = timing.reload;
 
     if (HAL_IWDG_Init(&handle_storage) == HAL_OK) [[likely]]
     {
-      return true;
+      return status::ok;
     }
-    return false;
+    return status::error;
 #else
-    return false;
+    return status::unsupported;
 #endif
   }
 
@@ -4355,16 +4580,16 @@ struct crc_api final
 #endif
   }
 
-  /// @brief Returns zero because random-number access is not implemented.
+  /// @brief Returns zero; the STM32 HAL backend does not advertise an RNG, so the facade does not expose this.
   template <typename Config> static std::uint32_t get_random() noexcept
   {
-#if defined(RNG)
-    // Note: This should use RNG_HandleTypeDef, not CRC
-    // Placeholder showing concept
     return 0U;
-#else
-    return 0U;
-#endif
+  }
+
+  /// @brief Reports @ref status::unsupported; use the STM32 LL backend for hardware RNG access.
+  template <typename Config> static result<std::uint32_t> read_random() noexcept
+  {
+    return status::unsupported;
   }
 };
 
@@ -4462,7 +4687,7 @@ template <> struct backend_traits<stm32_hal_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = gpio_port_count,
             .max_frequency_hz = 0U,
             .alternate_function = true,
@@ -4545,7 +4770,7 @@ template <> struct backend_traits<stm32_hal_tag> final
               .max_frequency_hz = 12'500'000U,
               .fifo = true,
               .lpuart = backends::stm32::hal::family_has_lpuart,
-              .autobaud = true,
+              .autobaud = false,
               .fifo_depth = 16U,
               .parity = true,
               .two_stop_bits = true,
@@ -4570,7 +4795,7 @@ template <> struct backend_traits<stm32_hal_tag> final
             .max_frequency_hz = 12'500'000U,
             .fifo = true,
             .lpuart = true,
-            .autobaud = true,
+            .autobaud = false,
             .fifo_depth = 16U,
             .parity = true,
             .two_stop_bits = true,
@@ -4596,7 +4821,7 @@ template <> struct backend_traits<stm32_hal_tag> final
             .instance_count = 1U,
             .max_frequency_hz = 0U,
             .periodic = true,
-            .alarm = true,
+            .alarm = false,
             .calendar = false,
             .subsecond = false};
   }
@@ -4606,9 +4831,9 @@ template <> struct backend_traits<stm32_hal_tag> final
   {
     return {.supported = true,
             .blocking = true,
-            .non_blocking = true,
-            .isr = true,
-            .dma = true,
+            .non_blocking = false,
+            .isr = false,
+            .dma = false,
             .instance_count = 1U,
             .max_frequency_hz = 0U,
             .alignment_bytes = 8U,
@@ -4625,7 +4850,7 @@ template <> struct backend_traits<stm32_hal_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count =
                 (MICROHAL_STM32_HAL_FAMILY_SELECTED != 0) ? backends::stm32::hal::timer_instance_count : 14U,
             .max_frequency_hz = 200'000'000U,
@@ -4699,6 +4924,7 @@ template <> struct backend_traits<stm32_hal_tag> final
               .extended_ids = true,
               .remote_frames = true,
               .rx_interrupt = true,
+              .timing_configuration = true,
               .max_bitrate = 1'000'000U};
     }
 
@@ -4895,12 +5121,12 @@ template <> struct backend_traits<stm32_hal_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = 14U,
             .max_frequency_hz = 200'000'000U,
             .channel_count = 4U,
-            .complementary_output = true,
-            .dead_time = true,
+            .complementary_output = false,
+            .dead_time = false,
             .runtime_duty_update = true,
             .runtime_start_stop = true};
   }
@@ -4913,10 +5139,10 @@ template <> struct backend_traits<stm32_hal_tag> final
             .non_blocking = false,
             .isr = true,
             .dma = false,
-            .instance_count = 2U,
+            .instance_count = 1U,
             .max_frequency_hz = 0U,
             .independent = true,
-            .window = true,
+            .window = false,
             .min_timeout_ms = 1U,
             .max_timeout_ms = 32'768U,
             .runtime_refresh = true,
@@ -4971,23 +5197,6 @@ template <> struct backend_traits<stm32_hal_tag> final
   /// @brief Reports the backend's CRC capabilities.
   static consteval struct crc_capability crc_capability() noexcept
   {
-    if constexpr (MICROHAL_STM32_HAL_FAMILY_SELECTED != 0)
-    {
-      return {.supported = true,
-              .blocking = true,
-              .non_blocking = false,
-              .isr = false,
-              .dma = false,
-              .instance_count = 1U,
-              .max_frequency_hz = 0U,
-              .hardware_crc32 = true,
-              .programmable_polynomial = true,
-              .random_number_generator = backends::stm32::hal::family_has_rng,
-              .seed_configurable = false,
-              .output_xor_configurable = false,
-              .checksum_width_bits = 32U};
-    }
-
     return {.supported = true,
             .blocking = true,
             .non_blocking = false,
@@ -4997,7 +5206,7 @@ template <> struct backend_traits<stm32_hal_tag> final
             .max_frequency_hz = 0U,
             .hardware_crc32 = true,
             .programmable_polynomial = true,
-            .random_number_generator = true,
+            .random_number_generator = false,
             .seed_configurable = false,
             .output_xor_configurable = false,
             .checksum_width_bits = 32U};

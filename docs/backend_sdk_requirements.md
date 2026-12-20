@@ -106,6 +106,33 @@ I2S applies configured TX/RX role, framing standard, sample rate and master-cloc
 selection; the public sample format remains 16-bit. Receive DMA is exposed through
 `receive_async`/`receive_blocking` with an RX configuration.
 
+STM32 CAN, timer and PWM configs require a typed binding with `base_address`;
+`can_config`, `timer_config` and `pwm_config` accept that binding as a trailing
+template parameter. CAN bindings also provide the APB clock as `clock_hz`, and
+PWM bindings provide the timer input as `timer_clock_hz`. CAN initialization
+computes an exact bxCAN bitrate and maps all four `can_mode` values; unsupported
+CAN FD and unreachable bitrates fail at compile time. `configure_timing()` stops,
+reconfigures and restarts the controller.
+
+The public PWM config derives prescaler and counter ticks from `frequency_hz` and
+`binding::timer_clock_hz`, accepting at most 0.5% frequency error. `binding::period_max`
+can raise the default 16-bit period limit for a 32-bit timer. Period is counter ticks
+and STM32 programs auto-reload as `period - 1`. Channels 1–4 and active polarity are
+applied. STM32 PWM DMA, complementary output and dead-time generation are not
+implemented and are not advertised; requesting dead time is a compile-time error.
+
+STM32 IWDG derives prescaler/reload from `timeout_ms`. `watchdog_config` accepts an
+optional trailing binding type with `lsi_hz`; without it, the calculation assumes a
+nominal 32 kHz LSI. Actual timeout accuracy follows the board's LSI tolerance.
+Independent mode is supported; window mode is not. The LL readiness poll is bounded
+and returns `status::timeout`.
+
+STM32 timer configs use `binding::base_address`; up/down/center-aligned counting is
+applied where the family supports it. Only the internal clock source is implemented;
+external and core-cycle sources are rejected at compile time. Timer DMA is not
+implemented or advertised. `examples/stm32_can_communication.cpp` and
+`examples/stm32_pwm_motor_control.cpp` show the binding pattern for an STM32F407.
+
 STM32 vendor-validation auto-setup enables serial callback registration in its
 generated HAL configuration and instantiates public polled/interrupt/DMA bodies
 against the real SDK. Host state-machine tests exercise callbacks, ownership,
@@ -479,6 +506,24 @@ including actual enabled nrfx C drivers and public facade calls. This is not phy
 - Configure NuttX for the target board and enabled drivers before compiling microHAL; generated `nuttx/config.h` is required.
 - Include the NuttX public headers, architecture headers, and board headers in `MICROHAL_VENDOR_VALIDATION_NUTTX_INCLUDE_DIRS`.
 - Nucleo-H743ZI targets can expose Ethernet through the NuttX network stack, but raw-frame access additionally requires packet sockets (`CONFIG_NET_PKT`). The `nucleo-h743zi:netnsh` configuration used for validation does not enable `CONFIG_I2C`, MTD, or packet sockets; enable and register the corresponding drivers before claiming those runtime paths on that configuration.
+
+## I2C bus recovery
+
+`i2c::master::recover_bus()` releases a bus that a target holds low (typically SDA) by clocking SCL until the target lets go and then generating a STOP. It is blocking, must not be called from interrupt context, and must be serialized by the application against every other user of the peripheral. A transfer that was interrupted by the stuck bus is not resumed. The facade selects the implementation at compile time:
+
+1. The backend's `i2c_api::recover_bus<Config>()`. If it returns `status::unsupported` at run time, step 2 is tried.
+2. The board binding's `static status recover_i2c_bus<Config>() noexcept` (or `bool`), when `Config::binding` defines it. It must leave the peripheral initialized on success.
+3. Otherwise `status::unsupported`.
+
+`has_bus_recovery` is true when the backend advertises `i2c_capability().bus_recovery` or the binding supplies the hook. Results: `ok` (bus released), `io_error` (still stuck), `busy` (a transfer is active), `unsupported`.
+
+| Backend | Recovery path | Requirements |
+| --- | --- | --- |
+| Mock | Recorded as `operation::recover_bus`; returns the scripted `recorder::i2c_result`. | None. Simulation only. |
+| Nordic nrfx | `nrfx_twim_bus_recover(scl, sda)` with the binding's `scl_pin`/`sda_pin`. | Add nrfx `nrfx_twi_twim.c` to the application and use an nrfx release that provides the function; otherwise the capability is `false` and the call is `unsupported`. nrfx may drive the pins only while the TWIM driver is uninitialized, so an initialized instance is uninitialized, its SERIAL ownership released, recovered and re-initialized from the same configuration; if re-initialization fails that status is returned and `initialize()` must be called again. Returns `busy` while a transfer is active and `io_error` when SDA stays low. Pins are left as pulled-up open-drain outputs until the next initialization. TWIS (slave) configurations are `unsupported`. |
+| NuttX | `ioctl(fd, I2CIOC_RESET)` on the configured `/dev/i2cN` node. | `CONFIG_I2C_DRIVER` and `CONFIG_I2C_RESET`, and a lower half that implements `reset`; the capability is `false` without `CONFIG_I2C_RESET`, and `ENOTTY`/`ENOSYS` map to `unsupported`. |
+| Zephyr | `i2c_recover_bus()` on the bound device. | The driver implements recovery; `-ENOSYS`/`-ENOTSUP` map to `unsupported`. |
+| STM32 HAL / LL, Kinetis | No backend path. | Pin ownership, pin muxing and bit-bang timing are board-owned, so supply `recover_i2c_bus<Config>()` in the binding. Without it the call is `unsupported`. |
 
 ## Board Integration Contract (all backends)
 

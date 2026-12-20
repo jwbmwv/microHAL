@@ -1,0 +1,81 @@
+name: Release
+
+# Publishes a GitHub release when a vMAJOR.MINOR.PATCH tag is pushed. The tag must match the VERSION file,
+# include/microhal/version.hpp and a dated CHANGELOG.md section, and must point at a commit on main.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to validate (vMAJOR.MINOR.PATCH). A manual run validates only; it never publishes."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify ${{ inputs.tag || github.ref_name }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Check the tag is on main
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "refs/tags/${TAG}" origin/main; then
+            echo "Tag ${TAG} is not reachable from origin/main." >&2
+            exit 1
+          fi
+
+      - name: Check tag, VERSION, version header and CHANGELOG agree
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: bash ./scripts/check_release_metadata.sh "${TAG}"
+
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install --yes g++-13 cmake ninja-build
+
+      - name: Configure
+        env:
+          CC: gcc-13
+          CXX: g++-13
+        run: cmake -S . -B build -G Ninja
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  publish:
+    name: Publish release
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          bash ./scripts/check_release_metadata.sh "${TAG}" "${RUNNER_TEMP}/release-notes.md"
+          gh release create "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --title "microHAL ${TAG#v}" \
+            --notes-file "${RUNNER_TEMP}/release-notes.md"

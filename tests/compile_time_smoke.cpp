@@ -8,6 +8,8 @@
 
 #include <array>
 
+#include "microhal/backends/stm32/watchdog_timing.hpp"
+#include "microhal/can/can.hpp"
 #include "microhal/dac/dac.hpp"
 #include "microhal/dma/dma.hpp"
 #include "microhal/ethernet/ethernet.hpp"
@@ -22,9 +24,46 @@
 #include "microhal/timers/timer.hpp"
 #include "microhal/uart/uart.hpp"
 #include "microhal/uart/uart_autobaud.hpp"
+#include "microhal/watchdog/watchdog.hpp"
 
 using test_backend = microhal::stm32_hal_tag;
 using test_backend_ll = microhal::stm32_ll_tag;
+
+struct pwm_clock_binding final
+{
+  static constexpr std::uintptr_t base_address{0x40010000U};
+  static constexpr std::uint32_t timer_clock_hz{84'000'000U};
+};
+
+using derived_pwm_cfg =
+    microhal::pwm::pwm_config<1U, 2U, 20'000U, microhal::pwm_polarity::active_low, false, pwm_clock_binding>;
+static_assert(derived_pwm_cfg::prescaler == 0U);
+static_assert(derived_pwm_cfg::period == 4'200U);
+
+struct watchdog_clock_binding final
+{
+  static constexpr std::uint32_t lsi_hz{32'000U};
+};
+
+using derived_watchdog_cfg = microhal::watchdog::watchdog_config<0U, 100U, true, false, watchdog_clock_binding>;
+static_assert(microhal::backends::stm32::iwdg_timing_for<derived_watchdog_cfg>().valid);
+static_assert(microhal::backends::stm32::iwdg_timing_for<derived_watchdog_cfg>().prescaler_divisor == 4U);
+static_assert(microhal::backends::stm32::iwdg_timing_for<derived_watchdog_cfg>().reload == 799U);
+
+struct can_clock_binding final
+{
+  static constexpr std::uintptr_t base_address{0x40006400U};
+  static constexpr std::uint32_t clock_hz{42'000'000U};
+};
+
+using bound_can_cfg =
+    microhal::can::can_config<1U, 500'000U, microhal::can_mode::normal, false, true, can_clock_binding>;
+
+#if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
+static_assert(microhal::backends::stm32::hal::can_api::initial_timing<bound_can_cfg>().prescaler == 6U);
+static_assert(microhal::backends::stm32::hal::can_api::initial_timing<bound_can_cfg>().phase_segment1 == 10U);
+static_assert(microhal::backends::stm32::hal::can_api::initial_timing<bound_can_cfg>().phase_segment2 == 2U);
+#endif
 
 using led_pin_cfg = microhal::gpio::pin_config<0U, 5U, microhal::gpio_mode::output>;
 using i2c_cfg = microhal::i2c::master_config<1U, 400000U, microhal::i2c_address_mode::seven_bit, true, true>;
@@ -34,9 +73,10 @@ using dac_cfg = microhal::dac::dac_config<1U, 1U, microhal::dac_resolution::bits
 using uart_cfg = microhal::uart::port_config<2U, 115200U, microhal::uart_parity::none, microhal::uart_stop_bits::one,
                                              true, true, true, false>;
 using rtc_cfg = microhal::rtc::rtc_config<true, true>;
-using flash_cfg = microhal::flash::flash_config<8U, 2048U, true, true>;
+using flash_cfg = microhal::flash::flash_config<8U, 2048U>;
+using flash_dma_cfg = microhal::flash::flash_config<8U, 2048U, true>;
 using timer_cfg = microhal::timers::timer_config<3U, 1000000U, microhal::timer_counter_mode::up,
-                                                 microhal::timer_clock_source::internal, true, true>;
+                                                 microhal::timer_clock_source::internal, false, true>;
 using timer_channel_cfg = microhal::timers::channel_config<1U, true, false>;
 using dma_cfg = microhal::dma::dma_config<0U, 0U, 0U>;
 using autobaud_cfg = microhal::uart::autobaud_config<led_pin_cfg, timer_cfg, 9600U, 1000000U, true, false>;
@@ -268,6 +308,8 @@ static_assert(microhal::UartConcept<test_backend, console_uart_cfg>);
 static_assert(microhal::UartConcept<test_backend, console_uart_secondary_cfg>);
 static_assert(microhal::RtcConcept<test_backend, rtc_cfg>);
 static_assert(microhal::FlashConcept<test_backend, flash_cfg>);
+static_assert(!microhal::FlashConcept<test_backend, flash_dma_cfg>,
+              "flash must not advertise DMA: no backend implements DMA flash operations");
 static_assert(microhal::TimerConcept<test_backend, timer_cfg>);
 static_assert(microhal::TimerConcept<test_backend, aux_timer_cfg>);
 static_assert(microhal::PwmConcept<test_backend, motor_pwm_cfg>);
@@ -298,7 +340,8 @@ static_assert(
 
       return true;
     }());
-static_assert(microhal::AutobaudCapableConcept<test_backend, uart_cfg, autobaud_cfg>);
+static_assert(microhal::AutobaudCapableConcept<test_backend, uart_cfg, autobaud_cfg> ==
+              microhal::backend_traits<test_backend>::uart_capability().autobaud);
 
 #if defined(GPIO_MODE_IT_RISING) && defined(GPIO_MODE_IT_FALLING) && defined(GPIO_MODE_IT_RISING_FALLING)
 static_assert(microhal::backends::stm32::hal::hal_gpio_interrupt_mode(microhal::gpio_interrupt_trigger::rising) ==
@@ -357,6 +400,12 @@ template <typename Backend> void exercise_dac() noexcept
 
 int main()
 {
+#if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
+  observe(microhal::can::bus<test_backend, bound_can_cfg>::initialize());
+  observe(microhal::can::bus<test_backend, bound_can_cfg>::configure_timing({6U, 1U, 1U, 10U, 2U}));
+#endif
+  observe(microhal::watchdog::timer<test_backend, derived_watchdog_cfg>::initialize());
+  observe(microhal::watchdog::timer<test_backend_ll, derived_watchdog_cfg>::initialize());
   std::array<std::uint8_t, 4U> rx_payload{};
   constexpr std::array<std::uint8_t, 4U> tx_payload{{0x55U, 0xAAU, 0x11U, 0x22U}};
 

@@ -1,10 +1,13 @@
-set(MICROHAL_ENABLE_TESTS ON CACHE BOOL "Enable microHAL compile-time smoke tests")
-set(MICROHAL_ENABLE_EXAMPLES ON CACHE BOOL "Enable microHAL examples")
-set(MICROHAL_ENABLE_STRICT ON CACHE BOOL "Enable strict warnings and zero-overhead guardrails")
+option(MICROHAL_ENABLE_TESTS "Build microHAL's tests (default: only when microHAL is the top-level project)"
+	${PROJECT_IS_TOP_LEVEL})
+option(MICROHAL_ENABLE_EXAMPLES "Build microHAL's examples (default: only when microHAL is the top-level project)"
+	${PROJECT_IS_TOP_LEVEL})
+set(MICROHAL_ENABLE_STRICT ON CACHE BOOL
+	"Compile microHAL's own tests and examples with -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic (never exported to consumers)")
 set(MICROHAL_WERROR ON CACHE BOOL
 	"Treat warnings as errors for microHAL's own tests and examples (never for consumers of the INTERFACE target)")
 set(MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS ON CACHE BOOL
-	"Suppress backend fallback #warning diagnostics when host builds intentionally omit a concrete MCU family")
+	"Suppress backend fallback #warning diagnostics in microHAL's own host tests and examples (never exported to consumers)")
 set(MICROHAL_BACKENDS "" CACHE STRING
 	"Semicolon-separated list of backends to compile in (STM32_HAL, STM32_LL, KINETIS_ESPRESSO, ZEPHYR, NUTTX, NORDIC_NRFX, MOCK). Empty means all of them.")
 set(MICROHAL_VENDOR_VALIDATION OFF CACHE BOOL
@@ -22,7 +25,7 @@ set(MICROHAL_VENDOR_VALIDATION_STM32_INCLUDE_DIRS "" CACHE STRING
 set(MICROHAL_VENDOR_VALIDATION_ZEPHYR_INCLUDE_DIRS "" CACHE STRING
 	"Semicolon-separated Zephyr include directories, including generated headers, for vendor-validation builds")
 set(MICROHAL_VENDOR_VALIDATION_ZEPHYR_DEFINITIONS
-	"CONFIG_ZEPHYR_KERNEL;CONFIG_GPIO;CONFIG_I2C;CONFIG_SPI;CONFIG_FLASH;CONFIG_UART;CONFIG_COUNTER;CONFIG_ADC;CONFIG_DAC;CONFIG_CAN;CONFIG_USB_DEVICE_STACK;CONFIG_DMA;CONFIG_PWM;CONFIG_WATCHDOG;CONFIG_I2S;CONFIG_CLOCK_CONTROL;CONFIG_CRC;CONFIG_ENTROPY_GENERATOR"
+	"CONFIG_ZEPHYR_KERNEL;CONFIG_GPIO;CONFIG_I2C;CONFIG_SPI;CONFIG_FLASH;CONFIG_SERIAL;CONFIG_COUNTER;CONFIG_ADC;CONFIG_DAC;CONFIG_CAN;CONFIG_USB_DEVICE_STACK;CONFIG_DMA;CONFIG_PWM;CONFIG_WATCHDOG;CONFIG_I2S;CONFIG_CLOCK_CONTROL;CONFIG_CRC;CONFIG_ENTROPY_GENERATOR"
 	CACHE STRING
 	"Semicolon-separated CONFIG_* compile definitions used for Zephyr vendor-validation builds")
 set(MICROHAL_VENDOR_VALIDATION_NORDIC_INCLUDE_DIRS "" CACHE STRING

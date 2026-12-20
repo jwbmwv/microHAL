@@ -13,6 +13,25 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 project(microhal VERSION ${MICROHAL_VERSION} LANGUAGES C CXX)
 
+# include/microhal/version.hpp is checked in so header-only consumers (Zephyr modules, add_subdirectory,
+# plain include paths) need no generated file. Keep it in lockstep with VERSION.
+set(_microhal_version_header "${CMAKE_CURRENT_SOURCE_DIR}/include/microhal/version.hpp")
+foreach(_part MAJOR MINOR PATCH STRING)
+  if(_part STREQUAL "STRING")
+    set(_value_pattern "\"[0-9.]+\"")
+  else()
+    set(_value_pattern "[0-9]+")
+  endif()
+  file(STRINGS "${_microhal_version_header}" _line REGEX "^#define MICROHAL_VERSION_${_part} ${_value_pattern}$")
+  string(REGEX REPLACE "^#define MICROHAL_VERSION_${_part} \"?([0-9.]+)\"?$" "\\1" _microhal_header_${_part} "${_line}")
+endforeach()
+if(NOT "${_microhal_header_MAJOR}.${_microhal_header_MINOR}.${_microhal_header_PATCH}" STREQUAL "${PROJECT_VERSION}"
+   OR NOT "${_microhal_header_STRING}" STREQUAL "${PROJECT_VERSION}")
+  message(FATAL_ERROR
+    "include/microhal/version.hpp (${_microhal_header_MAJOR}.${_microhal_header_MINOR}."
+    "${_microhal_header_PATCH}, string \"${_microhal_header_STRING}\") does not match VERSION (${PROJECT_VERSION}).")
+endif()
+
 include(cmake/microhal-options.cmake)
 
 add_library(microhal INTERFACE)
@@ -23,9 +42,9 @@ target_include_directories(microhal INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 
-if(MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS)
-  target_compile_definitions(microhal INTERFACE MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1)
-endif()
+# The INTERFACE target carries only what a consumer needs: the include path, the C++20 minimum and the
+# backend selection below. Warning policy, -fno-exceptions/-fno-rtti, the missing-MCU suppression and the
+# expected backend count are applied to microHAL's own tests and examples at the end of this file.
 
 # Backend selection.
 #
@@ -70,8 +89,19 @@ if(_microhal_selected_backends STREQUAL "")
 else()
   list(LENGTH _microhal_selected_backends _microhal_backend_count)
 endif()
-target_compile_definitions(microhal INTERFACE
-  MICROHAL_EXPECTED_BACKEND_COUNT=${_microhal_backend_count})
+
+# True when every named backend is compiled into this build (an empty selection means all of them).
+function(_microhal_backends_available out_var)
+  set(_available TRUE)
+  if(NOT _microhal_selected_backends STREQUAL "")
+    foreach(_backend IN LISTS ARGN)
+      if(NOT "${_backend}" IN_LIST _microhal_selected_backends)
+        set(_available FALSE)
+      endif()
+    endforeach()
+  endif()
+  set(${out_var} ${_available} PARENT_SCOPE)
+endfunction()
 
 if(MICROHAL_VENDOR_VALIDATION)
   if(MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32")
@@ -333,15 +363,12 @@ if(MICROHAL_VENDOR_VALIDATION)
   endif()
 endif()
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(microhal INTERFACE
-    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
-    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
-    -Wall
-    -Wextra
-    -Wpedantic)
-endif()
+# ---------------------------------------------------------------------------------------------------
+# Tests and examples. Both are skipped by default when microHAL is consumed as a subproject
+# (see cmake/microhal-options.cmake) and are never part of the installed package.
+# ---------------------------------------------------------------------------------------------------
 
+# Nordic and NuttX vendor validation compile only the backend-agnostic targets.
 set(_microhal_build_full_matrix ON)
 if(MICROHAL_VENDOR_VALIDATION AND
    (MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "NORDIC" OR
@@ -349,43 +376,63 @@ if(MICROHAL_VENDOR_VALIDATION AND
   set(_microhal_build_full_matrix OFF)
 endif()
 
-if(_microhal_build_full_matrix)
-  if(MICROHAL_VENDOR_VALIDATION)
-    add_library(microhal_compile_time_smoke STATIC tests/compile_time_smoke.cpp)
-  else()
-    add_executable(microhal_compile_time_smoke tests/compile_time_smoke.cpp)
+# Sources that name a backend's tag cannot compile unless that backend is part of MICROHAL_BACKENDS,
+# so each one is defined only when the selection covers every backend it uses.
+_microhal_backends_available(_microhal_have_stm32_hal STM32_HAL)
+_microhal_backends_available(_microhal_have_nuttx NUTTX)
+_microhal_backends_available(_microhal_have_mock MOCK)
+_microhal_backends_available(_microhal_have_smoke_backends STM32_HAL STM32_LL)
+_microhal_backends_available(_microhal_have_mock_runtime_backends MOCK STM32_HAL)
+_microhal_backends_available(_microhal_have_edge_case_backends MOCK ZEPHYR STM32_HAL)
+_microhal_backends_available(_microhal_have_extended_backends STM32_HAL STM32_LL ZEPHYR NUTTX KINETIS_ESPRESSO)
+_microhal_backends_available(_microhal_have_all_backends ${_microhal_all_backends})
+
+if(MICROHAL_ENABLE_TESTS AND _microhal_build_full_matrix)
+  if(_microhal_have_smoke_backends)
+    if(MICROHAL_VENDOR_VALIDATION)
+      add_library(microhal_compile_time_smoke STATIC tests/compile_time_smoke.cpp)
+    else()
+      add_executable(microhal_compile_time_smoke tests/compile_time_smoke.cpp)
+    endif()
+    target_link_libraries(microhal_compile_time_smoke PRIVATE microhal::microhal)
+    if(MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32")
+      add_library(microhal_stm32_serial_instantiation OBJECT tests/stm32_serial_instantiation.cpp)
+      target_link_libraries(microhal_stm32_serial_instantiation PRIVATE microhal::microhal)
+      add_dependencies(microhal_compile_time_smoke microhal_stm32_serial_instantiation)
+    endif()
   endif()
-  target_link_libraries(microhal_compile_time_smoke PRIVATE microhal::microhal)
-  if(MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32")
-    add_library(microhal_stm32_serial_instantiation OBJECT tests/stm32_serial_instantiation.cpp)
-    target_link_libraries(microhal_stm32_serial_instantiation PRIVATE microhal::microhal)
-    add_dependencies(microhal_compile_time_smoke microhal_stm32_serial_instantiation)
+
+  if(_microhal_have_extended_backends)
+    add_executable(microhal_extended_peripherals tests/extended_peripherals_test.cpp)
+    target_link_libraries(microhal_extended_peripherals PRIVATE microhal::microhal)
   endif()
 
-  add_executable(microhal_extended_peripherals tests/extended_peripherals_test.cpp)
-  target_link_libraries(microhal_extended_peripherals PRIVATE microhal::microhal)
+  if(_microhal_have_edge_case_backends)
+    add_executable(microhal_edge_cases tests/edge_cases_test.cpp)
+    target_link_libraries(microhal_edge_cases PRIVATE microhal::microhal)
+  endif()
 
-  add_executable(microhal_edge_cases tests/edge_cases_test.cpp)
-  target_link_libraries(microhal_edge_cases PRIVATE microhal::microhal)
-
-  add_executable(microhal_multi_backend tests/multi_backend_validation.cpp)
-  target_link_libraries(microhal_multi_backend PRIVATE microhal::microhal)
+  if(_microhal_have_all_backends)
+    add_executable(microhal_multi_backend tests/multi_backend_validation.cpp)
+    target_link_libraries(microhal_multi_backend PRIVATE microhal::microhal)
+  endif()
 endif()
 
-if(NOT MICROHAL_VENDOR_VALIDATION OR MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32")
+if(MICROHAL_ENABLE_TESTS AND
+   (NOT MICROHAL_VENDOR_VALIDATION OR MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32"))
   foreach(_stm32_driver stm32_adc stm32_hal_serial stm32_ll_serial)
     if(MICROHAL_VENDOR_VALIDATION AND _stm32_driver STREQUAL "stm32_ll_serial")
       continue()
     endif()
     add_library(microhal_${_stm32_driver}_instantiation OBJECT tests/${_stm32_driver}_instantiation.cpp)
     target_link_libraries(microhal_${_stm32_driver}_instantiation PRIVATE microhal::microhal)
-    if(MICROHAL_VENDOR_VALIDATION)
+    if(MICROHAL_VENDOR_VALIDATION AND TARGET microhal_compile_time_smoke)
       add_dependencies(microhal_compile_time_smoke microhal_${_stm32_driver}_instantiation)
     endif()
   endforeach()
 endif()
 
-if(MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32")
+if(MICROHAL_ENABLE_TESTS AND MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32")
   add_library(microhal_stm32_ll_only_instantiation OBJECT
     tests/stm32_ll_serial_instantiation.cpp tests/stm32_adc_instantiation.cpp)
   target_compile_features(microhal_stm32_ll_only_instantiation PRIVATE cxx_std_20)
@@ -403,17 +450,19 @@ if(MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "
   add_dependencies(microhal_compile_time_smoke microhal_stm32_ll_only_instantiation)
 endif()
 
-# Backend-agnostic: this is the one test target that builds under any MICROHAL_BACKENDS selection.
-add_executable(microhal_backend_selection tests/backend_selection_test.cpp)
-target_link_libraries(microhal_backend_selection PRIVATE microhal::microhal)
+# Backend-agnostic: these test targets build under any MICROHAL_BACKENDS selection.
+if(MICROHAL_ENABLE_TESTS)
+  add_executable(microhal_backend_selection tests/backend_selection_test.cpp)
+  target_link_libraries(microhal_backend_selection PRIVATE microhal::microhal)
 
-add_executable(microhal_backend_api_contract tests/backend_api_contract_test.cpp)
-target_link_libraries(microhal_backend_api_contract PRIVATE microhal::microhal)
+  add_executable(microhal_backend_api_contract tests/backend_api_contract_test.cpp)
+  target_link_libraries(microhal_backend_api_contract PRIVATE microhal::microhal)
 
-add_executable(microhal_preset_capability_expectations tests/preset_capability_expectations_test.cpp)
-target_link_libraries(microhal_preset_capability_expectations PRIVATE microhal::microhal)
+  add_executable(microhal_preset_capability_expectations tests/preset_capability_expectations_test.cpp)
+  target_link_libraries(microhal_preset_capability_expectations PRIVATE microhal::microhal)
+endif()
 
-if(MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "NORDIC" AND
+if(MICROHAL_ENABLE_TESTS AND MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "NORDIC" AND
    MICROHAL_VENDOR_VALIDATION_NORDIC_DEFINITIONS MATCHES "(NRF52840_XXAA|NRF5340_XXAA_APPLICATION|NRF54H20_XXAA|NRF54L15_XXAA)")
   add_library(microhal_nordic_driver_instantiation OBJECT
     tests/nordic_nrfx_instantiation.cpp tests/nordic_acquisition_instantiation.cpp
@@ -476,7 +525,7 @@ if(MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "
 endif()
 
 # Host runtime tests use recording backends and deterministic SDK fixtures.
-if(NOT MICROHAL_VENDOR_VALIDATION)
+if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
   foreach(_peripheral I2C SPI)
     string(TOLOWER "${_peripheral}" _peripheral_lower)
     add_executable(microhal_clock_${_peripheral_lower} tests/diagnostics/clock.cpp)
@@ -486,10 +535,14 @@ if(NOT MICROHAL_VENDOR_VALIDATION)
       MICROHAL_BACKENDS_EXPLICIT=1 MICROHAL_ENABLE_MOCK=1
       MICROHAL_TEST_${_peripheral}=1 MICROHAL_TEST_CLOCK_HZ=1U)
   endforeach()
-  add_executable(microhal_mock_runtime tests/mock_runtime_test.cpp)
-  target_link_libraries(microhal_mock_runtime PRIVATE microhal::microhal)
-  add_executable(microhal_nordic_frontend tests/nordic_frontend_test.cpp)
-  target_link_libraries(microhal_nordic_frontend PRIVATE microhal::microhal)
+  if(_microhal_have_mock_runtime_backends)
+    add_executable(microhal_mock_runtime tests/mock_runtime_test.cpp)
+    target_link_libraries(microhal_mock_runtime PRIVATE microhal::microhal)
+  endif()
+  if(_microhal_have_mock)
+    add_executable(microhal_nordic_frontend tests/nordic_frontend_test.cpp)
+    target_link_libraries(microhal_nordic_frontend PRIVATE microhal::microhal)
+  endif()
   add_executable(microhal_nordic_logic tests/nordic_logic_test.cpp)
   target_link_libraries(microhal_nordic_logic PRIVATE microhal::microhal)
   add_library(microhal_nordic_instantiation OBJECT tests/nordic_acquisition_instantiation.cpp
@@ -576,135 +629,176 @@ if(NOT MICROHAL_VENDOR_VALIDATION)
   endforeach()
 endif()
 
-if(_microhal_build_full_matrix)
-  add_executable(example_stm32_adc_dma examples/stm32_adc_dma_sampling.cpp)
-  target_link_libraries(example_stm32_adc_dma PRIVATE microhal::microhal)
+if(MICROHAL_ENABLE_EXAMPLES AND _microhal_build_full_matrix)
+  set(_microhal_contractual_examples)
 
-  add_executable(example_stm32_pwm_motor examples/stm32_pwm_motor_control.cpp)
-  target_link_libraries(example_stm32_pwm_motor PRIVATE microhal::microhal)
+  # Vendor validation supplies SDK headers only: there is no startup code, linker script or driver
+  # source to link against. The examples are therefore compiled against the real headers but not linked.
+  if(MICROHAL_VENDOR_VALIDATION)
+    set(_microhal_example_kind OBJECT)
+  else()
+    set(_microhal_example_kind EXECUTABLE)
+  endif()
+  function(_microhal_add_example target)
+    if(_microhal_example_kind STREQUAL "OBJECT")
+      add_library(${target} OBJECT ${ARGN})
+    else()
+      add_executable(${target} ${ARGN})
+    endif()
+  endfunction()
 
-  add_executable(example_stm32_can_comm examples/stm32_can_communication.cpp)
-  target_link_libraries(example_stm32_can_comm PRIVATE microhal::microhal)
+  if(_microhal_have_stm32_hal)
+    foreach(_example
+        stm32_adc_dma:stm32_adc_dma_sampling
+        stm32_pwm_motor:stm32_pwm_motor_control
+        stm32_can_comm:stm32_can_communication
+        stm32_flash_log:stm32_flash_data_logging
+        stm32_ethernet:stm32_ethernet_frame_io
+        stm32_sd:stm32_sd_block_io)
+      string(REPLACE ":" ";" _example "${_example}")
+      list(GET _example 0 _example_target)
+      list(GET _example 1 _example_source)
+      _microhal_add_example(example_${_example_target} examples/${_example_source}.cpp)
+      target_link_libraries(example_${_example_target} PRIVATE microhal::microhal)
+      list(APPEND _microhal_contractual_examples example_${_example_target})
+    endforeach()
+  endif()
 
-  add_executable(example_stm32_flash_log examples/stm32_flash_data_logging.cpp)
-  target_link_libraries(example_stm32_flash_log PRIVATE microhal::microhal)
+  if(_microhal_have_nuttx)
+    _microhal_add_example(example_nuttx_device_paths examples/nuttx_device_path_bindings.cpp)
+    target_link_libraries(example_nuttx_device_paths PRIVATE microhal::microhal)
+    list(APPEND _microhal_contractual_examples example_nuttx_device_paths)
+  endif()
 
-  add_executable(example_stm32_ethernet examples/stm32_ethernet_frame_io.cpp)
-  target_link_libraries(example_stm32_ethernet PRIVATE microhal::microhal)
+  if(NOT MICROHAL_VENDOR_VALIDATION AND _microhal_have_stm32_hal)
+    add_library(microhal_example_stm32_uart_c_shim STATIC examples/stm32_uart_c_shim.cpp)
+    target_include_directories(microhal_example_stm32_uart_c_shim PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+    target_link_libraries(microhal_example_stm32_uart_c_shim PRIVATE microhal::microhal)
 
-  add_executable(example_stm32_sd examples/stm32_sd_block_io.cpp)
-  target_link_libraries(example_stm32_sd PRIVATE microhal::microhal)
+    add_executable(example_stm32_uart_c_api examples/stm32_uart_c_consumer.c)
+    target_link_libraries(example_stm32_uart_c_api PRIVATE microhal_example_stm32_uart_c_shim)
 
-  add_executable(example_nuttx_device_paths examples/nuttx_device_path_bindings.cpp)
-  target_link_libraries(example_nuttx_device_paths PRIVATE microhal::microhal)
+    add_library(microhal_example_stm32_i2c_spi_c_shim STATIC examples/stm32_i2c_spi_c_shim.cpp)
+    target_include_directories(microhal_example_stm32_i2c_spi_c_shim PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples)
+    target_link_libraries(microhal_example_stm32_i2c_spi_c_shim PRIVATE microhal::microhal)
+
+    add_executable(example_stm32_i2c_spi_c_api examples/stm32_i2c_spi_c_consumer.c)
+    target_link_libraries(example_stm32_i2c_spi_c_api PRIVATE microhal_example_stm32_i2c_spi_c_shim)
+    list(APPEND _microhal_contractual_examples example_stm32_uart_c_api example_stm32_i2c_spi_c_api)
+  endif()
+
+  if(_microhal_contractual_examples)
+    add_custom_target(microhal_contractual_examples DEPENDS ${_microhal_contractual_examples})
+  endif()
 endif()
 
-if(NOT MICROHAL_VENDOR_VALIDATION)
-  add_library(microhal_example_stm32_uart_c_shim STATIC examples/stm32_uart_c_shim.cpp)
-  target_include_directories(microhal_example_stm32_uart_c_shim PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/examples)
-  target_link_libraries(microhal_example_stm32_uart_c_shim PRIVATE microhal::microhal)
+# Settings that belong to microHAL's own tests and examples, never to the INTERFACE target that
+# downstream projects consume: the missing-MCU suppression, the expected backend count, the strict
+# language/warning profile and warnings-as-errors. -Werror is what keeps discarded [[nodiscard]]
+# statuses from creeping back into the examples that are supposed to demonstrate correct error handling.
+get_property(_microhal_own_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_microhal_target IN LISTS _microhal_own_targets)
+  get_target_property(_microhal_target_type ${_microhal_target} TYPE)
+  if(_microhal_target_type STREQUAL "INTERFACE_LIBRARY" OR _microhal_target_type STREQUAL "UTILITY")
+    continue()
+  endif()
 
-  add_executable(example_stm32_uart_c_api examples/stm32_uart_c_consumer.c)
-  target_link_libraries(example_stm32_uart_c_api PRIVATE microhal_example_stm32_uart_c_shim)
+  get_target_property(_microhal_target_links ${_microhal_target} LINK_LIBRARIES)
+  if(_microhal_target_links AND "microhal::microhal" IN_LIST _microhal_target_links)
+    target_compile_definitions(${_microhal_target} PRIVATE
+      MICROHAL_EXPECTED_BACKEND_COUNT=${_microhal_backend_count})
+    if(MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS)
+      target_compile_definitions(${_microhal_target} PRIVATE MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1)
+    endif()
+    if(MICROHAL_ENABLE_STRICT AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+      target_compile_options(${_microhal_target} PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
+        -Wall
+        -Wextra
+        -Wpedantic)
+    endif()
+  endif()
 
-  add_library(microhal_example_stm32_i2c_spi_c_shim STATIC examples/stm32_i2c_spi_c_shim.cpp)
-  target_include_directories(microhal_example_stm32_i2c_spi_c_shim PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/examples)
-  target_link_libraries(microhal_example_stm32_i2c_spi_c_shim PRIVATE microhal::microhal)
+  if(MICROHAL_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(${_microhal_target} PRIVATE -Werror)
+  endif()
+endforeach()
 
-  add_executable(example_stm32_i2c_spi_c_api examples/stm32_i2c_spi_c_consumer.c)
-  target_link_libraries(example_stm32_i2c_spi_c_api PRIVATE microhal_example_stm32_i2c_spi_c_shim)
-endif()
-
-if(_microhal_build_full_matrix)
-  add_custom_target(microhal_contractual_examples
-    DEPENDS
-      example_stm32_adc_dma
-      example_stm32_pwm_motor
-      example_stm32_can_comm
-      example_stm32_flash_log
-      example_stm32_ethernet
-      example_stm32_sd
-      example_nuttx_device_paths)
-endif()
-
-if(_microhal_build_full_matrix AND NOT MICROHAL_VENDOR_VALIDATION)
-  add_dependencies(microhal_contractual_examples example_stm32_uart_c_api example_stm32_i2c_spi_c_api)
-endif()
-
-# Warnings are errors for microHAL's own tests and examples, but never for the INTERFACE target,
-# which downstream projects consume. This is what keeps discarded [[nodiscard]] statuses from
-# creeping back into the examples that are supposed to demonstrate correct error handling.
-if(MICROHAL_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  get_property(_microhal_own_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
-  foreach(_microhal_target IN LISTS _microhal_own_targets)
-    get_target_property(_microhal_target_type ${_microhal_target} TYPE)
-    if(NOT _microhal_target_type STREQUAL "INTERFACE_LIBRARY" AND NOT _microhal_target_type STREQUAL "UTILITY")
-      target_compile_options(${_microhal_target} PRIVATE -Werror)
+if(MICROHAL_ENABLE_TESTS)
+  enable_testing()
+  foreach(_xipen 0 1)
+    if(TARGET microhal_nordic_system_qspi${_xipen})
+      add_test(NAME microhal_nordic_system_qspi${_xipen} COMMAND microhal_nordic_system_qspi${_xipen})
     endif()
   endforeach()
+  foreach(_fixture serial_state system_calendar system_rtc system_grtc system_can system_dma system_rng system_usb)
+    if(TARGET microhal_nordic_${_fixture})
+      add_test(NAME microhal_nordic_${_fixture} COMMAND microhal_nordic_${_fixture})
+    endif()
+  endforeach()
+  if(TARGET microhal_nordic_acquisition_state)
+    add_test(NAME microhal_nordic_acquisition_state COMMAND microhal_nordic_acquisition_state)
+  endif()
+  if(TARGET microhal_compile_time_smoke AND NOT MICROHAL_VENDOR_VALIDATION)
+    add_test(NAME microhal_compile_time_smoke COMMAND microhal_compile_time_smoke)
+  endif()
+  if(TARGET microhal_extended_peripherals)
+    add_test(NAME microhal_extended_peripherals COMMAND microhal_extended_peripherals)
+  endif()
+  if(TARGET microhal_edge_cases)
+    add_test(NAME microhal_edge_cases COMMAND microhal_edge_cases)
+  endif()
+  if(TARGET microhal_multi_backend)
+    add_test(NAME microhal_multi_backend COMMAND microhal_multi_backend)
+  endif()
+  add_test(NAME microhal_backend_selection COMMAND microhal_backend_selection)
+  add_test(NAME microhal_backend_api_contract COMMAND microhal_backend_api_contract)
+  add_test(NAME microhal_preset_capability_expectations COMMAND microhal_preset_capability_expectations)
+  add_test(NAME microhal_capability_claim_policy
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capability_claim_policy.sh)
+
+  if(NOT MICROHAL_VENDOR_VALIDATION)
+    foreach(_peripheral i2c spi)
+      add_test(NAME microhal_clock_${_peripheral} COMMAND microhal_clock_${_peripheral})
+    endforeach()
+    set(_microhal_test_cxx_standard "${CMAKE_CXX_STANDARD}")
+    if(_microhal_test_cxx_standard LESS 20 OR _microhal_test_cxx_standard STREQUAL "98")
+      set(_microhal_test_cxx_standard 20)
+    endif()
+    add_test(NAME microhal_clock_diagnostics
+      COMMAND ${CMAKE_COMMAND}
+        -S ${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics
+        -B ${CMAKE_CURRENT_BINARY_DIR}/tests/diagnostics
+        -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DCMAKE_CXX_STANDARD=${_microhal_test_cxx_standard})
+    if(TARGET microhal_mock_runtime)
+      add_test(NAME microhal_mock_runtime COMMAND microhal_mock_runtime)
+    endif()
+    add_test(NAME microhal_nordic_logic COMMAND microhal_nordic_logic)
+    if(TARGET microhal_nordic_frontend)
+      add_test(NAME microhal_nordic_frontend COMMAND microhal_nordic_frontend)
+    endif()
+    add_test(NAME microhal_stm32_serial_state COMMAND microhal_stm32_serial_state)
+    foreach(_stm32_fixture stm32_adc_state stm32_adc_register stm32_adc_modern_register
+        stm32_hal_uart_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern)
+      add_test(NAME microhal_${_stm32_fixture} COMMAND microhal_${_stm32_fixture})
+    endforeach()
+    foreach(_variant no_sdk sdk_common irq edma dma)
+      add_test(NAME microhal_kinetis_serial_${_variant} COMMAND microhal_kinetis_serial_${_variant})
+    endforeach()
+  endif()
 endif()
 
-enable_testing()
-foreach(_xipen 0 1)
-  if(TARGET microhal_nordic_system_qspi${_xipen})
-    add_test(NAME microhal_nordic_system_qspi${_xipen} COMMAND microhal_nordic_system_qspi${_xipen})
+if(MICROHAL_ENABLE_TESTS AND MICROHAL_ENABLE_EXAMPLES AND NOT MICROHAL_VENDOR_VALIDATION)
+  if(TARGET example_stm32_uart_c_api)
+    add_test(NAME example_stm32_uart_c_api COMMAND example_stm32_uart_c_api)
   endif()
-endforeach()
-foreach(_fixture serial_state system_calendar system_rtc system_grtc system_can system_dma system_rng system_usb)
-  if(TARGET microhal_nordic_${_fixture})
-    add_test(NAME microhal_nordic_${_fixture} COMMAND microhal_nordic_${_fixture})
+  if(TARGET example_stm32_i2c_spi_c_api)
+    add_test(NAME example_stm32_i2c_spi_c_api COMMAND example_stm32_i2c_spi_c_api)
   endif()
-endforeach()
-if(TARGET microhal_nordic_acquisition_state)
-  add_test(NAME microhal_nordic_acquisition_state COMMAND microhal_nordic_acquisition_state)
-endif()
-if(TARGET microhal_compile_time_smoke AND NOT MICROHAL_VENDOR_VALIDATION)
-  add_test(NAME microhal_compile_time_smoke COMMAND microhal_compile_time_smoke)
-endif()
-if(TARGET microhal_extended_peripherals)
-  add_test(NAME microhal_extended_peripherals COMMAND microhal_extended_peripherals)
-endif()
-if(TARGET microhal_edge_cases)
-  add_test(NAME microhal_edge_cases COMMAND microhal_edge_cases)
-endif()
-if(TARGET microhal_multi_backend)
-  add_test(NAME microhal_multi_backend COMMAND microhal_multi_backend)
-endif()
-add_test(NAME microhal_backend_selection COMMAND microhal_backend_selection)
-add_test(NAME microhal_backend_api_contract COMMAND microhal_backend_api_contract)
-add_test(NAME microhal_preset_capability_expectations COMMAND microhal_preset_capability_expectations)
-add_test(NAME microhal_capability_claim_policy
-  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capability_claim_policy.sh)
-
-if(NOT MICROHAL_VENDOR_VALIDATION)
-  foreach(_peripheral i2c spi)
-    add_test(NAME microhal_clock_${_peripheral} COMMAND microhal_clock_${_peripheral})
-  endforeach()
-  set(_microhal_test_cxx_standard "${CMAKE_CXX_STANDARD}")
-  if(_microhal_test_cxx_standard LESS 20 OR _microhal_test_cxx_standard STREQUAL "98")
-    set(_microhal_test_cxx_standard 20)
-  endif()
-  add_test(NAME microhal_clock_diagnostics
-    COMMAND ${CMAKE_COMMAND}
-      -S ${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics
-      -B ${CMAKE_CURRENT_BINARY_DIR}/tests/diagnostics
-      -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-      -DCMAKE_CXX_STANDARD=${_microhal_test_cxx_standard})
-  add_test(NAME microhal_mock_runtime COMMAND microhal_mock_runtime)
-  add_test(NAME microhal_nordic_logic COMMAND microhal_nordic_logic)
-  add_test(NAME microhal_nordic_frontend COMMAND microhal_nordic_frontend)
-  add_test(NAME microhal_stm32_serial_state COMMAND microhal_stm32_serial_state)
-  foreach(_stm32_fixture stm32_adc_state stm32_adc_register stm32_adc_modern_register
-      stm32_hal_uart_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern)
-    add_test(NAME microhal_${_stm32_fixture} COMMAND microhal_${_stm32_fixture})
-  endforeach()
-  foreach(_variant no_sdk sdk_common irq edma dma)
-    add_test(NAME microhal_kinetis_serial_${_variant} COMMAND microhal_kinetis_serial_${_variant})
-  endforeach()
-  add_test(NAME example_stm32_uart_c_api COMMAND example_stm32_uart_c_api)
-  add_test(NAME example_stm32_i2c_spi_c_api COMMAND example_stm32_i2c_spi_c_api)
 endif()
 
 include(GNUInstallDirs)
@@ -713,8 +807,7 @@ install(DIRECTORY include/microhal
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
 install(TARGETS microhal
-  EXPORT microhal-targets
-  INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  EXPORT microhal-targets)
 
 install(EXPORT microhal-targets
   FILE microhal-targets.cmake

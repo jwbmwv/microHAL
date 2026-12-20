@@ -92,6 +92,7 @@ struct master final
   static constexpr bool is_dma_capable{serial_dma_enabled<Config>()};
   static constexpr bool is_isr_capable{serial_interrupt_enabled<Config>()};
   static constexpr transfer_mode mode{configured_transfer_mode<Config>()};
+  /// @brief True when the backend advertises bus recovery or the board binding supplies `recover_i2c_bus<Config>()`.
   static constexpr bool has_bus_recovery = backend_traits<Backend>::i2c_capability().bus_recovery ||
                                            requires { Config::binding::template recover_i2c_bus<Config>(); };
   static constexpr bool supports_smbus_pec =
@@ -379,23 +380,39 @@ public:
   }
 
   /**
-   * @brief Attempts to recover the I2C bus from a stuck-line condition.
-   * @return @ref status::unsupported when neither the backend nor the board binding provides recovery.
+   * @brief Attempts to recover the I2C bus from a stuck-line condition (for example a target holding SDA low).
+   * @details Recovery clocks the bus until the target releases SDA and then generates a STOP condition. It is a
+   *          blocking call and must not be made from interrupt context. The configuration must not have a transfer
+   *          in flight: backends that detect one return @ref status::busy. Serialize the call against every other
+   *          user of the same peripheral; microHAL provides no locking.
+   *
+   *          The implementation is chosen at compile time:
+   *          1. The backend's own `i2c_api::recover_bus<Config>()` when it has one (Nordic nrfx, NuttX with
+   *             `CONFIG_I2C_RESET`, Zephyr, mock).
+   *          2. Otherwise, or when the backend returns @ref status::unsupported at run time, the board binding's
+   *             `Config::binding::recover_i2c_bus<Config>()` hook. SCL/SDA ownership, pin muxing and delays are
+   *             board-owned, so the STM32 and Kinetis backends rely on this hook.
+   *          The hook is a `static` function template returning @ref status (or `bool`) and `noexcept`; it must
+   *          leave the peripheral initialized and usable on success.
+   *
+   *          After a successful recovery the bus is idle, but a transfer that was interrupted by the stuck bus is
+   *          not resumed; reissue it.
+   * @return @ref status::ok when the bus is released, @ref status::io_error when it remains stuck,
+   *         @ref status::busy when a transfer is active, or @ref status::unsupported when neither the backend nor
+   *         the board binding provides recovery for this configuration. @ref has_bus_recovery reports whether
+   *         a recovery path exists at compile time.
    */
   [[nodiscard]] static status recover_bus() noexcept
   {
-    if constexpr (requires { i2c_api_t<Backend>::template recover_bus<Config>(); })
+    const status result = detail::as_status([] { return i2c_api_t<Backend>::template recover_bus<Config>(); });
+    if constexpr (requires { Config::binding::template recover_i2c_bus<Config>(); })
     {
-      return detail::as_status([] { return i2c_api_t<Backend>::template recover_bus<Config>(); });
+      if (result == status::unsupported)
+      {
+        return detail::as_status([] { return Config::binding::template recover_i2c_bus<Config>(); });
+      }
     }
-    else if constexpr (requires { Config::binding::template recover_i2c_bus<Config>(); })
-    {
-      return detail::as_status([] { return Config::binding::template recover_i2c_bus<Config>(); });
-    }
-    else
-    {
-      return status::unsupported;
-    }
+    return result;
   }
 
   /**

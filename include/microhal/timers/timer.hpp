@@ -17,11 +17,13 @@ namespace microhal::timers
 
 /**
  * @brief Compile-time timer configuration shared by general-purpose timer use cases.
+ * @tparam Binding Optional board binding. STM32 requires `base_address`.
  */
 template <std::uint8_t InstanceIndex, std::uint32_t ClockHz, timer_counter_mode CounterMode = timer_counter_mode::up,
           timer_clock_source ClockSource = timer_clock_source::internal, bool EnableDma = false,
-          bool EnableInterrupts = false, std::uint32_t Prescaler = 1U, std::uint32_t Period = 65'536U>
-struct timer_config final
+          bool EnableInterrupts = false, std::uint32_t Prescaler = 1U, std::uint32_t Period = 65'536U,
+          typename Binding = void>
+struct timer_config final : ::microhal::detail::config_binding_base<Binding>
 {
   static_assert(Period > 0U, "microHAL: timer period in ticks must be non-zero.");
 

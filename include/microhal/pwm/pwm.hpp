@@ -13,18 +13,65 @@
 namespace microhal::pwm
 {
 
+namespace detail
+{
+struct pwm_timing final
+{
+  std::uint32_t prescaler{0U};
+  std::uint32_t period{0U};
+  bool valid{false};
+};
+
+template <typename Binding, std::uint32_t FrequencyHz> consteval pwm_timing timing_for() noexcept
+{
+  if constexpr (requires { Binding::timer_clock_hz; })
+  {
+    if constexpr (FrequencyHz == 0U)
+      return {};
+
+    constexpr std::uint64_t clock_hz = Binding::timer_clock_hz;
+    constexpr std::uint64_t period_max = []
+    {
+      if constexpr (requires { Binding::period_max; })
+        return static_cast<std::uint64_t>(Binding::period_max);
+      return std::uint64_t{65'536U};
+    }();
+    for (std::uint64_t divider = 1U; divider <= 65'536U; ++divider)
+    {
+      const std::uint64_t target = static_cast<std::uint64_t>(FrequencyHz) * divider;
+      const std::uint64_t period = (clock_hz + target / 2U) / target;
+      if ((period < 2U) || (period > period_max))
+        continue;
+      const std::uint64_t actual_denominator = divider * period;
+      const std::uint64_t requested_clock = static_cast<std::uint64_t>(FrequencyHz) * actual_denominator;
+      const std::uint64_t error =
+          (clock_hz > requested_clock) ? clock_hz - requested_clock : requested_clock - clock_hz;
+      if (error * 1'000U <= requested_clock * 5U)
+        return pwm_timing{static_cast<std::uint32_t>(divider - 1U), static_cast<std::uint32_t>(period), true};
+    }
+  }
+  return {};
+}
+} // namespace detail
+
 /**
  * @brief Compile-time PWM configuration (typically timer-based).
+ * @tparam Binding Optional board binding with `base_address` and `timer_clock_hz`. A `period_max` member may
+ *         override the default 16-bit timer period limit.
  */
 template <std::uint8_t TimerIndex, std::uint8_t Channel, std::uint32_t FrequencyHz,
-          pwm_polarity Polarity = pwm_polarity::active_high, bool EnableDeadTime = false>
-struct pwm_config final
+          pwm_polarity Polarity = pwm_polarity::active_high, bool EnableDeadTime = false, typename Binding = void>
+struct pwm_config final : ::microhal::detail::config_binding_base<Binding>
 {
   static constexpr std::uint8_t timer_index{TimerIndex};
   static constexpr std::uint8_t channel{Channel};
   static constexpr std::uint32_t frequency_hz{FrequencyHz};
   static constexpr pwm_polarity polarity{Polarity};
   static constexpr bool enable_dead_time{EnableDeadTime};
+  static constexpr detail::pwm_timing timing{detail::timing_for<Binding, FrequencyHz>()};
+  static constexpr std::uint32_t prescaler{timing.prescaler};
+  /// @brief PWM period in counter ticks; hardware auto-reload is programmed to `period - 1`.
+  static constexpr std::uint32_t period{timing.period};
 };
 
 /**
@@ -41,11 +88,13 @@ struct output final
 
   /**
    * @brief Initializes the PWM output described by @p Config.
+   * @note STM32 derives timing from `Config::binding::timer_clock_hz`; the requested frequency is approximated within
+   *       0.5%, and `period` denotes counter ticks.
    * @return @ref status::ok on success; otherwise the backend initialization status.
    */
   [[nodiscard]] static inline status initialize() noexcept
   {
-    return detail::as_status([] { return pwm_api_t<Backend>::template initialize<Config>(); });
+    return ::microhal::detail::as_status([] { return pwm_api_t<Backend>::template initialize<Config>(); });
   }
 
   /**
@@ -60,8 +109,8 @@ struct output final
     {
       return status::invalid_argument;
     }
-    return detail::as_status([duty_permille]
-                             { return pwm_api_t<Backend>::template set_duty_cycle<Config>(duty_permille); });
+    return ::microhal::detail::as_status(
+        [duty_permille] { return pwm_api_t<Backend>::template set_duty_cycle<Config>(duty_permille); });
   }
 
   /**
@@ -84,7 +133,7 @@ struct output final
    */
   [[nodiscard]] static inline status start() noexcept
   {
-    return detail::as_status([] { return pwm_api_t<Backend>::template start<Config>(); });
+    return ::microhal::detail::as_status([] { return pwm_api_t<Backend>::template start<Config>(); });
   }
 
   /**
@@ -93,7 +142,7 @@ struct output final
    */
   [[nodiscard]] static inline status stop() noexcept
   {
-    return detail::as_status([] { return pwm_api_t<Backend>::template stop<Config>(); });
+    return ::microhal::detail::as_status([] { return pwm_api_t<Backend>::template stop<Config>(); });
   }
 
   /**
@@ -119,8 +168,8 @@ struct output final
     if (frequency_hz == 0U)
       return status::invalid_argument;
     if constexpr (requires { pwm_api_t<Backend>::template set_frequency<Config>(frequency_hz); })
-      return detail::as_status([frequency_hz]
-                               { return pwm_api_t<Backend>::template set_frequency<Config>(frequency_hz); });
+      return ::microhal::detail::as_status(
+          [frequency_hz] { return pwm_api_t<Backend>::template set_frequency<Config>(frequency_hz); });
     else
       return status::unsupported;
   }

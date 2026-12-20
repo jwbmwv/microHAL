@@ -9,11 +9,14 @@
     {
       "name": "contractual-examples-ci",
       "displayName": "Contractual Examples CI",
-      "description": "Build contractual examples against a concrete STM32 family when CI provides STM32 SDK include directories.",
+      "description": "Compile (without linking) the contractual examples against real STM32F407 headers with arm-none-eabi-g++. Set MICROHAL_STM32_SUPPORT_ROOT to the vendor-support directory.",
       "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build/contractual-examples-ci",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "arm-none-eabi-g++",
+        "CMAKE_TRY_COMPILE_TARGET_TYPE": "STATIC_LIBRARY",
+        "CMAKE_CXX_FLAGS": "-mcpu=cortex-m4 -mthumb",
         "MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS": "ON",
         "MICROHAL_VENDOR_VALIDATION": "ON",
         "MICROHAL_VENDOR_VALIDATION_PROVIDER": "STM32",
@@ -74,20 +77,16 @@
       "configurePreset": "contractual-examples-ci",
       "targets": [
         "microhal_contractual_examples",
-        "microhal_compile_time_smoke",
-        "microhal_extended_peripherals",
-        "microhal_edge_cases",
-        "microhal_multi_backend"
+        "microhal_compile_time_smoke"
       ]
     },
     {
       "name": "zephyr-backend-ci",
       "configurePreset": "zephyr-backend-ci",
       "targets": [
-        "microhal_compile_time_smoke",
-        "microhal_extended_peripherals",
-        "microhal_edge_cases",
-        "microhal_multi_backend"
+        "microhal_backend_selection",
+        "microhal_backend_api_contract",
+        "microhal_preset_capability_expectations"
       ]
     },
     {
@@ -120,6 +119,11 @@
     {
       "name": "zephyr-backend-ci",
       "configurePreset": "zephyr-backend-ci",
+      "filter": {
+        "include": {
+          "name": "microhal_backend_selection|microhal_backend_api_contract|microhal_preset_capability_expectations|microhal_capability_claim_policy"
+        }
+      },
       "output": {
         "outputOnFailure": true
       }

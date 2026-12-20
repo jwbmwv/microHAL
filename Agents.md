@@ -95,8 +95,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-- Tests and examples are enabled by default and use strict warnings; `MICROHAL_WERROR` controls
-  warnings-as-errors for project-owned targets, not downstream consumers.
+- Tests and examples are enabled by default when microHAL is the top-level project (and skipped by
+  default as a subproject; override with `MICROHAL_ENABLE_TESTS` / `MICROHAL_ENABLE_EXAMPLES`). They use
+  strict warnings (`MICROHAL_ENABLE_STRICT`); `MICROHAL_WERROR` controls warnings-as-errors. All of
+  these apply to project-owned targets only, never to downstream consumers. Tests and examples that
+  name a backend outside `MICROHAL_BACKENDS` are not defined, so the selected-backend commands above
+  build and pass for every single backend.
 - Choose focused validation for the changed surface, then broaden to hosted regression when
   appropriate. Use the CI workflow (`.github/workflows/ci.yml`) as the source of truth for
   formatting, static analysis, cross-compilation, and vendor-specific validation commands.

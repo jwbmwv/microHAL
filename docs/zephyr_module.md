@@ -25,47 +25,69 @@ The header is consumed by the Zephyr Twister test application under
 `tests/zephyr/` so drift between the example binding pattern and the backend is
 caught during Zephyr builds.
 
-## Twister And Renode
+## Twister, native_sim And Boards
 
-The Zephyr test application lives under `tests/zephyr/` and is meant to be run
-through Twister. The current Renode-targeted suites are:
+The Zephyr test application lives under `tests/zephyr/` and is run through
+Twister. The suites are:
 
-- `microhal.ztest.renode_stm32f4_disco`
-- `microhal.ztest.renode_frdm_k64f`
+- `microhal.ztest.native_sim` — runs on the host (`native_sim/native/64`)
+  against Zephyr's GPIO emulator and PTY UART. This is the only suite CI
+  executes.
+- `microhal.ztest.nrf52840dk` — builds for the nRF52840 DK; runs on the board
+  with `--device-testing`.
+- `microhal.ztest.renode_stm32f4_disco` and `microhal.ztest.renode_frdm_k64f` —
+  build for the reference boards. The names are historical: nothing in CI or
+  release validation runs them under Renode.
 
-The [Zephyr tests workflow](../.github/workflows/zephyr-tests.yml) builds both
-board suites with Twister against Zephyr v3.7.0 LTS and v4.5.0. CI uses
-`--build-only`; it checks configuration and compilation but does not execute the
-tests in Renode.
+The [Zephyr tests workflow](../.github/workflows/zephyr-tests.yml) builds the two
+board suites with Twister (`--build-only`) against Zephyr v3.7.0 LTS and v4.5.0,
+and additionally runs the `native_sim` suite on v4.5.0. It does not execute any
+suite on a board or under Renode.
 CI uses Python 3.12 and installs `setuptools<81` for Zephyr v3.7.0's legacy
 `pkg_resources` dependency.
-Each board uses a separate Twister output directory. CI prints failing build logs
+Each target uses a separate Twister output directory. CI prints failing build logs
 inline and uploads the available logs and reports for each Zephyr version.
 
-Run them with:
+Run the host test with:
 
 ```bash
 source /path/to/zephyr-env.sh
 
-west twister -T tests/zephyr -p stm32f4_disco --runner renode \
-  --extra-args="EXTRA_ZEPHYR_MODULES=/path/to/microHAL"
-
-west twister -T tests/zephyr -p frdm_k64f --runner renode \
-  --extra-args="EXTRA_ZEPHYR_MODULES=/path/to/microHAL"
+west twister -T tests/zephyr -p native_sim/native/64 --inline-logs
 ```
+
+Run the same application on a physical board (the smoke test: it toggles `led0`
+through the microHAL GPIO facade and transmits on the console UART):
+
+```bash
+west twister -T tests/zephyr -p nrf52840dk/nrf52840 --device-testing \
+  --device-serial /dev/ttyACM0 --west-flash
+```
+
+`stm32f4_disco` and `frdm_k64f` work the same way. The suite passes when the
+board boots, the ztest summary is printed on the console UART and both tests pass;
+it cannot observe the LED, so a visual or probe check is still needed to
+confirm the pin actually toggles.
 
 ## Runtime Coverage
 
-The current Renode suites intentionally validate the binding seam on peripherals
-that are present and dependable on both reference boards without extra external
-devices.
+The suites intentionally validate the binding seam on peripherals that are
+present and dependable on the reference targets without extra external devices.
 
-| Platform | Runner | Peripherals exercised | What the test does |
+| Platform | Runner | Peripherals exercised | Status |
 | --- | --- | --- | --- |
-| `stm32f4_disco` | Renode via Twister | GPIO, UART | Binds `led0` through `gpio_dt_spec`, toggles it through the microHAL GPIO facade, then binds `zephyr_console` and performs a blocking UART transmit through the Zephyr backend. |
-| `frdm_k64f` | Renode via Twister | GPIO, UART | Runs the same `led0` GPIO toggle/readback path and `zephyr_console` blocking UART transmit path against a Kinetis target. |
+| `native_sim/native/64` | Host executable via Twister | GPIO (emulated), UART (PTY) | Executed in CI (Zephyr v4.5.0) and locally on NCS v3.4.1 (Zephyr 4.4.2): 2/2 pass. |
+| `nrf52840dk/nrf52840` | Board via `--device-testing` | GPIO, UART | Builds locally on NCS v3.4.1; not run on hardware. |
+| `stm32f4_disco` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
+| `frdm_k64f` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
+
+Each test binds `led0` through `gpio_dt_spec`, toggles it through the microHAL
+GPIO facade and checks the level, then binds `zephyr_console` and performs a
+blocking UART transmit through the Zephyr backend. On `native_sim` the LED level
+is read from the GPIO emulator's output latch because `gpio_emul` does not
+report output-only pins through `gpio_pin_get`.
 
 Peripherals such as I2C, SPI, CAN, flash, DMA, PWM,
-watchdog, and I2S are now binding-aware in the Zephyr backend,
-but they are not yet runtime-verified in the Renode suites because those flows
+watchdog, and I2S are binding-aware in the Zephyr backend,
+but they are not runtime-verified because those flows
 need board-specific external-device models or more elaborate fixture setup.
