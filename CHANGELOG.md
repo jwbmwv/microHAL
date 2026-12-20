@@ -140,7 +140,8 @@ is the tree existing users of the repository are on.
   window on window-capable parts, reloads the counter, and returns `status::timeout` if the registers
   never update. STM32 HAL IWDG disables the window instead of leaving it at zero.
 - STM32 HAL CAN `configure_timing()` stops only a `LISTENING` controller and returns `status::error`
-  for an uninitialized (`RESET`) handle.
+  for an uninitialized (`RESET`) handle. A host HAL-fake test (`stm32_hal_can_state`) covers the
+  `RESET`/`READY`/`LISTENING`/`ERROR` transitions and the Stop/Init/Start failure paths.
 - The installed CMake package uses `CMAKE_INSTALL_INCLUDEDIR` for its include path instead of a
   hard-coded `include`.
 

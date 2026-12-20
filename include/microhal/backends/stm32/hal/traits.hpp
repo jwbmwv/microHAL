@@ -755,6 +755,41 @@ inline constexpr std::uint32_t dma_controller_count =
 #endif
     0U;
 
+/// @brief Returns the peripheral base address selected by the configuration.
+template <typename Config> consteval std::uintptr_t peripheral_base_address() noexcept
+{
+  if constexpr (requires { Config::base_address; })
+  {
+    return Config::base_address;
+  }
+  else if constexpr (requires { typename Config::binding; })
+  {
+    using binding = typename Config::binding;
+    if constexpr (requires { binding::base_address; })
+    {
+      return binding::base_address;
+    }
+    else
+    {
+      static_assert(dependent_false_v<Config>,
+                    "microHAL: STM32 peripheral configs must expose binding::base_address or Config::base_address.");
+      return 0U;
+    }
+  }
+  else
+  {
+    static_assert(dependent_false_v<Config>,
+                  "microHAL: STM32 peripheral configs must expose binding::base_address or Config::base_address.");
+    return 0U;
+  }
+}
+
+/// @brief Returns the peripheral instance selected by the configuration.
+template <typename PeripheralType, typename Config> constexpr auto peripheral_instance() noexcept -> PeripheralType*
+{
+  return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
+}
+
 #if defined(GPIOA)
 // Helper to get GPIO port base address
 /// @brief Returns the configured GPIO port.
@@ -966,41 +1001,6 @@ template <typename PinConfig> consteval std::uint8_t gpio_alternate_function() n
   }
 
   return gpio_no_alternate;
-}
-
-/// @brief Returns the peripheral base address selected by the configuration.
-template <typename Config> consteval std::uintptr_t peripheral_base_address() noexcept
-{
-  if constexpr (requires { Config::base_address; })
-  {
-    return Config::base_address;
-  }
-  else if constexpr (requires { typename Config::binding; })
-  {
-    using binding = typename Config::binding;
-    if constexpr (requires { binding::base_address; })
-    {
-      return binding::base_address;
-    }
-    else
-    {
-      static_assert(dependent_false_v<Config>,
-                    "microHAL: STM32 peripheral configs must expose binding::base_address or Config::base_address.");
-      return 0U;
-    }
-  }
-  else
-  {
-    static_assert(dependent_false_v<Config>,
-                  "microHAL: STM32 peripheral configs must expose binding::base_address or Config::base_address.");
-    return 0U;
-  }
-}
-
-/// @brief Returns the peripheral instance selected by the configuration.
-template <typename PeripheralType, typename Config> constexpr auto peripheral_instance() noexcept -> PeripheralType*
-{
-  return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
 }
 
 /// @brief Converts the I2C address mode to its HAL value.
