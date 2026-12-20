@@ -18,6 +18,39 @@ The active CMake preset determines which backend-selection and vendor macros are
 
 The compile-time guard target `microhal_preset_capability_expectations` exists specifically to enforce these host-vs-vendor conditional expectations for NuttX/Zephyr capabilities.
 
+Tests and examples that name a backend are defined only when the selection covers it, so each preset builds
+only the targets that apply:
+
+| Preset | Build preset targets |
+| --- | --- |
+| `contractual-examples-ci` | `microhal_contractual_examples`, `microhal_compile_time_smoke` |
+| `zephyr-backend-ci`, `nordic-backend-ci`, `nuttx-backend-ci` | `microhal_backend_selection`, `microhal_backend_api_contract`, `microhal_preset_capability_expectations` |
+
+Only the Nordic and NuttX presets are exercised by the CI presets. The STM32 runner script below is the validated STM32
+path: it builds `microhal_compile_time_smoke` and its instantiation targets for every family, and for STM32F4 it also
+builds `microhal_contractual_examples`. With Arm GCC the F407 smoke target also runs
+`microhal_stm32_zero_overhead`. In vendor-validation mode the examples are compiled as object libraries
+against the real ST headers and are not linked, because vendor validation supplies headers only (no startup code,
+linker script or HAL driver sources). The `contractual-examples-ci` preset needs `arm-none-eabi-g++` on `PATH`
+(CMSIS requires an Arm toolchain) and `MICROHAL_STM32_SUPPORT_ROOT`; the preset sets the compiler, `-mcpu=cortex-m4`
+and the STM32F407 device itself.
+
+```bash
+MICROHAL_STM32_SUPPORT_ROOT=$PWD/vendor-support cmake --preset contractual-examples-ci
+cmake --build --preset contractual-examples-ci
+```
+
+Compiling the examples proves they instantiate against the real headers. It does not prove they link or run on a
+board.
+
+The F407 code-generation check uses Arm GCC at `-O2` with separate function sections, no LTO
+and no identical-function folding. `scripts/check_stm32_zero_overhead.sh` checks nonempty
+sections, facade size versus direct size, and relocation kinds and targets, allowing different
+branch layouts. Simple GPIO and timer calls must also match byte for byte. PWM must not call
+a division helper. The serial baselines preserve address checks, timeouts and status mapping;
+polled UART and ADC call the same stateful backend directly. This measures entry points, not
+total firmware size or execution time.
+
 ## Nordic nrfx Validation
 
 Use the `nordic-backend-ci` preset with the required environment variables:

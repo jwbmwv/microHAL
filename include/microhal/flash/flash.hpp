@@ -18,6 +18,11 @@ namespace microhal::flash
 
 /**
  * @brief Compile-time FLASH erase and program constraints.
+ * @tparam ProgramAlignmentBytes Program alignment; a multiple of the backend minimum.
+ * @tparam EraseSizeBytes        Erase granularity; a multiple of the backend minimum.
+ * @tparam EnableDma             Reserved. No backend provides DMA flash operations, so requesting it is rejected at
+ *                               compile time.
+ * @tparam EnableInterrupts      Reserved. Flash operations are blocking on every backend.
  */
 template <std::uint32_t ProgramAlignmentBytes, std::uint32_t EraseSizeBytes, bool EnableDma = false,
           bool EnableInterrupts = false>

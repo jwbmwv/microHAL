@@ -9,7 +9,10 @@
 #pragma once
 
 #include <array>
+#include <climits>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 // Zephyr RTOS driver includes - conditional compilation when building for Zephyr
 #ifdef CONFIG_ZEPHYR_KERNEL
@@ -866,7 +869,7 @@ struct uart_api final
   /// @copybrief microhal::uart::port::initialize
   template <typename Config> static bool initialize() noexcept
   {
-#if defined(CONFIG_UART)
+#if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     return (dev != nullptr) && device_is_ready(dev);
 #else
@@ -877,7 +880,7 @@ struct uart_api final
   /// @copybrief microhal::uart::port::write_blocking
   template <typename Config> static bool write_blocking(std::span<const std::uint8_t> payload) noexcept
   {
-#if defined(CONFIG_UART)
+#if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
@@ -896,79 +899,168 @@ struct uart_api final
   }
 
   /// @copybrief microhal::uart::port::read_blocking
-  template <typename Config> static bool read_blocking(std::span<std::uint8_t> payload) noexcept
+  template <typename Config> static status read_blocking(std::span<std::uint8_t> payload) noexcept
   {
-#if defined(CONFIG_UART)
+#if defined(CONFIG_SERIAL)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
-      return false;
+      return status::error;
     }
 
+    constexpr std::int64_t timeout_ms = []
+    {
+      if constexpr (requires { Config::timeout_ms; })
+        return static_cast<std::int64_t>(Config::timeout_ms);
+      return std::int64_t{1000};
+    }();
+    // uart_poll_in() is non-blocking: -1 only means the next byte has not arrived yet. The bound covers the whole
+    // call, so a byte taken at or after the deadline also times out. A zero timeout still drains bytes that are
+    // already pending and only times out on the first empty poll. k_busy_wait() keeps the FIFO serviced between
+    // polls and also advances simulated time on native_sim.
+    const std::int64_t start_ms = k_uptime_get();
     for (std::uint8_t& byte : payload)
     {
-      if (uart_poll_in(dev, reinterpret_cast<unsigned char*>(&byte)) != 0)
+      for (;;)
       {
-        return false;
+        const int result = uart_poll_in(dev, reinterpret_cast<unsigned char*>(&byte));
+        if (result == 0)
+        {
+          if constexpr (timeout_ms > 0)
+          {
+            if ((k_uptime_get() - start_ms) >= timeout_ms)
+              return status::timeout;
+          }
+          break;
+        }
+        if (result == -ENOSYS)
+          return status::unsupported;
+        if (result != -1)
+          return (result == -EBUSY) ? status::busy : status::io_error;
+        if ((k_uptime_get() - start_ms) >= timeout_ms)
+          return status::timeout;
+        k_busy_wait(10U);
       }
     }
-    return true;
+    return status::ok;
 #else
     (void)payload;
-    return false;
+    return status::unsupported;
 #endif
   }
 
-  /// @brief Starts an asynchronous receive operation.
-  template <typename Config, auto Handler> static bool start_async_rx(std::span<std::uint8_t> payload) noexcept
+#if defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN)
+  /// @brief Receive progress owned by the backend between start_async_rx() and its completion callback.
+  template <typename Config> struct async_rx_state final
   {
-#if defined(CONFIG_UART)
+    static inline std::uint8_t* data{nullptr};
+    static inline std::size_t size{0U};
+    static inline std::size_t received{0U};
+    /// 0 idle, 1 being armed by start_async_rx(), 2 receiving.
+    static inline atomic_t active{ATOMIC_INIT(0)};
+  };
+
+  /// @brief Zephyr UART IRQ callback: drains the RX FIFO into the caller's buffer and completes the request.
+  template <typename Config, auto Handler> static void async_rx_isr(const struct device* dev, void*) noexcept
+  {
+    using state = async_rx_state<Config>;
+    // Zephyr 4.5 changed uart_irq_update() to return void; older releases return int. An unimplemented API makes
+    // uart_irq_rx_ready() report <= 0 as well, so its result is not needed.
+    (void)uart_irq_update(dev);
+    while (uart_irq_rx_ready(dev) > 0)
+    {
+      if (atomic_get(&state::active) != 2)
+      {
+        // No armed request owns the RX interrupt; stop it instead of spinning on unread data.
+        // start_async_rx() re-enables it once its request is armed.
+        uart_irq_rx_disable(dev);
+        return;
+      }
+      const int count =
+          uart_fifo_read(dev, state::data + state::received, static_cast<int>(state::size - state::received));
+      if (count <= 0)
+        return;
+      state::received += static_cast<std::size_t>(count);
+      if (state::received == state::size)
+      {
+        uart_irq_rx_disable(dev);
+        atomic_clear(&state::active);
+        if constexpr (std::is_null_pointer_v<decltype(Handler)>)
+          return;
+        else if constexpr (requires { Handler(status::ok); })
+          Handler(status::ok);
+        else
+          Handler();
+        return;
+      }
+    }
+  }
+#endif
+
+  /**
+   * @brief Starts an interrupt-driven receive that completes after `payload.size()` bytes.
+   * @details Needs `CONFIG_UART_INTERRUPT_DRIVEN`; otherwise reports @ref status::unsupported. The backend owns the
+   *          device's UART IRQ callback while the request is active, fills `payload` from the RX FIFO in interrupt
+   *          context, disables the RX interrupt and then invokes `Handler(status::ok)` (or `Handler()`), also in
+   *          interrupt context; a `nullptr` handler only fills the buffer. Returns @ref status::busy while a
+   *          receive for this configuration is active and @ref status::invalid_argument for an empty payload. There
+   *          is no automatic-mode RX abort.
+   */
+  template <typename Config, auto Handler> static status start_async_rx(std::span<std::uint8_t> payload) noexcept
+  {
+    static_assert(std::is_null_pointer_v<decltype(Handler)> || valid_serial_completion_handler<Handler>(),
+                  "microHAL: Zephyr UART receive completion handler must be nullptr or accept status or no arguments.");
+#if defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
-    {
-      return false;
-    }
+      return status::error;
+    if (payload.empty() || (payload.size() > static_cast<std::size_t>(INT_MAX)))
+      return status::invalid_argument;
 
-    if constexpr (requires { uart_irq_callback_set(dev, Handler); })
+    using state = async_rx_state<Config>;
+    if (!atomic_cas(&state::active, 0, 1))
+      return status::busy;
+    // Claimed but not armed: an interrupt arriving now sees no receiver until the fields are published.
+    state::data = payload.data();
+    state::size = payload.size();
+    state::received = 0U;
+    const int registered = uart_irq_callback_user_data_set(dev, &async_rx_isr<Config, Handler>, nullptr);
+    if (registered != 0)
     {
-      uart_irq_callback_set(dev, Handler);
-      uart_irq_rx_enable(dev);
-      (void)payload;
-      return true;
+      atomic_clear(&state::active);
+      return (registered == -ENOSYS || registered == -ENOTSUP) ? status::unsupported : status::error;
     }
-
-    (void)payload;
-    (void)Handler;
-    return false;
+    atomic_set(&state::active, 2);
+    uart_irq_rx_enable(dev);
+    return status::ok;
 #else
     (void)payload;
-    (void)Handler;
-    return false;
+    return status::unsupported;
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config, auto Handler> static bool start_async_tx(std::span<const std::uint8_t> payload) noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement asynchronous transmit.
+  template <typename Config, auto Handler> static status start_async_tx(std::span<const std::uint8_t> payload) noexcept
   {
     (void)payload;
     (void)Handler;
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig, typename AutobaudConfig> static bool arm_autobaud() noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig, typename AutobaudConfig> static status arm_autobaud() noexcept
   {
     (void)sizeof(UartConfig);
     (void)sizeof(AutobaudConfig);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig> static bool apply_autobaud(const std::uint32_t baud_rate) noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig> static status apply_autobaud(const std::uint32_t baud_rate) noexcept
   {
     (void)sizeof(UartConfig);
     (void)baud_rate;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -1063,14 +1155,14 @@ struct rtc_api final
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend does not implement RTC alarms.
   template <typename Config, auto Handler, typename AlarmType>
-  static bool enable_alarm(const AlarmType& alarm_time) noexcept
+  static status enable_alarm(const AlarmType& alarm_time) noexcept
   {
     (void)sizeof(Config);
     (void)Handler;
     (void)alarm_time;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -1148,7 +1240,7 @@ struct flash_api final
     if (rc == 0)
     {
       return flash_erase_region{.start_address = static_cast<std::uint32_t>(info.start_offset),
-                                .size_bytes = info.size};
+                                .size_bytes = static_cast<std::uint32_t>(info.size)};
     }
     if ((rc == -ENOTSUP) || (rc == -ENOSYS))
     {
@@ -1397,31 +1489,22 @@ struct adc_api final
 #endif
   }
 
-  /// @brief Returns false because ADC DMA is not implemented.
+  /// @brief Reports @ref status::unsupported because ADC DMA is not implemented.
   template <typename Config, auto Handler>
-  static bool start_dma(const std::uint8_t channel, std::span<std::uint16_t> buffer) noexcept
+  static status start_dma(const std::uint8_t channel, std::span<std::uint16_t> buffer) noexcept
   {
-#if defined(CONFIG_ADC)
     (void)channel;
     (void)buffer;
     (void)Handler;
-    return false;
-#else
-    (void)channel;
-    (void)buffer;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::adc::converter::start_continuous
-  template <typename Config> static bool start_continuous(const std::span<const std::uint8_t> channels) noexcept
+  template <typename Config> static status start_continuous(const std::span<const std::uint8_t> channels) noexcept
   {
-    if (channels.empty())
-    {
-      return false;
-    }
-    return read_blocking<Config>(channels.front()).has_value();
+    (void)sizeof(Config);
+    (void)channels;
+    return status::unsupported;
   }
 
   /// @copybrief microhal::adc::converter::start_async
@@ -1432,11 +1515,11 @@ struct adc_api final
 
   /// @copybrief microhal::adc::converter::start_dma_scan
   template <typename Config, auto Handler>
-  static bool start_dma_scan(const std::span<const std::uint8_t> channels, std::span<std::uint16_t> results) noexcept
+  static status start_dma_scan(const std::span<const std::uint8_t> channels, std::span<std::uint16_t> results) noexcept
   {
     if (channels.empty())
     {
-      return false;
+      return status::invalid_argument;
     }
     return start_dma<Config, Handler>(channels.front(), results);
   }
@@ -1498,21 +1581,14 @@ struct dac_api final
 #endif
   }
 
-  /// @brief Returns false because DAC DMA is not implemented.
+  /// @brief Reports @ref status::unsupported because DAC DMA is not implemented.
   template <typename Config, auto Handler>
-  static bool start_dma(const std::span<const std::uint16_t> data, const std::uint8_t channel) noexcept
+  static status start_dma(const std::span<const std::uint16_t> data, const std::uint8_t channel) noexcept
   {
-#if defined(CONFIG_DAC)
     (void)data;
     (void)channel;
     (void)Handler;
-    return false;
-#else
-    (void)data;
-    (void)channel;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::dac::converter::write_blocking
@@ -1523,7 +1599,7 @@ struct dac_api final
 
   /// @copybrief microhal::dac::converter::start_dma_waveform
   template <typename Config, auto Handler>
-  static bool start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
+  static status start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
   {
     return start_dma<Config, Handler>(samples, Config::channel);
   }
@@ -1819,17 +1895,11 @@ struct can_api final
 #endif
   }
 
-  /// @brief Returns false because CAN receive interrupts are not implemented.
-  template <typename Config, auto Handler> static bool enable_rx_interrupt() noexcept
+  /// @brief Reports @ref status::unsupported because CAN receive interrupts are not implemented.
+  template <typename Config, auto Handler> static status enable_rx_interrupt() noexcept
   {
-#if defined(CONFIG_CAN)
-    (void)device_from_config<Config>();
     (void)Handler;
-    return false;
-#else
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 };
 
@@ -2050,20 +2120,14 @@ struct sd_api final
 #endif
   }
 
-  /// @brief Returns false because generic SD block erase is not implemented.
+  /// @brief Reports @ref status::unsupported because generic SD block erase is not implemented.
+  /// @note The Zephyr disk access API has no block erase call that works across all media.
   template <typename Config>
-  static bool erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
+  static status erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
-#if defined(CONFIG_SDHC) || defined(CONFIG_DISK_ACCESS)
     (void)start_block;
     (void)block_count;
-    // Zephyr disk access API does not provide a generic block erase call across all media.
-    return false;
-#else
-    (void)start_block;
-    (void)block_count;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::sd::card::capacity_blocks
@@ -2648,7 +2712,7 @@ template <> struct backend_traits<zephyr_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = gpio_port_count,
             .max_frequency_hz = 0U,
             .alternate_function = true,
@@ -2712,18 +2776,25 @@ template <> struct backend_traits<zephyr_tag> final
   }
 
   /// @brief Reports the backend's UART capabilities.
+  /// @details In a Zephyr build, interrupt-driven receive (and therefore the non-blocking and ISR capabilities) is
+  /// only available with @c CONFIG_SERIAL and @c CONFIG_UART_INTERRUPT_DRIVEN. Hosted builds keep the full model.
   static consteval struct uart_capability uart_capability() noexcept
   {
+#if !defined(CONFIG_ZEPHYR_KERNEL) || (defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN))
+    constexpr bool interrupt_driven = true;
+#else
+    constexpr bool interrupt_driven = false;
+#endif
     return {.supported = true,
             .blocking = true,
-            .non_blocking = true,
-            .isr = true,
-            .dma = true,
+            .non_blocking = interrupt_driven,
+            .isr = interrupt_driven,
+            .dma = false,
             .instance_count = 12U,
             .max_frequency_hz = 12'500'000U,
             .fifo = true,
             .lpuart = true,
-            .autobaud = true,
+            .autobaud = false,
             .fifo_depth = 64U,
             .data_bits_mask = uart_data_bits_mask(uart_data_bits::eight)};
   }
@@ -2749,9 +2820,9 @@ template <> struct backend_traits<zephyr_tag> final
   {
     return {.supported = true,
             .blocking = true,
-            .non_blocking = true,
-            .isr = true,
-            .dma = true,
+            .non_blocking = false,
+            .isr = false,
+            .dma = false,
             .instance_count = 2U,
             .max_frequency_hz = 0U,
             .alignment_bytes = 4U,

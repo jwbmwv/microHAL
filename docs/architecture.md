@@ -10,7 +10,7 @@
 Optional newer-standard features must provide a material benefit and preserve the C++20 API
 and runtime behavior. Feature-test macros, rather than language-version checks alone, gate
 these additions. I2C/SPI clock validation uses C++26 generated assertion messages when available
-to include the requested frequency and backend maximum, with the original fixed messages otherwise.
+to include the requested frequency and backend maximum, with fixed messages otherwise.
 
 ## Diagram Set
 
@@ -140,7 +140,7 @@ microHAL/
   the typed `backend_traits<B>::x_capability()` accessors.
 - Per-peripheral aliases `uart_api_t<B>`, `i2c_api_t<B>`, ... resolve a backend's API struct. Because
   an alias template is only instantiated on use, a backend may implement a subset of the twenty
-  peripherals. `backend_dispatch_table<B>` still exists for compatibility but is deprecated: naming
+  peripherals. `backend_dispatch_table<B>` is marked `[[deprecated]]` and is removed in 2.0: naming
   it forces the backend to define all twenty.
 - Public peripheral facades are constrained by concepts and contain only `static inline` entry
   points. They hold no state.
@@ -222,7 +222,7 @@ to branch on.
 
 - Resource binding is a first-class integration concern across all backends, not just Zephyr.
 - Applications are expected to own a board directory outside the microHAL library tree that names concrete resources such as `status_led`, `console_uart`, `sensor_i2c`, `motor_pwm`, and `log_flash`.
-- Public configs may continue to use legacy numeric locators such as `instance_index`, `port_index`, `pin_index`, `timer_index`, and `channel`, but new integrations should prefer a nested `binding` type.
+- Public configs may use numeric locators such as `instance_index`, `port_index`, `pin_index`, `timer_index`, and `channel`, but board integrations should prefer a nested `binding` type.
 - The `binding` type carries backend-specific resource identity while the config keeps transport and policy choices such as baud rate, transfer mode, polarity, IRQ use, DMA intent, or sample rate.
 - The currently implemented Zephyr convention is: GPIO bindings expose `binding::spec` as a `gpio_dt_spec`, device-backed peripherals expose `binding::device` (resolved with `DEVICE_DT_GET()` in board code), and SPI bindings additionally expose `binding::spi_config`.
 - The currently implemented STM32 and Kinetis convention is: register-backed peripherals expose `binding::base_address`, while GPIO bindings expose `binding::port_index`, `binding::pin_index`, and backend-specific routing data such as `binding::alternate_function` or `binding::mux`.
@@ -280,6 +280,9 @@ struct console_uart_cfg final
 - `autobaud_config` names the GPIO sense pin, timer resource, supported baud range, and whether the UART RX pin is temporarily reconfigured as GPIO.
 - `autobaud_helper` is ISR-oriented: capture deltas arrive from a timer capture interrupt, are converted to a `baud_rate`, and are applied through the backend-specific UART hook.
 - When unused, no autobaud code is referenced or instantiated.
+- No backend currently advertises `uart_capability().autobaud`, so `autobaud_helper` cannot be instantiated
+  yet; every backend's `arm_autobaud`/`apply_autobaud` entry point returns `status::unsupported`. A backend
+  that implements both hooks must set the capability flag in the same change.
 
 ## Implementation Patterns
 
@@ -321,10 +324,9 @@ away `const`, which keeps the unsafe operation reviewable.
 
 ### Timeouts are configuration, not policy baked into the backend
 
-Blocking transfers previously used a hardcoded 1000 ms. `timeout_for<Config>()` reads
-`Config::timeout_ms` when the configuration provides one and otherwise falls back to
-`default_timeout_ms`, so `uart::port_config`, `i2c::master_config`, and `spi::master_config` can set
-their own deadline without breaking configurations written before the field existed.
+For blocking transfers, `timeout_for<Config>()` reads `Config::timeout_ms` when provided and
+otherwise uses `default_timeout_ms` (1000 ms). `uart::port_config`, `i2c::master_config`, and
+`spi::master_config` can each set their own deadline.
 
 ### Branch Prediction Hints
 Some backend paths use `[[likely]]` and `[[unlikely]]` to provide compiler branch-probability hints:
@@ -370,11 +372,12 @@ This guarantees:
 
 ## Concurrency and ISR Contract
 
-microHAL has no locks, no atomics, and no RTOS awareness. The contract is:
+microHAL provides no application locks or RTOS synchronization. Some backends use atomic state
+and short interrupt-masked sections to coordinate ownership and completion with an ISR. The contract is:
 
-- **Facades are stateless.** Any facade may be called from any context.
-- **Backend handle storage is not.** Backends keep `static inline` vendor handles keyed by the
-  configuration type, so two contexts driving the same `Config` concurrently is a data race.
+- **Facades are stateless.** The operation's context restrictions still apply.
+- **Backend storage is not.** Handles and transfer state can be keyed by configuration or by
+  peripheral identity. A busy check is not a substitute for application serialization.
 - **One owner per configuration.** A given peripheral configuration should be driven by exactly one
   thread, or by one thread plus its own completion ISR, never by two threads.
 - **Blocking calls are blocking.** `*_blocking` entry points spin inside the vendor SDK for up to
@@ -415,14 +418,18 @@ microHAL has no locks, no atomics, and no RTOS awareness. The contract is:
 | `microhal_backend_selection` | `static_assert` | The whole header surface builds with any single backend enabled, and the registry matches the CMake selection. |
 | `microhal_mock_runtime` | **runtime** | Actual call sequences, forwarded arguments, and `status` propagation, using the host recording backend. |
 | `example_stm32_*_c_api` | runtime | The C shim links and runs from a C translation unit, and rejects bad arguments. |
-| `scripts/check_zero_overhead.sh` | disassembly diff | Going through a facade produces instruction-for-instruction identical code to calling the backend directly. |
-| `scripts/validate_stm32_vendor_matrix.sh` | cross-compile | The STM32 HAL/LL backends compile against real ST headers for STM32C0/F4/G4 with `arm-none-eabi-g++`. |
+| `scripts/check_zero_overhead.sh` | disassembly diff | Normalized disassembly matches for a synthetic UART write through the facade and directly. |
+| `microhal_stm32_zero_overhead` | object-code comparison | Selected STM32F407 facade entry points are no larger than equivalent direct calls and have matching relocation kinds and targets. |
+| `scripts/validate_stm32_vendor_matrix.sh` | cross-compile | STM32 HAL/LL compile against real ST headers (C0/F4/G4 by default, all families with `full`). The F4 row also runs the code-generation checks. |
 
 The `static_assert` targets are compile-time only: they have a no-op `main()` and cannot observe
 behaviour. The mock backend exists to close that gap — see
 `include/microhal/backends/mock/traits.hpp`.
 
-Tests and examples are built with `-Werror` (`MICROHAL_WERROR`), which is what stops discarded
-`[[nodiscard]]` statuses from reappearing in code that is meant to demonstrate correct error
-handling. The flag is applied to microHAL's own targets only, never to the `INTERFACE` target that
-downstream projects consume.
+Tests and examples are built with `-Werror` (`MICROHAL_WERROR`) and the strict profile
+(`MICROHAL_ENABLE_STRICT`: `-fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic`), which is what stops
+discarded `[[nodiscard]]` statuses from reappearing in code that is meant to demonstrate correct error
+handling. These settings, the missing-MCU warning suppression and the expected backend count used by the
+tests are applied to microHAL's own targets only, never to the `INTERFACE` target that downstream projects
+consume. Tests that name a backend are defined only when `MICROHAL_BACKENDS` covers it, and both tests and
+examples are off by default when microHAL is not the top-level project.

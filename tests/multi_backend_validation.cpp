@@ -147,7 +147,7 @@ static_assert(!microhal::backend_traits<backend_nuttx>::gpio_capability().altern
 // Verify ISR support across backends
 static_assert(microhal::backend_traits<backend_stm32_hal>::gpio_capability().isr);
 static_assert(microhal::backend_traits<backend_stm32_ll>::gpio_capability().isr);
-static_assert(microhal::backend_traits<backend_kinetis>::gpio_capability().isr);
+static_assert(!microhal::backend_traits<backend_kinetis>::gpio_capability().isr);
 static_assert(microhal::backend_traits<backend_zephyr>::gpio_capability().isr);
 static_assert(!microhal::backend_traits<backend_nuttx>::gpio_capability().isr);
 
@@ -155,7 +155,7 @@ static_assert(!microhal::backend_traits<backend_nuttx>::gpio_capability().isr);
 static_assert(microhal::backend_traits<backend_stm32_hal>::uart_capability().dma);
 static_assert(microhal::backend_traits<backend_stm32_ll>::uart_capability().dma);
 static_assert(!microhal::backend_traits<backend_kinetis>::uart_capability().dma);
-static_assert(microhal::backend_traits<backend_zephyr>::uart_capability().dma);
+static_assert(!microhal::backend_traits<backend_zephyr>::uart_capability().dma);
 static_assert(!microhal::backend_traits<backend_nuttx>::uart_capability().dma);
 
 // Verify blocking support (should be universal)

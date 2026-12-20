@@ -39,6 +39,7 @@ struct driver
   static inline bool tx_failure{}, rx_failure{true};
   static inline int event_kind{};
   static inline status stop_result = status::ok, start_result = status::ok;
+  static inline void (*on_start)(){};
   static inline int tx_stops{}, rx_stops{}, irq_calls{}, dma_calls{};
   template <typename Config> static auto& handle()
   {
@@ -110,6 +111,8 @@ struct driver
   template <typename Config>
   static status start(handle_type&, std::span<const std::uint8_t>, std::span<std::uint8_t>, std::uint16_t, bool, bool)
   {
+    if (on_start)
+      on_start();
     return start_result;
   }
   template <typename Config> static status start_idle(handle_type&, std::span<std::uint8_t>)
@@ -123,8 +126,11 @@ template <transfer_mode Mode> struct config
   static constexpr auto transfer_mode_value = Mode;
   static constexpr auto timeout_ms = 3U;
 };
+using polled = config<transfer_mode::polled>;
 using irq = config<transfer_mode::interrupt>;
 using dma = config<transfer_mode::dma>;
+static_assert(sizeof(engine::state<polled>()) < sizeof(engine::state<irq>()));
+static_assert(sizeof(engine::state<irq>()) < sizeof(engine::state<dma>()));
 int tx_done{}, rx_done{}, events{}, previous_calls{};
 status tx_result{}, rx_result{}, event_result{};
 std::array<std::uint8_t*, 16> starts{};
@@ -165,6 +171,29 @@ int main()
 {
   std::array<std::uint8_t, 8> bytes{};
   restore_originals();
+  assert((engine::write<polled, nullptr>(bytes) == status::unsupported));
+  assert(engine::initialize<polled>() == status::ok);
+  assert((engine::write<polled, tx_handler>(bytes) == status::unsupported));
+  assert((engine::start_receive_to_idle<polled, stream_handler>(bytes) == status::unsupported));
+  driver::on_start = []
+  {
+    driver::on_start = nullptr;
+    std::array<std::uint8_t, 1> nested{};
+    assert((engine::write<polled, nullptr>(nested) == status::busy));
+    assert(engine::initialize<polled>() == status::busy);
+  };
+  driver::start_result = status::timeout;
+  assert((engine::write<polled, nullptr>(bytes) == status::timeout));
+  assert(engine::transfer_status<polled>() == status::timeout && driver::on_start == nullptr);
+  driver::start_result = status::ok;
+  driver::rx_ready = false;
+  assert((engine::read<polled, nullptr>(bytes) == status::busy));
+  driver::rx_ready = true;
+  assert((engine::read<polled, nullptr>(bytes) == status::ok));
+  assert(engine::tx_status<polled>() == status::timeout && engine::rx_status<polled>() == status::ok);
+  assert(engine::transfer_status<polled>() == status::ok && engine::abort<polled>() == status::ok);
+  assert(driver::h.tx == previous && driver::h.rx == previous && driver::h.error == previous);
+
   assert(engine::initialize<irq>() == status::ok);
   assert((engine::write<irq, tx_handler>(bytes) == status::ok));
   assert((engine::read<irq, rx_handler>(bytes) == status::ok));
@@ -198,6 +227,9 @@ int main()
   assert(tx_done == 2 && tx_result == status::ok && driver::h.error == previous);
 
   assert((engine::start_receive_to_idle<irq, stream_handler>(bytes) == status::ok));
+  assert((engine::write<irq, tx_handler>(bytes) == status::ok));
+  driver::h.tx(&driver::h);
+  assert(tx_done == 3 && events == 0 && driver::h.event != previous_event);
   driver::h.event(&driver::h, 3U);
   assert(events == 1 && lengths[0] == 3 && starts[0] == bytes.data());
   assert(driver::h.event == previous_event && driver::h.rx == previous);

@@ -15,9 +15,11 @@ namespace microhal::watchdog
 
 /**
  * @brief Compile-time watchdog configuration.
+ * @tparam Binding Optional board binding; STM32 may provide `lsi_hz` for IWDG timeout calculation.
  */
-template <std::uint8_t InstanceIndex, std::uint32_t TimeoutMs, bool IndependentMode = true, bool WindowMode = false>
-struct watchdog_config final
+template <std::uint8_t InstanceIndex, std::uint32_t TimeoutMs, bool IndependentMode = true, bool WindowMode = false,
+          typename Binding = void>
+struct watchdog_config final : ::microhal::detail::config_binding_base<Binding>
 {
   static constexpr std::uint8_t instance_index{InstanceIndex};
   static constexpr std::uint32_t timeout_ms{TimeoutMs};
@@ -39,8 +41,10 @@ struct timer final
   static constexpr bool has_window{backend_traits<Backend>::watchdog_capability().window};
 
   /**
-   * @brief Initializes the configured watchdog.
+   * @brief Initializes and, on STM32 IWDG, starts the configured watchdog.
    * @return Backend initialization status.
+   * @note STM32 timeout accuracy follows the LSI tolerance. Supply `Config::binding::lsi_hz` for a board-specific
+   *       nominal clock; otherwise the backend assumes 32 kHz.
    */
   [[nodiscard]] static inline status initialize() noexcept
   {

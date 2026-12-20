@@ -19,12 +19,16 @@ namespace
 
 using backend = microhal::stm32_hal_tag;
 
-// CAN Configuration: CAN1, 500 kbps, loopback disabled
-using can_cfg = microhal::can::can_config<1U,                         // CAN1
-                                          500000U,                    // 500 kbps
-                                          microhal::can_mode::normal, // Normal mode
-                                          false                       // Loopback disabled
-                                          >;
+// Board binding: the STM32 backends take the register block from `binding::base_address`.
+// This is CAN1 on the STM32F407 (RM0090 memory map, APB1 base 0x40000000 + 0x6400).
+struct can1_binding final
+{
+  [[maybe_unused]] static constexpr std::uintptr_t base_address{0x40006400U};
+  [[maybe_unused]] static constexpr std::uint32_t clock_hz{42'000'000U};
+};
+
+// CAN Configuration: CAN1, 500 kbps, normal mode, no CAN FD, RX interrupts enabled.
+using can_cfg = microhal::can::can_config<1U, 500'000U, microhal::can_mode::normal, false, true, can1_binding>;
 
 // GPIO Configuration: CAN1_TX (PA12), CAN1_RX (PA11)
 using can_tx_pin = microhal::gpio::pin_config<0U, 12U, microhal::gpio_mode::alternate, microhal::gpio_pull::none,

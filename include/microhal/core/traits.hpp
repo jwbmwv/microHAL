@@ -32,9 +32,7 @@ enum class vendor_kind : std::uint8_t
   kinetis,
   zephyr,
   nuttx,
-  renesas_ra,
   nordic_nrf,
-  ti_simplelink,
   mock,
   generic
 };
@@ -46,12 +44,7 @@ enum class backend_kind : std::uint8_t
   kinetis_espresso,
   zephyr_driver_model,
   nuttx_driver_model,
-  // The three entries below name vendor SDKs that microHAL does not implement yet. They exist so
-  // that downstream selection code can already spell the target; there is no `backend_traits`
-  // specialisation for them, so using one is a compile error rather than a silent no-op.
-  renesas_ra_fsp,
   nordic_nrfx,
-  ti_simplelink_driverlib,
   mock_recording,
   custom
 };
@@ -721,13 +714,7 @@ struct zephyr_tag final
 struct nuttx_tag final
 {
 };
-struct renesas_ra_tag final
-{
-};
 struct nordic_nrf_tag final
-{
-};
-struct ti_simplelink_tag final
 {
 };
 /// @brief Host-side recording backend used for unit-testing drivers without hardware.

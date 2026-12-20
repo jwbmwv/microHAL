@@ -139,13 +139,9 @@
 /**
  * @def MICROHAL_KINETIS_SDK_PRESENT
  * @brief True only when an NXP MCUXpresso SDK is actually being compiled against.
- * @details The GPIO helpers below used to be guarded by `#if defined(GPIOA)`, but `GPIOA` is a
- *          generic name that ST's CMSIS headers also define. In a mixed translation unit — an
- *          STM32 vendor-validation build that still compiles every backend — that guard fired
- *          against STM32 headers and the Kinetis code failed to parse on types such as
- *          `GPIO_Type` and `PORT_Type` that only NXP defines. Keying off MCUXpresso SDK header
- *          discovery (`fsl_common.h`) keeps the guard accurate across a wider range of Kinetis
- *          and i.MX RT family part macros.
+ * @details ST's CMSIS headers also define `GPIOA`, so that macro alone cannot identify an NXP
+ *          target. Checking for `fsl_common.h` keeps the GPIO helpers from referencing NXP types
+ *          such as `GPIO_Type` and `PORT_Type` in builds without the MCUXpresso SDK.
  */
 #define MICROHAL_KINETIS_SDK_DETECTED MICROHAL_KINETIS_SDK_PRESENT
 
@@ -321,16 +317,12 @@ struct gpio_api final
 #endif
   }
 
-  /// @brief Returns false because GPIO interrupts are not implemented.
-  template <typename PinConfig, auto Handler> static bool enable_interrupt() noexcept
+  /// @brief Reports @ref status::unsupported because GPIO interrupts are not implemented.
+  template <typename PinConfig, auto Handler> static status enable_interrupt() noexcept
   {
     (void)Handler;
-#if MICROHAL_KINETIS_SDK_PRESENT && defined(GPIOA)
     (void)sizeof(PinConfig);
-    return false;
-#else
-    return false;
-#endif
+    return status::unsupported;
   }
 };
 
@@ -686,21 +678,22 @@ struct spi_api final
 struct qspi_api final
 {
   /// @brief Initializes the configured backend resource.
-  template <typename Config> static bool initialize() noexcept
+  /// @return @ref status::unsupported when the target has neither FlexSPI nor a board binding.
+  template <typename Config> static status initialize() noexcept
   {
     if constexpr (
         requires { typename Config::binding; } && requires { Config::binding::template initialize<Config>(); })
     {
-      return microhal::detail::as_status([] { return Config::binding::template initialize<Config>(); }) == status::ok;
+      return microhal::detail::as_status([] { return Config::binding::template initialize<Config>(); });
     }
 #if defined(FLEXSPI)
     // i.MX RT series uses FlexSPI for QSPI
     flexspi_config_t config;
     FLEXSPI_GetDefaultConfig(&config);
     FLEXSPI_Init(FLEXSPI, &config);
-    return true;
+    return status::ok;
 #else
-    return false; // K64/K66 don't have QSPI
+    return status::unsupported;
 #endif
   }
 
@@ -930,20 +923,20 @@ struct uart_api final
     return false;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig, typename AutobaudConfig> static bool arm_autobaud() noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig, typename AutobaudConfig> static status arm_autobaud() noexcept
   {
     (void)sizeof(UartConfig);
     (void)sizeof(AutobaudConfig);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig> static bool apply_autobaud(const std::uint32_t baud_rate) noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig> static status apply_autobaud(const std::uint32_t baud_rate) noexcept
   {
     (void)sizeof(UartConfig);
     (void)baud_rate;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -1026,14 +1019,14 @@ struct rtc_api final
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend does not implement RTC alarms.
   template <typename Config, auto Handler, typename AlarmType>
-  static bool enable_alarm(const AlarmType& alarm_time) noexcept
+  static status enable_alarm(const AlarmType& alarm_time) noexcept
   {
     (void)sizeof(Config);
     (void)Handler;
     (void)alarm_time;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -1389,30 +1382,22 @@ struct adc_api final
 #endif
   }
 
-  /// @brief Returns false because ADC DMA is not implemented.
+  /// @brief Reports @ref status::unsupported; the ADC16 driver has no EDMA integration in this backend.
   template <typename Config, auto Handler>
-  static bool start_dma(const std::uint8_t channel, std::span<std::uint16_t> buffer) noexcept
+  static status start_dma(const std::uint8_t channel, std::span<std::uint16_t> buffer) noexcept
   {
-#if defined(ADC0)
-    // ADC16 DMA would require EDMA setup
     (void)channel;
     (void)buffer;
     (void)Handler;
-    return false;
-#else
-    (void)channel;
-    (void)buffer;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool start_continuous(const std::span<const std::uint8_t> channels) noexcept
+  /// @brief Reports @ref status::unsupported; continuous conversion sequencing is not provided.
+  template <typename Config> static status start_continuous(const std::span<const std::uint8_t> channels) noexcept
   {
     (void)sizeof(Config);
     (void)channels;
-    return false;
+    return status::unsupported;
   }
 
   /// @copybrief microhal::adc::converter::start_async
@@ -1423,11 +1408,11 @@ struct adc_api final
 
   /// @copybrief microhal::adc::converter::start_dma_scan
   template <typename Config, auto Handler>
-  static bool start_dma_scan(const std::span<const std::uint8_t> channels, std::span<std::uint16_t> results) noexcept
+  static status start_dma_scan(const std::span<const std::uint8_t> channels, std::span<std::uint16_t> results) noexcept
   {
     if (channels.empty())
     {
-      return false;
+      return status::invalid_argument;
     }
     return start_dma<Config, Handler>(channels.front(), results);
   }
@@ -1485,22 +1470,14 @@ struct dac_api final
 #endif
   }
 
-  /// @brief Returns false because DAC DMA is not implemented.
+  /// @brief Reports @ref status::unsupported; the DAC driver has no EDMA integration in this backend.
   template <typename Config, auto Handler>
-  static bool start_dma(const std::span<const std::uint16_t> data, const std::uint8_t channel) noexcept
+  static status start_dma(const std::span<const std::uint16_t> data, const std::uint8_t channel) noexcept
   {
-#if defined(DAC0)
-    // DAC DMA would require EDMA setup and buffer configuration
     (void)data;
     (void)channel;
     (void)Handler;
-    return false;
-#else
-    (void)data;
-    (void)channel;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::dac::converter::write_blocking
@@ -1511,7 +1488,7 @@ struct dac_api final
 
   /// @copybrief microhal::dac::converter::start_dma_waveform
   template <typename Config, auto Handler>
-  static bool start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
+  static status start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
   {
     return start_dma<Config, Handler>(samples, Config::channel);
   }
@@ -1690,29 +1667,29 @@ struct usb_api final
 
 struct ethernet_api final
 {
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool initialize() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status initialize() noexcept
   {
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool start() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status start() noexcept
   {
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool stop() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status stop() noexcept
   {
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool transmit_frame(const std::span<const std::uint8_t> frame) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status transmit_frame(const std::span<const std::uint8_t> frame) noexcept
   {
     (void)frame;
-    return false;
+    return status::unsupported;
   }
 
   /// @brief Returns zero because Ethernet frame reception is not implemented.
@@ -1722,11 +1699,11 @@ struct ethernet_api final
     return 0U;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
   {
     (void)address;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -2023,78 +2000,61 @@ struct watchdog_api final
 struct i2s_api final
 {
   /// @copybrief microhal::i2s::interface::initialize
-  template <typename Config> static bool initialize() noexcept
+  /// @return @ref status::unsupported unless the configuration supplies a board binding.
+  template <typename Config> static status initialize() noexcept
   {
     if constexpr (
         requires { typename Config::binding; } && requires { Config::binding::template initialize<Config>(); })
     {
-      return microhal::detail::as_status([] { return Config::binding::template initialize<Config>(); }) == status::ok;
+      return microhal::detail::as_status([] { return Config::binding::template initialize<Config>(); });
     }
-    // Automatic mode still requires the existing board adapter. Native SAI
-    // resources and handle setup belong to the explicit-mode engine.
-    return false;
+    // Native SAI resources and handle setup belong to the explicit-mode engine; automatic mode has no board adapter.
+    return status::unsupported;
   }
 
   /// @copybrief microhal::i2s::interface::transmit_blocking
-  template <typename Config> static bool transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
+  /// @return @ref status::unsupported unless the configuration supplies a board binding.
+  template <typename Config> static status transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
   {
     if constexpr (
         requires { typename Config::binding; } &&
         requires { Config::binding::template transmit_blocking<Config>(samples); })
     {
-      return microhal::detail::as_status(
-                 [&] { return Config::binding::template transmit_blocking<Config>(samples); }) == status::ok;
+      return microhal::detail::as_status([&] { return Config::binding::template transmit_blocking<Config>(samples); });
     }
-#if defined(I2S0)
-    // SAI blocking transmit
     (void)samples;
-    return false; // Requires full transfer setup
-#else
-    (void)samples;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::i2s::interface::receive_blocking
-  template <typename Config> static bool receive_blocking(const std::span<std::uint16_t> samples) noexcept
+  /// @return @ref status::unsupported unless the configuration supplies a board binding.
+  template <typename Config> static status receive_blocking(const std::span<std::uint16_t> samples) noexcept
   {
     if constexpr (
         requires { typename Config::binding; } &&
         requires { Config::binding::template receive_blocking<Config>(samples); })
     {
-      return microhal::detail::as_status([&] { return Config::binding::template receive_blocking<Config>(samples); }) ==
-             status::ok;
+      return microhal::detail::as_status([&] { return Config::binding::template receive_blocking<Config>(samples); });
     }
-#if defined(I2S0)
     (void)samples;
-    return false;
-#else
-    (void)samples;
-    return false;
-#endif
+    return status::unsupported;
   }
 
   /// @copybrief microhal::i2s::interface::start_dma_tx
+  /// @return @ref status::unsupported unless the configuration supplies a board binding.
   template <typename Config, auto Handler>
-  static bool start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
+  static status start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
   {
     if constexpr (
         requires { typename Config::binding; } &&
         requires { Config::binding::template start_dma_tx<Config, Handler>(samples); })
     {
-      return microhal::detail::as_status(
-                 [&] { return Config::binding::template start_dma_tx<Config, Handler>(samples); }) == status::ok;
+      return microhal::detail::as_status([&]
+                                         { return Config::binding::template start_dma_tx<Config, Handler>(samples); });
     }
-#if defined(I2S0)
-    // SAI DMA transfer
     (void)samples;
     (void)Handler;
-    return false;
-#else
-    (void)samples;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 };
 
@@ -2193,16 +2153,16 @@ struct crc_api final
 #endif
   }
 
-  /// @brief Returns zero because random-number access is not implemented.
+  /// @brief Returns zero; the Kinetis backend does not advertise an RNG, so the facade does not expose this.
   template <typename Config> static std::uint32_t get_random() noexcept
   {
-#if defined(RNG) || defined(TRNG)
-    // K64/K66 has RNGA, RT1062 has TRNG
-    // TRNG_GetRandomData(TRNG, &random, sizeof(random));
-    return 0U; // Placeholder
-#else
     return 0U;
-#endif
+  }
+
+  /// @brief Reports @ref status::unsupported; Kinetis RNGA/TRNG access is not provided.
+  template <typename Config> static result<std::uint32_t> read_random() noexcept
+  {
+    return status::unsupported;
   }
 };
 
@@ -2249,8 +2209,8 @@ template <> struct backend_traits<kinetis_espresso_tag> final
     return {.supported = true,
             .blocking = true,
             .non_blocking = true,
-            .isr = true,
-            .dma = true,
+            .isr = false,
+            .dma = false,
             .instance_count = gpio_port_count,
             .max_frequency_hz = 0U,
             .alternate_function = true};
@@ -2358,7 +2318,7 @@ template <> struct backend_traits<kinetis_espresso_tag> final
             .instance_count = 1U,
             .max_frequency_hz = 0U,
             .periodic = true,
-            .alarm = true,
+            .alarm = false,
             .calendar = false,
             .subsecond = false};
   }
@@ -2420,7 +2380,7 @@ template <> struct backend_traits<kinetis_espresso_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = 2U,
             .max_frequency_hz = 25'000'000U,
             .resolution_bits = 16U,
@@ -2438,7 +2398,7 @@ template <> struct backend_traits<kinetis_espresso_tag> final
             .blocking = true,
             .non_blocking = false,
             .isr = false,
-            .dma = true,
+            .dma = false,
             .instance_count = 2U,
             .max_frequency_hz = 0U,
             .resolution_bits = 12U,
@@ -2636,7 +2596,7 @@ template <> struct backend_traits<kinetis_espresso_tag> final
             .max_frequency_hz = 0U,
             .hardware_crc32 = true,
             .programmable_polynomial = false,
-            .random_number_generator = true,
+            .random_number_generator = false,
             .seed_configurable = false,
             .output_xor_configurable = false,
             .checksum_width_bits = 32U};

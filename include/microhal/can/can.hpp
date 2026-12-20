@@ -17,10 +17,11 @@ namespace microhal::can
 
 /**
  * @brief Compile-time CAN configuration.
+ * @tparam Binding Optional board binding. STM32 bxCAN requires `base_address` and `clock_hz`.
  */
 template <std::uint8_t InstanceIndex, std::uint32_t Baudrate = 500000U, can_mode Mode = can_mode::normal,
-          bool EnableCanFd = false, bool EnableInterrupts = true>
-struct can_config final
+          bool EnableCanFd = false, bool EnableInterrupts = true, typename Binding = void>
+struct can_config final : ::microhal::detail::config_binding_base<Binding>
 {
   static constexpr std::uint8_t instance_index{InstanceIndex};
   static constexpr std::uint32_t baudrate{Baudrate};

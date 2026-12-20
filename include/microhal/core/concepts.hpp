@@ -245,6 +245,24 @@ template <typename Backend, peripheral_kind Peripheral> consteval bool validate_
 template <typename Config>
 concept BindingBackedConfig = requires { typename Config::binding; };
 
+namespace detail
+{
+template <typename Binding, bool = std::is_void_v<Binding>> struct config_binding_base
+{
+};
+
+template <typename Binding> struct config_binding_base<Binding, false>
+{
+  using binding = Binding;
+};
+
+consteval bool watchdog_mode_supported(const auto& capability, const bool independent_mode) noexcept
+{
+  const bool reports_mode = capability.independent || capability.window;
+  return !reports_mode || (independent_mode ? capability.independent : capability.window);
+}
+} // namespace detail
+
 /**
  * @brief Tests whether a GPIO pin configuration matches a backend's GPIO contract.
  * @tparam Backend Backend tag to validate against.
@@ -960,16 +978,19 @@ template <typename Backend, typename Config> consteval bool pwm_config_compatibl
   }
   else
   {
-    return Config::frequency_hz > 0U;
+    return (Config::frequency_hz > 0U) &&
+           (!Config::enable_dead_time || backend_traits<Backend>::pwm_capability().dead_time);
   }
 }
 
 /**
- * @brief Tests watchdog configuration structure and timeout.
+ * @brief Tests watchdog configuration structure, timeout and requested mode.
  * @tparam Backend Backend tag to validate against.
  * @tparam Config Watchdog configuration type.
- * @return `true` when the backend supports watchdog, required fields and instance binding exist, and timeout is
- *         nonzero.
+ * @return `true` when the backend supports watchdog, required fields and instance binding exist, timeout is
+ *         nonzero, `window_mode` is only requested from a backend advertising `window`, and, when the backend reports
+ *         either `independent` or `window`, the mode selected by `independent_mode` is advertised. A backend that
+ *         reports neither mode (for example NuttX's `/dev/watchdog`) leaves the hardware mode to the platform.
  */
 template <typename Backend, typename Config> consteval bool watchdog_config_compatible() noexcept
 {
@@ -991,7 +1012,9 @@ template <typename Backend, typename Config> consteval bool watchdog_config_comp
   }
   else
   {
-    return Config::timeout_ms > 0U;
+    constexpr auto capability = backend_traits<Backend>::watchdog_capability();
+    return (Config::timeout_ms > 0U) && detail::watchdog_mode_supported(capability, Config::independent_mode) &&
+           (!Config::window_mode || capability.window);
   }
 }
 
@@ -1821,6 +1844,8 @@ template <typename Backend, typename Config> consteval bool validate_pwm_config(
         Config::enable_dead_time;
       }, "microHAL: PWM configuration must expose frequency_hz, polarity, and enable_dead_time.");
   static_assert(Config::frequency_hz > 0U, "microHAL: PWM frequency must be non-zero.");
+  static_assert(!Config::enable_dead_time || backend_traits<Backend>::pwm_capability().dead_time,
+                "microHAL: selected backend does not support PWM dead-time generation.");
   return true;
 }
 
@@ -1836,8 +1861,9 @@ concept PwmConcept = pwm_config_compatible<Backend, Config>();
  * @brief Validates watchdog configuration and emits compile-time diagnostics on failure.
  * @tparam Backend Backend tag to validate against.
  * @tparam Config Watchdog configuration type.
- * @return `true` when backend support, required members, and nonzero timeout pass validation.
- * @note Invalid capability, missing fields, or zero timeout causes a compile-time error.
+ * @return `true` when backend support, required members, nonzero timeout and requested mode pass validation.
+ * @note Invalid capability, missing fields, zero timeout or an unadvertised mode causes a compile-time error. Mode
+ *       rules match @ref watchdog_config_compatible.
  */
 template <typename Backend, typename Config> consteval bool validate_watchdog_config() noexcept
 {
@@ -1853,6 +1879,11 @@ template <typename Backend, typename Config> consteval bool validate_watchdog_co
         Config::window_mode;
       }, "microHAL: watchdog configuration must expose timeout_ms, independent_mode, and window_mode.");
   static_assert(Config::timeout_ms > 0U, "microHAL: watchdog timeout must be non-zero.");
+  constexpr auto capability = backend_traits<Backend>::watchdog_capability();
+  static_assert(detail::watchdog_mode_supported(capability, Config::independent_mode),
+                "microHAL: selected backend does not support the requested watchdog mode.");
+  static_assert(!Config::window_mode || capability.window,
+                "microHAL: selected backend does not support watchdog window mode.");
   return true;
 }
 

@@ -32,7 +32,7 @@ extract_capability_block() {
   local file="$1"
   local name="$2"
   awk -v name="$name" '
-    $0 ~ "static consteval struct " name "_capability " name "_capability\(\) noexcept" {
+    $0 ~ "static consteval struct " name "_capability " name "_capability[(][)] noexcept" {
       in_block = 1
       depth = 0
     }
@@ -66,6 +66,7 @@ has_placeholder_markers() {
 }
 
 violations=()
+inspected=0
 
 for file in "${backend_files[@]}"; do
   if [[ ! -f "$file" ]]; then
@@ -79,6 +80,7 @@ for file in "${backend_files[@]}"; do
       continue
     fi
 
+    inspected=$((inspected + 1))
     struct_block="$(extract_struct_block "$file" "$peripheral")"
     if [[ -z "$struct_block" ]]; then
       violations+=("$rel_file: supported ${peripheral} capability, but ${peripheral}_api struct is missing")
@@ -91,6 +93,12 @@ for file in "${backend_files[@]}"; do
   done
 done
 
+# A check that inspects nothing is vacuous; fail loudly if the extraction patterns stop matching the headers.
+if [[ $inspected -eq 0 ]]; then
+  echo "[microHAL policy] No supported capability blocks were found; the extraction patterns no longer match." >&2
+  exit 2
+fi
+
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "[microHAL policy] Capability claims vs placeholder implementation check failed:"
   for item in "${violations[@]}"; do
@@ -101,4 +109,4 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "[microHAL policy] Capability claim placeholder check passed."
+echo "[microHAL policy] Capability claim placeholder check passed (${inspected} supported peripheral APIs inspected)."

@@ -454,6 +454,8 @@ int main()
   assert(uart::tx_status<u>() == status::busy);
   assert(uart::abort_tx<u>() == status::ok && tx_calls == 2);
   assert((uart::write<ud, tx_complete>(output) == status::ok));
+  assert((uart::write<u, tx_complete>(output) == status::busy));
+  assert((uart::write<uart_config<transfer_mode::polled>, nullptr>(output) == status::busy));
   dma_tx.CNDTR = 0U;
   dma_registers.ISR = 2U;
   uart_registers.ISR = 0U;
@@ -477,6 +479,7 @@ int main()
   (void)uart::handle_interrupt<ud>();
   assert(range_calls == 2 && range_size == 2);
   assert((uart::start_circular_rx<ud, range_complete>(input) == status::ok));
+  assert((uart::read<u, rx_complete>(input) == status::busy));
   dma_registers.ISR = 4U << 4;
   (void)uart::handle_dma_interrupt<ud>();
   assert(range_size == 2 && range_begin == input);
@@ -522,6 +525,7 @@ int main()
   assert((spi_registers.CR1 & (SPI_CR1_CPOL | SPI_CR1_CPHA | SPI_CR1_LSBFIRST)) != 0U);
   assert((spi::transfer<s, bus_complete>(output, std::span{input, 1}) == status::invalid_argument));
   assert((spi::transfer<s, bus_complete>(output, std::span{input, 2}) == status::ok));
+  assert((spi::read<sd, bus_complete>(input) == status::busy));
   spi_registers.SR = SPI_SR_TXE;
   (void)spi::handle_interrupt<s>();
   assert(spi_registers.DR == output[0]);

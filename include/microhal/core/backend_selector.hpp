@@ -171,7 +171,7 @@ template <typename Backend> struct i2c_api_adapter final
     {
       (void)payload;
       (void)address;
-      return false;
+      return status::unsupported;
     }
   }
 
@@ -230,6 +230,19 @@ template <typename Backend> struct i2c_api_adapter final
     }
   }
 
+  /// @copybrief microhal::i2c::master::recover_bus
+  template <typename Config> static auto recover_bus() noexcept
+  {
+    if constexpr (requires { raw_i2c_api_t<Backend>::template recover_bus<Config>(); })
+    {
+      return raw_i2c_api_t<Backend>::template recover_bus<Config>();
+    }
+    else
+    {
+      return status::unsupported;
+    }
+  }
+
   /// @brief Starts the transfer for the I2C peripheral.
   template <typename Config, auto Handler>
   static auto start_transfer(const std::span<std::uint8_t> payload, const std::uint16_t address) noexcept
@@ -243,7 +256,7 @@ template <typename Backend> struct i2c_api_adapter final
       (void)payload;
       (void)address;
       (void)Handler;
-      return false;
+      return status::unsupported;
     }
   }
 };
@@ -387,7 +400,7 @@ template <typename Backend> struct spi_api_adapter final
       (void)tx_payload;
       (void)rx_payload;
       (void)Handler;
-      return false;
+      return status::unsupported;
     }
   }
 };
@@ -431,7 +444,7 @@ template <typename Backend> struct uart_api_adapter final
     {
       (void)payload;
       (void)Handler;
-      return false;
+      return status::unsupported;
     }
   }
 
@@ -444,7 +457,7 @@ template <typename Backend> struct uart_api_adapter final
     }
     else
     {
-      return false;
+      return status::unsupported;
     }
   }
 
@@ -458,7 +471,7 @@ template <typename Backend> struct uart_api_adapter final
     else
     {
       (void)baud_rate;
-      return false;
+      return status::unsupported;
     }
   }
 };
@@ -621,7 +634,7 @@ template <typename Backend> struct rtc_api_adapter final
     {
       (void)alarm_time;
       (void)Handler;
-      return false;
+      return status::unsupported;
     }
   }
 };
@@ -654,7 +667,7 @@ template <typename Backend> struct flash_api_adapter final
     {
       (void)address;
       (void)payload;
-      return false;
+      return status::unsupported;
     }
   }
 
@@ -964,7 +977,7 @@ template <typename Backend> struct adc_api_adapter final
     {
       (void)channel;
       (void)Handler;
-      return false;
+      return status::unsupported;
     }
   }
 
@@ -981,16 +994,17 @@ template <typename Backend> struct adc_api_adapter final
     {
       if (channels.empty())
       {
-        return false;
+        return status::invalid_argument;
       }
-      return raw_adc_api_t<Backend>::template start_dma<Config, Handler>(channels[0U], results);
+      return detail::as_status(
+          [&] { return raw_adc_api_t<Backend>::template start_dma<Config, Handler>(channels[0U], results); });
     }
     else
     {
       (void)channels;
       (void)results;
       (void)Handler;
-      return false;
+      return status::unsupported;
     }
   }
 };
@@ -1113,9 +1127,11 @@ template <typename Backend> using crc_api_t = detail::raw_crc_api_t<Backend>;
 /**
  * @brief Compile-time dispatch table that resolves backend namespaces without runtime indirection.
  * @deprecated Prefer the per-peripheral `*_api_t` aliases; naming this struct requires the backend
- *             to define all twenty peripheral APIs.
+ *             to define all twenty peripheral APIs. Scheduled for removal in 2.0.
  */
-template <typename Backend> struct backend_dispatch_table final
+template <typename Backend>
+struct [[deprecated(
+    "use the per-peripheral *_api_t aliases; backend_dispatch_table is removed in 2.0")]] backend_dispatch_table final
 {
   using gpio = gpio_api_t<Backend>;
   using i2c = i2c_api_t<Backend>;

@@ -125,6 +125,8 @@ static_assert(backend_traits<nordic_nrf_tag>::i2c_capability().instance_count ==
 #else
 static_assert(backend_traits<nordic_nrf_tag>::i2c_capability().instance_count == 2U);
 #endif
+// nrfx_twim_bus_recover is available in the validated nrfx releases; its link dependency is the application's.
+static_assert(backend_traits<nordic_nrf_tag>::i2c_capability().bus_recovery);
 #if defined(NRF54L15_XXAA) || defined(NRF54H20_XXAA)
 static_assert(!backend_traits<nordic_nrf_tag>::qspi_capability().supported);
 #if defined(NRF54L15_XXAA)
@@ -143,6 +145,7 @@ void instantiate(std::span<std::uint8_t> bytes)
   (void)i2c_api::initialize<config>();
   (void)i2c_api::start_transfer<config, callback>(bytes, 0x50U);
   (void)i2c_api::probe<config>(0x50U);
+  (void)i2c_api::recover_bus<config>();
   (void)i2c_api::write_read_blocking<config>(bytes, bytes, 0x50U);
   i2c_api::handle_interrupt(0U);
   (void)rtc_api::initialize<config>();

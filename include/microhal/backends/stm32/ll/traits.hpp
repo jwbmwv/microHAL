@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "microhal/backends/stm32/pwm_timing.hpp"
+#include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/core/backend_config.hpp"
 #include <array>
 #include <cstddef>
@@ -1011,6 +1013,41 @@ inline constexpr std::uint32_t dma_controller_count =
 #endif
     0U;
 
+/// @brief Returns the peripheral base address selected by the configuration.
+template <typename Config> consteval std::uintptr_t peripheral_base_address() noexcept
+{
+  if constexpr (requires { Config::base_address; })
+  {
+    return Config::base_address;
+  }
+  else if constexpr (requires { typename Config::binding; })
+  {
+    using binding = typename Config::binding;
+    if constexpr (requires { binding::base_address; })
+    {
+      return binding::base_address;
+    }
+    else
+    {
+      static_assert(dependent_false_v<Config>,
+                    "microHAL: STM32 LL peripheral configs must expose binding::base_address or Config::base_address.");
+      return 0U;
+    }
+  }
+  else
+  {
+    static_assert(dependent_false_v<Config>,
+                  "microHAL: STM32 LL peripheral configs must expose binding::base_address or Config::base_address.");
+    return 0U;
+  }
+}
+
+/// @brief Returns the peripheral instance selected by the configuration.
+template <typename PeripheralType, typename Config> constexpr auto peripheral_instance() noexcept -> PeripheralType*
+{
+  return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
+}
+
 #if defined(GPIOA)
 // Helper to get GPIO port
 /// @brief Returns the configured GPIO port.
@@ -1213,41 +1250,6 @@ template <typename PinConfig> consteval std::uint8_t gpio_alternate_function() n
   }
 
   return gpio_no_alternate;
-}
-
-/// @brief Returns the peripheral base address selected by the configuration.
-template <typename Config> consteval std::uintptr_t peripheral_base_address() noexcept
-{
-  if constexpr (requires { Config::base_address; })
-  {
-    return Config::base_address;
-  }
-  else if constexpr (requires { typename Config::binding; })
-  {
-    using binding = typename Config::binding;
-    if constexpr (requires { binding::base_address; })
-    {
-      return binding::base_address;
-    }
-    else
-    {
-      static_assert(dependent_false_v<Config>,
-                    "microHAL: STM32 LL peripheral configs must expose binding::base_address or Config::base_address.");
-      return 0U;
-    }
-  }
-  else
-  {
-    static_assert(dependent_false_v<Config>,
-                  "microHAL: STM32 LL peripheral configs must expose binding::base_address or Config::base_address.");
-    return 0U;
-  }
-}
-
-/// @brief Returns the peripheral instance selected by the configuration.
-template <typename PeripheralType, typename Config> constexpr auto peripheral_instance() noexcept -> PeripheralType*
-{
-  return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
 }
 
 /// @brief Adapts a transmit buffer for a non-const vendor API.
@@ -1904,15 +1906,18 @@ struct gpio_api final
 #endif
   }
 
-  /// @brief Returns false because GPIO interrupts are not implemented.
-  template <typename PinConfig, auto Handler> static bool enable_interrupt() noexcept
+  /// @brief Enables the pin interrupt through the STM32 HAL GPIO driver.
+  /// @return @ref status::unsupported unless the STM32 HAL backend is enabled; otherwise @ref status::ok.
+  /// @note The pin configuration must select an interrupt trigger and provide `binding::enable_interrupt<Handler>()`.
+  template <typename PinConfig, auto Handler> static status enable_interrupt() noexcept
   {
-    (void)Handler;
-#if defined(GPIOA)
-    (void)sizeof(PinConfig);
-    return false;
+#if MICROHAL_ENABLE_STM32_HAL
+    return microhal::detail::as_status(
+        [] { return backends::stm32::hal::gpio_api::template enable_interrupt<PinConfig, Handler>(); });
 #else
-    return false;
+    (void)sizeof(PinConfig);
+    (void)Handler;
+    return status::unsupported;
 #endif
   }
 };
@@ -2036,12 +2041,12 @@ struct qspi_api final
 #endif
 
   /// @brief Initializes the configured backend resource.
-  template <typename Config> static bool initialize() noexcept
+  template <typename Config> static status initialize() noexcept
   {
 #if MICROHAL_ENABLE_STM32_HAL
-    return backends::stm32::hal::qspi_api::template initialize<Config>();
+    return microhal::detail::as_status([] { return backends::stm32::hal::qspi_api::template initialize<Config>(); });
 #else
-    return false;
+    return status::unsupported;
 #endif
   }
 
@@ -2125,20 +2130,20 @@ struct uart_api final
     return serial_mode_api<stm32_ll_tag, peripheral_kind::uart>::template write<Config, Handler>(payload);
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig, typename AutobaudConfig> static bool arm_autobaud() noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig, typename AutobaudConfig> static status arm_autobaud() noexcept
   {
     (void)sizeof(UartConfig);
     (void)sizeof(AutobaudConfig);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig> static bool apply_autobaud(const std::uint32_t baud_rate) noexcept
+  /// @brief Reports @ref status::unsupported because this backend does not implement autobaud.
+  template <typename UartConfig> static status apply_autobaud(const std::uint32_t baud_rate) noexcept
   {
     (void)sizeof(UartConfig);
     (void)baud_rate;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -2218,14 +2223,14 @@ struct rtc_api final
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
+  /// @brief Reports @ref status::unsupported because this backend does not implement RTC alarms.
   template <typename Config, auto Handler, typename AlarmType>
-  static bool enable_alarm(const AlarmType& alarm_time) noexcept
+  static status enable_alarm(const AlarmType& alarm_time) noexcept
   {
     (void)sizeof(Config);
     (void)Handler;
     (void)alarm_time;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -2242,57 +2247,83 @@ struct flash_api final
 #endif
   }
 
-  /// @brief Returns false because flash erase is not implemented.
-  template <typename Config> static bool erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
+  /// @brief Erases the requested storage range through the STM32 HAL flash driver.
+  /// @return @ref status::unsupported unless the STM32 HAL backend is enabled; otherwise the HAL result.
+  template <typename Config> static status erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
   {
-#if defined(FLASH)
-    // Note: LL Flash typically requires HAL or manual register access
-    // This is a simplified placeholder
-    (void)address;
-    (void)bytes;
-    return false;
+#if MICROHAL_ENABLE_STM32_HAL
+    return microhal::detail::as_status(
+        [&] { return backends::stm32::hal::flash_api::template erase<Config>(address, bytes); });
 #else
     (void)address;
     (void)bytes;
-    return false;
+    return status::unsupported;
 #endif
   }
 
-  /// @brief Returns false because flash programming is not implemented.
+  /// @brief Programs the supplied data through the STM32 HAL flash driver.
+  /// @return @ref status::unsupported unless the STM32 HAL backend is enabled; otherwise the HAL result.
   template <typename Config>
-  static bool program(const std::uint32_t address, const std::span<const std::uint8_t> data) noexcept
+  static status program(const std::uint32_t address, const std::span<const std::uint8_t> data) noexcept
   {
-#if defined(FLASH)
-    // LL Flash programming requires careful register manipulation
-    (void)address;
-    (void)data;
-    return false;
+#if MICROHAL_ENABLE_STM32_HAL
+    return microhal::detail::as_status(
+        [&] { return backends::stm32::hal::flash_api::template program<Config>(address, data); });
 #else
     (void)address;
     (void)data;
-    return false;
+    return status::unsupported;
 #endif
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool read(const std::uint32_t address, const std::span<std::uint8_t> data) noexcept
+  /// @brief Reads memory-mapped flash through the STM32 HAL flash driver.
+  /// @return @ref status::unsupported unless the STM32 HAL backend is enabled; otherwise the HAL result.
+  template <typename Config>
+  static status read(const std::uint32_t address, const std::span<std::uint8_t> data) noexcept
   {
+#if MICROHAL_ENABLE_STM32_HAL
+    return microhal::detail::as_status(
+        [&] { return backends::stm32::hal::flash_api::template read<Config>(address, data); });
+#else
     (void)sizeof(Config);
     (void)address;
     (void)data;
-    return false;
+    return status::unsupported;
+#endif
   }
 };
 
 struct timer_api final
 {
+#if MICROHAL_STM32_LL_HAS_TIM
+  template <typename Config> static consteval std::uint32_t counter_mode() noexcept
+  {
+    static_assert(Config::clock_source == timer_clock_source::internal,
+                  "microHAL: STM32 timer external and core-cycle clock sources are not implemented.");
+    if constexpr (Config::counter_mode == timer_counter_mode::up)
+      return LL_TIM_COUNTERMODE_UP;
+    else if constexpr (Config::counter_mode == timer_counter_mode::down)
+      return LL_TIM_COUNTERMODE_DOWN;
+    else
+    {
+#if defined(LL_TIM_COUNTERMODE_CENTER_UP_DOWN)
+      return LL_TIM_COUNTERMODE_CENTER_UP_DOWN;
+#else
+      static_assert(dependent_false_v<Config>,
+                    "microHAL: center-aligned counting is unavailable for this STM32 family.");
+      return LL_TIM_COUNTERMODE_UP;
+#endif
+    }
+  }
+#endif
+
   /// @brief Initializes the configured backend resource.
   template <typename Config> static bool initialize() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
     LL_TIM_InitTypeDef init{};
     init.Prescaler = Config::prescaler;
-    init.CounterMode = LL_TIM_COUNTERMODE_UP;
+    init.CounterMode = counter_mode<Config>();
     init.Autoreload = Config::period - 1U;
     init.ClockDivision = LL_TIM_CLOCKDIVISION_DIV1;
 
@@ -2521,6 +2552,17 @@ struct can_api final
 #endif
   }
 
+  /// @copybrief microhal::can::bus::configure_timing
+  template <typename Config> static status configure_timing(const microhal::can_bit_timing& timing) noexcept
+  {
+#if MICROHAL_ENABLE_STM32_HAL
+    return backends::stm32::hal::can_api::template configure_timing<Config>(timing);
+#else
+    (void)timing;
+    return status::unsupported;
+#endif
+  }
+
   /// @copybrief microhal::can::bus::transmit
   template <typename Config> static bool transmit(const microhal::can::message& msg) noexcept
   {
@@ -2657,29 +2699,29 @@ struct usb_api final
 
 struct ethernet_api final
 {
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool initialize() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status initialize() noexcept
   {
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool start() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status start() noexcept
   {
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool stop() noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status stop() noexcept
   {
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool transmit_frame(const std::span<const std::uint8_t> frame) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status transmit_frame(const std::span<const std::uint8_t> frame) noexcept
   {
     (void)frame;
-    return false;
+    return status::unsupported;
   }
 
   /// @brief Returns zero because Ethernet frame reception is not implemented.
@@ -2689,11 +2731,11 @@ struct ethernet_api final
     return 0U;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename Config> static bool set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
+  /// @brief Reports @ref status::unsupported because this backend has no Ethernet driver.
+  template <typename Config> static status set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
   {
     (void)address;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -2961,15 +3003,33 @@ struct dma_api final
 
 struct pwm_api final
 {
+#if MICROHAL_STM32_LL_HAS_TIM
+  template <typename Config> static consteval std::uint32_t channel() noexcept
+  {
+    static_assert(Config::channel >= 1U && Config::channel <= 4U, "microHAL: STM32 PWM channel must be 1 through 4.");
+    if constexpr (Config::channel == 1U)
+      return LL_TIM_CHANNEL_CH1;
+    else if constexpr (Config::channel == 2U)
+      return LL_TIM_CHANNEL_CH2;
+    else if constexpr (Config::channel == 3U)
+      return LL_TIM_CHANNEL_CH3;
+    else
+      return LL_TIM_CHANNEL_CH4;
+  }
+#endif
+
   /// @copybrief microhal::pwm::output::initialize
   template <typename Config> static bool initialize() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
+    static_assert(!Config::enable_dead_time, "microHAL: STM32 PWM dead-time generation is not implemented.");
+    static_assert(Config::prescaler <= 65'535U, "microHAL: STM32 PWM prescaler exceeds the hardware limit.");
+    static_assert(Config::period >= 2U, "microHAL: STM32 PWM needs a valid binding timer clock and period.");
     // Timer base init
     LL_TIM_InitTypeDef init{};
     init.Prescaler = Config::prescaler;
     init.CounterMode = LL_TIM_COUNTERMODE_UP;
-    init.Autoreload = Config::period;
+    init.Autoreload = Config::period - 1U;
     init.ClockDivision = LL_TIM_CLOCKDIVISION_DIV1;
 
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
@@ -2980,9 +3040,10 @@ struct pwm_api final
       oc_init.OCMode = LL_TIM_OCMODE_PWM1;
       oc_init.OCState = LL_TIM_OCSTATE_ENABLE;
       oc_init.CompareValue = 0U;
-      oc_init.OCPolarity = LL_TIM_OCPOLARITY_HIGH;
+      oc_init.OCPolarity =
+          (Config::polarity == pwm_polarity::active_high) ? LL_TIM_OCPOLARITY_HIGH : LL_TIM_OCPOLARITY_LOW;
 
-      if (LL_TIM_OC_Init(instance, LL_TIM_CHANNEL_CH1, &oc_init) == SUCCESS) [[likely]]
+      if (LL_TIM_OC_Init(instance, channel<Config>(), &oc_init) == SUCCESS) [[likely]]
       {
         return true;
       }
@@ -2998,9 +3059,28 @@ struct pwm_api final
   {
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
-    const std::uint32_t period = LL_TIM_GetAutoReload(instance);
-    const std::uint32_t compare_value = (period * duty_permille) / 1000U;
-    LL_TIM_OC_SetCompareCH1(instance, compare_value);
+    std::uint32_t reload = LL_TIM_GetAutoReload(instance);
+    std::uint32_t compare_max = UINT32_MAX;
+#if defined(IS_TIM_INSTANCE) && defined(IS_TIM_32B_COUNTER_INSTANCE)
+    // The register is declared uint32_t even on 16-bit timers. Let the SDK identify those instances.
+    if (IS_TIM_INSTANCE(instance) && !IS_TIM_32B_COUNTER_INSTANCE(instance))
+    {
+      reload = static_cast<std::uint16_t>(reload);
+      compare_max = UINT16_MAX;
+    }
+#endif
+    std::uint32_t compare_value = ::microhal::backends::stm32::pwm_compare_value(reload, duty_permille);
+    // A full-duty compare of ARR + 1 = 65536 would truncate to 0 (0% duty) in a 16-bit CCR; saturate instead.
+    if (compare_value > compare_max)
+      compare_value = compare_max;
+    if constexpr (Config::channel == 1U)
+      LL_TIM_OC_SetCompareCH1(instance, compare_value);
+    else if constexpr (Config::channel == 2U)
+      LL_TIM_OC_SetCompareCH2(instance, compare_value);
+    else if constexpr (Config::channel == 3U)
+      LL_TIM_OC_SetCompareCH3(instance, compare_value);
+    else if constexpr (Config::channel == 4U)
+      LL_TIM_OC_SetCompareCH4(instance, compare_value);
 #else
     (void)duty_permille;
 #endif
@@ -3011,7 +3091,12 @@ struct pwm_api final
   {
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
-    LL_TIM_CC_EnableChannel(instance, LL_TIM_CHANNEL_CH1);
+    LL_TIM_CC_EnableChannel(instance, channel<Config>());
+#if defined(IS_TIM_BREAK_INSTANCE)
+    // Advanced-control timers (TIM1/TIM8, ...) gate every output behind BDTR.MOE.
+    if (IS_TIM_BREAK_INSTANCE(instance))
+      LL_TIM_EnableAllOutputs(instance);
+#endif
     LL_TIM_EnableCounter(instance);
     return true;
 #else
@@ -3024,8 +3109,22 @@ struct pwm_api final
   {
 #if MICROHAL_STM32_LL_HAS_TIM
     TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
-    LL_TIM_CC_DisableChannel(instance, LL_TIM_CHANNEL_CH1);
-    LL_TIM_DisableCounter(instance);
+    LL_TIM_CC_DisableChannel(instance, channel<Config>());
+    // Other channels of this timer may still be generating PWM; stop the shared counter only for the last one.
+    // Complementary enables count too, since MOE also gates them (HAL_TIM_PWM_Stop applies the same rule).
+    constexpr std::uint32_t output_enables = TIM_CCER_CC1E | TIM_CCER_CC2E | TIM_CCER_CC3E | TIM_CCER_CC4E
+#if defined(TIM_CCER_CC1NE) && defined(TIM_CCER_CC2NE) && defined(TIM_CCER_CC3NE)
+                                             | TIM_CCER_CC1NE | TIM_CCER_CC2NE | TIM_CCER_CC3NE
+#endif
+        ;
+    if ((READ_REG(instance->CCER) & output_enables) == 0U)
+    {
+#if defined(IS_TIM_BREAK_INSTANCE)
+      if (IS_TIM_BREAK_INSTANCE(instance))
+        LL_TIM_DisableAllOutputs(instance);
+#endif
+      LL_TIM_DisableCounter(instance);
+    }
     return true;
 #else
     return false;
@@ -3035,20 +3134,58 @@ struct pwm_api final
 
 struct watchdog_api final
 {
+#if defined(IWDG) && defined(LL_IWDG_PRESCALER_32)
+  template <typename Config> static consteval std::uint32_t prescaler() noexcept
+  {
+    constexpr auto timing = ::microhal::backends::stm32::iwdg_timing_for<Config>();
+    static_assert(timing.valid, "microHAL: STM32 watchdog timeout is outside the IWDG range for its LSI clock.");
+    if constexpr (timing.prescaler_divisor == 4U)
+      return LL_IWDG_PRESCALER_4;
+    else if constexpr (timing.prescaler_divisor == 8U)
+      return LL_IWDG_PRESCALER_8;
+    else if constexpr (timing.prescaler_divisor == 16U)
+      return LL_IWDG_PRESCALER_16;
+    else if constexpr (timing.prescaler_divisor == 32U)
+      return LL_IWDG_PRESCALER_32;
+    else if constexpr (timing.prescaler_divisor == 64U)
+      return LL_IWDG_PRESCALER_64;
+    else if constexpr (timing.prescaler_divisor == 128U)
+      return LL_IWDG_PRESCALER_128;
+    else
+      return LL_IWDG_PRESCALER_256;
+  }
+#endif
+
   /// @copybrief microhal::watchdog::timer::initialize
-  template <typename Config> static bool initialize() noexcept
+  template <typename Config> static status initialize() noexcept
   {
 #if defined(IWDG) && defined(LL_IWDG_PRESCALER_32)
-    LL_IWDG_EnableWriteAccess(IWDG);
-    LL_IWDG_SetPrescaler(IWDG, LL_IWDG_PRESCALER_32);
-    LL_IWDG_SetReloadCounter(IWDG, 4095U);
-    while (LL_IWDG_IsReady(IWDG) != 1U)
-    {
-    }
+    static_assert(Config::independent_mode, "microHAL: STM32 only implements the independent watchdog.");
+    static_assert(!Config::window_mode, "microHAL: STM32 watchdog window mode is not implemented.");
+    constexpr auto timing = ::microhal::backends::stm32::iwdg_timing_for<Config>();
+    static_assert(timing.valid, "microHAL: STM32 watchdog timeout is outside the IWDG range for its LSI clock.");
+    // The PR/RLR/WINR update flags clear only while LSI runs, and starting IWDG is what turns LSI on, so the
+    // watchdog is started before it is programmed (the reference-manual sequence, as HAL_IWDG_Init does).
     LL_IWDG_Enable(IWDG);
-    return true;
+    LL_IWDG_EnableWriteAccess(IWDG);
+    LL_IWDG_SetPrescaler(IWDG, prescaler<Config>());
+    LL_IWDG_SetReloadCounter(IWDG, timing.reload);
+#if defined(IWDG_WINR_WIN)
+    // Window-capable parts keep WINR across a warm reset; disable the window so ordinary refreshes are accepted.
+    LL_IWDG_SetWindow(IWDG, IWDG_WINR_WIN);
+#endif
+    std::uint32_t wait_count = 0U;
+    while ((LL_IWDG_IsReady(IWDG) != 1U) && (wait_count < 1'000'000U))
+    {
+      ++wait_count;
+    }
+    if (LL_IWDG_IsReady(IWDG) != 1U)
+      return status::timeout;
+    // Writing RLR does not reload the down-counter; reload it so the first period uses the requested timeout.
+    LL_IWDG_ReloadCounter(IWDG);
+    return status::ok;
 #else
-    return false;
+    return status::unsupported;
 #endif
   }
 
@@ -3372,8 +3509,12 @@ template <> struct backend_traits<stm32_ll_tag> final
     return {.supported = true,
             .blocking = true,
             .non_blocking = true,
+#if MICROHAL_ENABLE_STM32_HAL
             .isr = true,
-            .dma = true,
+#else
+            .isr = false,
+#endif
+            .dma = false,
             .instance_count = gpio_port_count,
             .max_frequency_hz = 0U,
             .alternate_function = true,
@@ -3486,7 +3627,7 @@ template <> struct backend_traits<stm32_ll_tag> final
             .max_frequency_hz = 12'500'000U,
             .fifo = true,
             .lpuart = true,
-            .autobaud = true,
+            .autobaud = false,
             .fifo_depth = 16U,
             .data_bits_mask = uart_data_bits_mask(uart_data_bits::eight)};
   }
@@ -3507,16 +3648,11 @@ template <> struct backend_traits<stm32_ll_tag> final
   /// @brief Reports the backend's flash capabilities.
   static consteval struct flash_capability flash_capability() noexcept
   {
-    return {.supported = true,
-            .blocking = true,
-            .non_blocking = true,
-            .isr = true,
-            .dma = true,
-            .instance_count = 1U,
-            .max_frequency_hz = 0U,
-            .alignment_bytes = 8U,
-            .erase_bytes = 2'048U,
-            .erase_region_query = true};
+#if MICROHAL_ENABLE_STM32_HAL
+    return backend_traits<stm32_hal_tag>::flash_capability();
+#else
+    return {};
+#endif
   }
 
   /// @brief Reports the backend's timer capabilities.
@@ -3527,7 +3663,7 @@ template <> struct backend_traits<stm32_ll_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count =
                 (MICROHAL_STM32_LL_FAMILY_SELECTED != 0) ? backends::stm32::ll::timer_instance_count : 14U,
             .max_frequency_hz = 200'000'000U,
@@ -3709,12 +3845,12 @@ template <> struct backend_traits<stm32_ll_tag> final
             .blocking = true,
             .non_blocking = true,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = 14U,
             .max_frequency_hz = 200'000'000U,
             .channel_count = 4U,
-            .complementary_output = true,
-            .dead_time = true,
+            .complementary_output = false,
+            .dead_time = false,
             .runtime_duty_update = true,
             .runtime_start_stop = true};
   }
@@ -3727,10 +3863,10 @@ template <> struct backend_traits<stm32_ll_tag> final
             .non_blocking = false,
             .isr = true,
             .dma = false,
-            .instance_count = 2U,
+            .instance_count = 1U,
             .max_frequency_hz = 0U,
             .independent = true,
-            .window = true,
+            .window = false,
             .min_timeout_ms = 1U,
             .max_timeout_ms = 32'768U,
             .runtime_refresh = true,

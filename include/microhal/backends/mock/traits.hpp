@@ -54,7 +54,8 @@ enum class operation : std::uint8_t
   capture,
   query,
   reset_counter,
-  period_read
+  period_read,
+  recover_bus
 };
 
 /// @brief One recorded backend call.
@@ -266,20 +267,20 @@ struct uart_api final
     return recorder::step(peripheral_kind::uart, operation::start, Config::instance_index, payload.size());
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig, typename AutobaudConfig> static bool arm_autobaud() noexcept
+  /// @brief Reports @ref status::unsupported because the mock does not implement autobaud.
+  template <typename UartConfig, typename AutobaudConfig> static status arm_autobaud() noexcept
   {
     (void)sizeof(UartConfig);
     (void)sizeof(AutobaudConfig);
-    return false;
+    return status::unsupported;
   }
 
-  /// @brief Returns false because this backend does not implement the operation.
-  template <typename UartConfig> static bool apply_autobaud(const std::uint32_t baud_rate) noexcept
+  /// @brief Reports @ref status::unsupported because the mock does not implement autobaud.
+  template <typename UartConfig> static status apply_autobaud(const std::uint32_t baud_rate) noexcept
   {
     (void)sizeof(UartConfig);
     (void)baud_rate;
-    return false;
+    return status::unsupported;
   }
 };
 
@@ -314,6 +315,17 @@ struct i2c_api final
   {
     (void)sizeof(Config);
     if (!recorder::step(peripheral_kind::i2c, operation::probe, address))
+    {
+      return status::error;
+    }
+    return recorder::i2c_result;
+  }
+
+  /// @brief Records the recovery request and reports the scripted @ref recorder::i2c_result.
+  template <typename Config> static status recover_bus() noexcept
+  {
+    (void)sizeof(Config);
+    if (!recorder::step(peripheral_kind::i2c, operation::recover_bus, Config::instance_index))
     {
       return status::error;
     }
@@ -1215,6 +1227,7 @@ template <> struct backend_traits<mock_tag> final
             .ten_bit_addressing = true,
             .repeated_start = true,
             .address_probe = true,
+            .bus_recovery = true,
             .clock_stretching = true,
             .smbus_pec = true};
   }

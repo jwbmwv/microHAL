@@ -205,6 +205,10 @@ inline bool master_enabled{true};
 inline void (*tx_abort_hook)(){};
 inline void (*rx_abort_hook)(){};
 inline nrfx_twim_xfer_desc_t master_descriptor{};
+inline int recover_error{}, twim_init_error{};
+inline unsigned recover_calls{}, twim_uninits{}, twim_inits{};
+inline std::uint32_t recover_scl_pin{}, recover_sda_pin{};
+inline void (*recover_hook)(){};
 inline nrfx_uarte_config_t uart_configuration{};
 inline unsigned uart_initializations{};
 inline int uart_init_error{};
@@ -365,6 +369,20 @@ inline void nrfx_twim_enable(nrfx_twim_t*)
 {
   fake::master_enabled = true;
 }
+inline void nrfx_twim_uninit(nrfx_twim_t* p)
+{
+  p->cb.initialized = false;
+  ++fake::twim_uninits;
+}
+inline int nrfx_twim_bus_recover(std::uint32_t scl_pin, std::uint32_t sda_pin)
+{
+  fake::recover_scl_pin = scl_pin;
+  fake::recover_sda_pin = sda_pin;
+  ++fake::recover_calls;
+  if (fake::recover_hook != nullptr)
+    fake::recover_hook();
+  return fake::recover_error;
+}
 inline void nrfx_twim_irq_handler(nrfx_twim_t*) {}
 
 namespace microhal::backends::nordic::nrfx
@@ -401,6 +419,34 @@ inline std::array<transfer_state, twim_instance_count> twim_states{};
 inline nrfx_twim_t* twim_instance(std::uint8_t index) noexcept
 {
   return &twim_instances[index];
+}
+template <typename Pin> constexpr bool twim_bus_recover_available() noexcept
+{
+  return true;
+}
+template <typename Config> constexpr bool twim_pins_available() noexcept
+{
+  return requires {
+    Config::binding::scl_pin;
+    Config::binding::sda_pin;
+  };
+}
+template <typename Config> constexpr std::uint32_t twim_scl_pin() noexcept
+{
+  return Config::binding::scl_pin;
+}
+template <typename Config> constexpr std::uint32_t twim_sda_pin() noexcept
+{
+  return Config::binding::sda_pin;
+}
+template <typename Config> status initialize_twim() noexcept
+{
+  ++fake::twim_inits;
+  auto* instance = twim_instance(Config::instance_index);
+  const status result = serial_initialize(instance->p_twim, 4U, [] { return fake::twim_init_error; });
+  if (result == status::ok)
+    instance->cb.initialized = true;
+  return result;
 }
 inline nrfx_uarte_t uarte_instances[]{{&serial_registers[0], {true}}};
 #include "microhal/backends/nordic/nrfx/serial_spis_state.inc"

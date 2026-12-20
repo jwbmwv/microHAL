@@ -223,6 +223,76 @@ void test_i2c_probe_status() noexcept
   check(recorder::log().size() == 2U, "invalid i2c probe addresses do not reach the backend");
 }
 
+unsigned recovery_hook_calls = 0U;
+status recovery_hook_result = status::ok;
+
+struct recovery_binding final
+{
+  template <typename Config> static status recover_i2c_bus() noexcept
+  {
+    ++recovery_hook_calls;
+    return recovery_hook_result;
+  }
+};
+
+struct hooked_i2c final
+{
+  using binding = recovery_binding;
+  static constexpr std::uint8_t instance_index{1U};
+  static constexpr std::uint32_t clock_hz{400'000U};
+  static constexpr microhal::i2c_address_mode address_mode{microhal::i2c_address_mode::seven_bit};
+  static constexpr microhal::transfer_mode transfer_mode_value{microhal::transfer_mode::automatic};
+  static constexpr bool enable_dma{false};
+  static constexpr bool enable_interrupts{false};
+  static constexpr microhal::i2c_clock_stretch_policy clock_stretch_policy{
+      microhal::i2c_clock_stretch_policy::backend_default};
+  static constexpr std::uint32_t clock_stretch_timeout_us{0U};
+};
+
+void test_i2c_recover_bus() noexcept
+{
+  using bus = microhal::i2c::master<backend, sensor_i2c>;
+  static_assert(bus::has_bus_recovery);
+
+  recorder::reset();
+  check_status(bus::recover_bus(), status::ok, "i2c bus recovery succeeds on the mock");
+  const auto log = recorder::log();
+  check(log.size() == 1U && log[0].peripheral == peripheral_kind::i2c && log[0].op == operation::recover_bus,
+        "i2c bus recovery reaches the backend once");
+  check(log[0].argument == 1U, "i2c bus recovery targeted instance 1");
+
+  recorder::i2c_result = status::io_error;
+  check_status(bus::recover_bus(), status::io_error, "i2c bus recovery reports a bus that is still stuck");
+  recorder::i2c_result = status::busy;
+  check_status(bus::recover_bus(), status::busy, "i2c bus recovery preserves a busy report");
+
+  recorder::reset();
+  recorder::fail_after_calls(0U);
+  check_status(bus::recover_bus(), status::error, "i2c bus recovery reports a backend failure");
+}
+
+void test_i2c_recover_bus_binding_hook() noexcept
+{
+  using bus = microhal::i2c::master<backend, hooked_i2c>;
+  recovery_hook_calls = 0U;
+  recovery_hook_result = status::ok;
+
+  recorder::reset();
+  check_status(bus::recover_bus(), status::ok, "backend recovery succeeds with a binding hook present");
+  check(recovery_hook_calls == 0U, "binding hook is not used when the backend recovers the bus");
+
+  recorder::i2c_result = status::io_error;
+  check_status(bus::recover_bus(), status::io_error, "backend recovery failure is not masked by the binding hook");
+  check(recovery_hook_calls == 0U, "binding hook is not used after a backend recovery failure");
+
+  recorder::i2c_result = status::unsupported;
+  check_status(bus::recover_bus(), status::ok, "binding hook recovers when the backend reports unsupported");
+  check(recovery_hook_calls == 1U, "binding hook runs exactly once after an unsupported backend result");
+
+  recovery_hook_result = status::io_error;
+  check_status(bus::recover_bus(), status::io_error, "binding hook result is returned to the caller");
+}
+
 void test_i2c_smbus_pec_write() noexcept
 {
   recorder::reset();
@@ -803,6 +873,8 @@ int main()
   test_i2c_combined_write_read_reports_status();
   test_i2c_combined_async_reports_completion();
   test_i2c_probe_status();
+  test_i2c_recover_bus();
+  test_i2c_recover_bus_binding_hook();
   test_i2c_smbus_pec_write();
   test_spi_fills_rx_buffer();
   test_gpio_round_trip();

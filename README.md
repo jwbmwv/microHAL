@@ -4,9 +4,9 @@ A header-only, zero-overhead hardware abstraction layer for microcontrollers, re
 
 microHAL provides typed peripheral facades for STM32Cube HAL, STM32Cube LL, NXP MCUXpresso,
 Zephyr, and NuttX — without virtual dispatch, dynamic allocation, exceptions, RTTI, or runtime
-backend indirection. Backend selection and capability checking happen in the type system. The
-zero-overhead probe verifies instruction equivalence for its tested UART call path; it is not a
-claim that every facade and backend combination has identical generated code.
+backend indirection. Backend selection and capability checking happen in the type system. CI
+compares selected facade calls with direct calls. This does not mean every backend or transfer
+mode has the same code size, RAM cost, or execution time.
 
 ```cpp
 #include <array>
@@ -104,17 +104,43 @@ add_subdirectory(third_party/microHAL)
 target_link_libraries(my_firmware PRIVATE microhal::microhal)
 ```
 
+The exported target carries only the include path, the C++20 minimum and any backend selection.
+It never injects warning flags, `-fno-exceptions`/`-fno-rtti`, or test-only definitions into your
+build. When microHAL is not the top-level project (`add_subdirectory`, `FetchContent`), its tests
+and examples are skipped by default; opt in with `-DMICROHAL_ENABLE_TESTS=ON` and
+`-DMICROHAL_ENABLE_EXAMPLES=ON`.
+
 ### Selecting backends
 
 By default every backend is compiled in, which is convenient for host builds and capability queries
-across backends. Production firmware normally wants exactly one:
+across backends. Production firmware normally wants exactly one. This shortens compile times and,
+more importantly, keeps a foreign vendor SDK out of your translation unit. How you select depends on
+how you consume microHAL:
 
-```cmake
-set(MICROHAL_BACKENDS "STM32_HAL" CACHE STRING "" FORCE)
+| Consumption | How to select |
+| --- | --- |
+| `add_subdirectory` / `FetchContent` | `set(MICROHAL_BACKENDS "STM32_HAL" CACHE STRING "" FORCE)` before adding microHAL |
+| `find_package` | Either install microHAL with the selection baked into the exported target, or select per target (below) |
+
+`MICROHAL_BACKENDS` is a configure-time option of the microHAL build itself, so setting it in a
+`find_package` consumer has no effect. For a `find_package` consumer, pick one of:
+
+```sh
+# Bake the selection into the installed target (every consumer of this install sees it).
+cmake -S microHAL -B build -DMICROHAL_BACKENDS=STM32_HAL
+cmake --install build --prefix /opt/microhal
 ```
 
-This shortens compile times and, more importantly, keeps a foreign vendor SDK out of your
-translation unit. Vendor-validation builds scope this automatically.
+```cmake
+# Or select per target; this works with any install, including the default all-backends one.
+target_compile_definitions(my_firmware PRIVATE
+  MICROHAL_BACKENDS_EXPLICIT=1
+  MICROHAL_ENABLE_STM32_HAL=1)
+```
+
+Several backends can be listed (`-DMICROHAL_BACKENDS="STM32_HAL;MOCK"`, or one
+`MICROHAL_ENABLE_<BACKEND>=1` per backend). Once `MICROHAL_BACKENDS_EXPLICIT` is set, any backend you do
+not enable is off. Vendor-validation builds scope the selection automatically.
 
 The equivalent preprocessor form:
 
@@ -122,6 +148,9 @@ The equivalent preprocessor form:
 #define MICROHAL_BACKENDS_EXPLICIT 1
 #define MICROHAL_ENABLE_STM32_HAL 1
 ```
+
+With a partial selection, microHAL's own tests and examples that name a backend you did not select are
+not defined, so `cmake --build build && ctest --test-dir build` works for any selection.
 
 ### STM32 interrupts and DMA
 
@@ -190,19 +219,18 @@ To cross-compile against real ST headers for STM32C0, STM32F4, and STM32G4:
 ./scripts/validate_stm32_vendor_matrix.sh  # builds each family with arm-none-eabi-g++
 ```
 
-microHAL's own tests and examples build with `-Werror` (`MICROHAL_WERROR`, on by default). The
-`INTERFACE` target you link against never forces that on your project.
+microHAL's own tests and examples build with `-fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic`
+(`MICROHAL_ENABLE_STRICT`) and `-Werror` (`MICROHAL_WERROR`), both on by default. These apply only to
+microHAL's own targets; the `INTERFACE` target you link against never forces them on your project.
 
 The clock diagnostic fixture builds as `microhal_clock_i2c` and `microhal_clock_spi`, giving
 clang-tidy valid compilation-database entries for both configurations. The
 `microhal_clock_diagnostics` test separately checks invalid clocks and their compiler messages.
 
-### Proving the abstraction is free
+### Checking facade overhead
 
-The zero-overhead claim is checked, not asserted. `scripts/check_zero_overhead.sh` compiles
-`tests/zero_overhead_probe.cpp`, which performs the same UART write twice — once through the
-microHAL facade and once by calling the backend struct directly — then disassembles both and
-requires the instruction streams to be identical.
+`scripts/check_zero_overhead.sh` compares normalized disassembly for a synthetic UART write
+through the facade and directly through the backend on the host and three Cortex-M targets.
 
 ```bash
 ./scripts/check_zero_overhead.sh
@@ -211,7 +239,13 @@ requires the instruction streams to be identical.
 ./scripts/check_zero_overhead.sh arm-none-eabi-g++ -mcpu=cortex-m7 -mthumb -O3
 ```
 
-All four configurations currently pass. CI runs them on every push.
+The STM32F4 vendor job also checks nine pairs of calls against real STM32F407 headers at `-O2`.
+After fetching the vendor headers, run `bash scripts/validate_stm32_vendor_matrix.sh STM32F4`.
+The probes cover GPIO, automatic and polled UART, SPI, I2C, 16- and 32-bit PWM, ADC, and timer
+counter reads. Each facade entry point must be no larger than its direct counterpart and reference
+the same operations. Polled UART and ADC use their backend engines as the baseline, so ownership,
+timeouts and error handling are not counted as facade overhead. These are unlinked code-size
+checks, not cycle measurements or hardware tests.
 
 ### What CI checks
 
@@ -220,9 +254,10 @@ All four configurations currently pass. CI runs them on every push.
 | Host build and test | GCC and Clang build cleanly and all `ctest` targets pass |
 | Single-backend build | Each backend compiles on its own, with nothing else included first |
 | Freestanding compile | The header surface needs no hosted C++ runtime |
-| Zero-overhead | The facades cost nothing, on four target configurations |
+| Zero-overhead | Matching normalized UART disassembly on four target configurations |
 | clang-format / clang-tidy | Style and static analysis |
-| STM32 vendor validation | Real ST HAL/CMSIS headers for STM32C0, F4, and G4 |
+| STM32 vendor validation | HAL/LL compilation against real ST headers across 21 families and F407 code-generation checks |
+| Zephyr tests | The Zephyr backend's GPIO and UART paths run on `native_sim`; the board variants only build |
 
 ## Repository layout
 
@@ -233,15 +268,16 @@ All four configurations currently pass. CI runs them on every push.
 | `include/microhal/<peripheral>/` | Public facades and configuration types |
 | `examples/` | Contractual usage examples, compiled by the default build |
 | `tests/` | Compile-time and runtime test suites |
-| `docs/` | Architecture, capability matrix, vendor migration and validation, Zephyr module |
+| `docs/` | Architecture, capability matrix, backend integration and validation, Zephyr module |
 | `scripts/` | Vendor mirror fetch, cross-compile validation, zero-overhead check |
 | `.github/workflows/` | CI: host build, single-backend matrix, freestanding, overhead, lint |
 
 ## Documentation
 
 - [Architecture](docs/architecture.md) — layering, tag dispatch, error model, concurrency contract
+- [API stability and versioning](docs/api_stability.md) — SemVer policy, stable surface, deprecation rules
 - [Capability matrix](docs/capability_matrix.md) — what each backend actually implements
-- [Vendor migration](docs/vendor_migration.md) — moving existing vendor-HAL code onto microHAL
+- [Adding a vendor backend](docs/vendor_migration.md) — backend tags, traits and capability requirements
 - [Vendor validation](docs/vendor_validation.md) — building against real SDK headers
 - [Backend SDK requirements](docs/backend_sdk_requirements.md) — per-backend SDK, include, and binding contract
 - [Zephyr module](docs/zephyr_module.md) — using microHAL inside a Zephyr workspace
@@ -249,12 +285,33 @@ All four configurations currently pass. CI runs them on every push.
 - [Diagrams](docs/diagrams/README.md) — PlantUML sources and generated architecture/integration visuals
 - [API coverage scorecard](docs/api_coverage_scorecard.md) — per-peripheral facade richness, capability depth, and backend breadth snapshot
 
+## Hardware validation status
+
+**No backend has been validated on physical hardware by this repository's CI or release process.** The
+table states what each backend has actually been checked against. "Compiled" means the code builds against
+real vendor headers; it does not mean it was linked, flashed or run.
+
+| Backend | Strongest evidence today | Not covered |
+| --- | --- | --- |
+| Mock | Host runtime tests (`ctest`) that check call forwarding and error propagation | Not a hardware backend |
+| Zephyr | Runtime test on Zephyr `native_sim` (GPIO emulator, PTY UART), run by the [Zephyr tests workflow](.github/workflows/zephyr-tests.yml) and locally on NCS v3.4.1 (Zephyr 4.4.2). Board builds of the same test for `stm32f4_disco`, `frdm_k64f` and `nrf52840dk` | Not run on any board; I2C, SPI, CAN, flash, DMA, PWM, watchdog and I2S are not runtime-verified |
+| STM32 HAL / LL | Compile-time smoke and instantiation against real ST HAL/CMSIS headers for STM32C0, F4 and G4; the STM32F4 row also compiles the contractual examples (`contractual-examples-ci`) | Nothing is linked or run. The examples are compiled as object libraries, so they are not proven to link or run on a board |
+| Kinetis / i.MX RT | Host fixtures against fake MCUXpresso SDK headers (`tests/kinetis`) | Never compiled against a real MCUXpresso SDK in CI; not run |
+| Nordic nrfx | Compiled against the nrf-bm nrfx headers for nRF52840 | Not linked or run; other SoC families are SDK-gated and unvalidated |
+| NuttX | Compiled against NuttX headers, only when the `MICROHAL_NUTTX_INCLUDE_DIRS` repository variable is set | Not run; skipped by default |
+
+The Zephyr test is written to run unchanged on a board
+(`west twister -T tests/zephyr -p <board> --device-testing`; see [Zephyr module](docs/zephyr_module.md)).
+There is no bare-metal board smoke test for the STM32, Kinetis or nrfx backends yet. Treat peripheral
+behaviour — timing, DMA, interrupts, low-power states — as unverified until you have exercised it on your
+own part, and report results so this table can be updated.
+
 ## Status and limitations
 
 Worth knowing before you adopt it:
 
-- **Backend coverage is uneven.** STM32Cube HAL is still the most complete backend. Kinetis now uses
-  SDK-discovery-based compilation across broader Kinetis/i.MX RT families, but runtime coverage still
+- **Backend coverage is uneven.** STM32Cube HAL is the most complete backend. Kinetis uses
+  SDK-discovery-based compilation across Kinetis/i.MX RT families, but runtime coverage
   depends on which MCUXpresso peripheral modules are available for your selected part. Nordic nrfx
   coverage is also hardware/SDK-gated across nRF52840, nRF5340-app, nRF54L15-app and
   nRF54H20-app. See the [Nordic integration contract](docs/backend_sdk_requirements.md#nordic-board-integration)
@@ -267,8 +324,6 @@ Worth knowing before you adopt it:
 - **The C API is example-level.** `examples/*_c_shim.*` show the pattern — including a
   `microhal_status_t` enum kept in lockstep with `microhal::status` by `static_assert` — but they
   are not an installed, supported C library.
-- **`renesas_ra_fsp` and `ti_simplelink_driverlib`** appear in `backend_kind` but have no
-  implementation; naming one is a compile error, not a silent no-op.
 
 ## License
 

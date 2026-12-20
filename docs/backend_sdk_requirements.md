@@ -16,7 +16,7 @@ This document defines what each microHAL backend needs from its vendor SDK or en
 
 ## Kinetis/MCUXpresso Family Coverage Model
 
-Kinetis backend support is now keyed to **SDK availability** instead of a short hardcoded CPU allowlist:
+Kinetis backend support depends on **SDK availability**:
 
 - If `fsl_common.h` is visible, `MICROHAL_KINETIS_SDK_PRESENT=1`.
 - Optional peripheral support is enabled by the presence of the relevant SDK headers (`fsl_i2c.h`, `fsl_lpi2c.h`, `fsl_ftm.h`, `fsl_pit.h`, etc.) and SoC symbols.
@@ -32,15 +32,14 @@ What this means in practice:
 ### Explicit serial transfer modes
 
 I2C, SPI, UART, and I2S configurations accept a final `microhal::transfer_mode`
-parameter: `automatic` (the backward-compatible default), `polled`, `interrupt`, or
+parameter: `automatic` (the default), `polled`, `interrupt`, or
 `dma`. Custom binding-backed configurations expose `transfer_mode_value` with the
-same enum. Explicit selection takes precedence over the older DMA/interrupt
+same enum. Explicit selection takes precedence over the DMA/interrupt
 request flags. Query `backend_traits<Backend>::<peripheral>_capability().transfer_modes`
-to check the actual implemented engines; the older `dma`/`isr` booleans alone do
+to check the implemented engines; the `dma`/`isr` booleans alone do
 not identify how a blocking call transfers data. Explicit modes are currently
 implemented for STM32 HAL/LL and supported MCUXpresso modules. Other backends
-retain their existing `automatic` paths, rather than claiming modes they cannot
-select.
+use `automatic`.
 
 Blocking calls in interrupt/DMA mode start the selected engine and wait for its
 completion, bounded by `Config::timeout_ms` (1000 ms when absent). They need live
@@ -88,6 +87,12 @@ allow one outstanding operation per configuration. UART has independent TX and
 RX ownership, permitting simultaneous transmission and reception. Finite
 completion restores the owned callback pointers before notifying the caller.
 
+The HAL polled engine keeps only initialization, ownership and result state; it does not
+install callbacks or mask interrupts to claim a slot. Only serialized blocking callers may
+submit in this mode. Interrupt and DMA engines retain callback state, with UART circular
+progress tracked only for DMA. LL keeps a shared owner per peripheral identity (per direction
+for UART) across modes and only instantiates DMA descriptors for DMA submissions.
+
 `transfer_status()` reports `busy` while active and a terminal status afterward.
 Timeout/error cleanup and `abort()` stop the hardware; reinitialize after abort,
 an asynchronous hardware error, or failed hardware submission (not a preflight
@@ -105,6 +110,49 @@ probe and shares the same busy guard, irrespective of the selected data engine.
 I2S applies configured TX/RX role, framing standard, sample rate and master-clock
 selection; the public sample format remains 16-bit. Receive DMA is exposed through
 `receive_async`/`receive_blocking` with an RX configuration.
+
+STM32 CAN, timer and PWM configs require a typed binding with `base_address`;
+`can_config`, `timer_config` and `pwm_config` accept that binding as a trailing
+template parameter. CAN bindings also provide the APB clock as `clock_hz`, and
+PWM bindings provide the timer input as `timer_clock_hz`. CAN initialization
+computes an exact bxCAN bitrate and maps all four `can_mode` values. Among exact
+timings it selects the sample point nearest 87.5%, preferring more time quanta
+on ties. CAN FD and unreachable bitrates fail at compile time. `configure_timing()`
+stops a running controller, reconfigures and restarts it; an initialized but stopped
+controller (including one whose start failed) is reconfigured without a stop, and a controller
+that was never initialized reports `status::error`.
+
+The public PWM config derives prescaler and counter ticks from `frequency_hz` and
+`binding::timer_clock_hz`, accepting at most 0.5% frequency error. The default period
+limit is 65,535 ticks so that the 100% duty compare value (equal to the period) still fits a
+16-bit capture/compare register; `binding::period_max` can raise it for a 32-bit timer. If a
+16-bit timer nevertheless runs with a 65,536-tick period, both backends saturate the full-duty
+compare at 65,535 instead of letting it wrap to 0%. Period is counter ticks
+and STM32 programs auto-reload as `period - 1`. Duty updates use the HAL handle's period or
+the live LL auto-reload value. LL uses the device header's timer-width checks when available.
+Both backends split large products into quotient and remainder to avoid 64-bit division;
+100% duty at the maximum 32-bit reload saturates at `UINT32_MAX`.
+Channels 1–4 and active polarity are applied. LL `start()` also sets `BDTR.MOE` on
+break-capable (advanced-control) timers, and LL `stop()` disables the shared counter (and
+MOE) only once no other channel output of that timer remains enabled, matching
+`HAL_TIM_PWM_Stop`. STM32 PWM DMA, complementary output and dead-time generation are not
+implemented and are not advertised; requesting dead time is a compile-time error.
+
+STM32 IWDG derives prescaler/reload from `timeout_ms`. `watchdog_config` accepts an
+optional trailing binding type with `lsi_hz`; without it, the calculation assumes a
+nominal 32 kHz LSI. Actual timeout accuracy follows the board's LSI tolerance.
+Independent mode is supported; window mode is not. On window-capable IWDGs both backends
+program the window as disabled, so a value left in WINR cannot reject ordinary refreshes.
+Like `HAL_IWDG_Init`, the LL backend starts IWDG (which turns on LSI) before programming
+it, then reloads the counter so the first interval uses the requested timeout. Because
+the watchdog is already running, the bounded LL readiness poll returning `status::timeout`
+leaves it running with the previous prescaler/reload.
+
+STM32 timer configs use `binding::base_address`; up/down/center-aligned counting is
+applied where the family supports it. Only the internal clock source is implemented;
+external and core-cycle sources are rejected at compile time. Timer DMA is not
+implemented or advertised. `examples/stm32_can_communication.cpp` and
+`examples/stm32_pwm_motor_control.cpp` show the binding pattern for an STM32F407.
 
 STM32 vendor-validation auto-setup enables serial callback registration in its
 generated HAL configuration and instantiates public polled/interrupt/DMA bodies
@@ -477,8 +525,28 @@ including actual enabled nrfx C drivers and public facade calls. This is not phy
 ### NuttX validation guidance
 
 - Configure NuttX for the target board and enabled drivers before compiling microHAL; generated `nuttx/config.h` is required.
+- With `CONFIG_WATCHDOG`, the NuttX driver selects the hardware mode. Ordinary watchdog configurations
+  can start and refresh the device; explicit window mode is not supported.
 - Include the NuttX public headers, architecture headers, and board headers in `MICROHAL_VENDOR_VALIDATION_NUTTX_INCLUDE_DIRS`.
 - Nucleo-H743ZI targets can expose Ethernet through the NuttX network stack, but raw-frame access additionally requires packet sockets (`CONFIG_NET_PKT`). The `nucleo-h743zi:netnsh` configuration used for validation does not enable `CONFIG_I2C`, MTD, or packet sockets; enable and register the corresponding drivers before claiming those runtime paths on that configuration.
+
+## I2C bus recovery
+
+`i2c::master::recover_bus()` releases a bus that a target holds low (typically SDA) by clocking SCL until the target lets go and then generating a STOP. It is blocking, must not be called from interrupt context, and must be serialized by the application against every other user of the peripheral. A transfer that was interrupted by the stuck bus is not resumed. The facade selects the implementation at compile time:
+
+1. The backend's `i2c_api::recover_bus<Config>()`. If it returns `status::unsupported` at run time, step 2 is tried.
+2. The board binding's `static status recover_i2c_bus<Config>() noexcept` (or `bool`), when `Config::binding` defines it. It must leave the peripheral initialized on success.
+3. Otherwise `status::unsupported`.
+
+`has_bus_recovery` is true when the backend advertises `i2c_capability().bus_recovery` or the binding supplies the hook. Results: `ok` (bus released), `io_error` (still stuck), `busy` (a transfer is active), `unsupported`.
+
+| Backend | Recovery path | Requirements |
+| --- | --- | --- |
+| Mock | Recorded as `operation::recover_bus`; returns the scripted `recorder::i2c_result`. | None. Simulation only. |
+| Nordic nrfx | `nrfx_twim_bus_recover(scl, sda)` with the binding's `scl_pin`/`sda_pin`. | Add nrfx `nrfx_twi_twim.c` to the application and use an nrfx release that provides the function; otherwise the capability is `false` and the call is `unsupported`. nrfx may drive the pins only while the TWIM driver is uninitialized, so an initialized instance is uninitialized while keeping its SERIAL (TWIM) claim; an uninitialized instance acquires the claim temporarily and returns `busy` if another SERIAL personality owns the block. The claim is held while nrfx drives the pins and released afterwards. A previously initialized instance is then re-initialized from the same configuration (polled configurations re-mask the IRQ); if re-initialization fails that status is returned first and `initialize()` must be called again. Returns `busy` while a transfer is active and `io_error` when SDA stays low. Only an instance that was uninitialized before the call leaves its pins as pulled-up open-drain outputs until `initialize()`. TWIS (slave) configurations are `unsupported`. |
+| NuttX | `ioctl(fd, I2CIOC_RESET)` on the configured `/dev/i2cN` node. | `CONFIG_I2C_DRIVER` and `CONFIG_I2C_RESET`, and a lower half that implements `reset`; the capability is `false` without `CONFIG_I2C_RESET`, and `ENOTTY`/`ENOSYS` map to `unsupported`. |
+| Zephyr | `i2c_recover_bus()` on the bound device. | The driver implements recovery; `-ENOSYS`/`-ENOTSUP` map to `unsupported`. |
+| STM32 HAL / LL, Kinetis | No backend path. | Pin ownership, pin muxing and bit-bang timing are board-owned, so supply `recover_i2c_bus<Config>()` in the binding. Without it the call is `unsupported`. |
 
 ## Board Integration Contract (all backends)
 
