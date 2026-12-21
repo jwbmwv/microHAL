@@ -82,10 +82,13 @@ constraints that keep microHAL a small, portable, compile-time peripheral abstra
 Default hosted regression commands:
 
 ```bash
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --preset host-debug
+cmake --build --preset host-debug --parallel 2
+ctest --preset host-debug
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the shared hosted contributor workflow.
+Existing manual builds and backend-specific validation remain supported.
 
 For a selected-backend build:
 

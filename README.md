@@ -206,11 +206,20 @@ propagation across the facades.
 
 ## Building and testing
 
+With CMake 3.25+ and Ninja, use the same contributor commands as micrOSAL and
+microLA:
+
 ```bash
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --preset host-debug
+cmake --build --preset host-debug --parallel 2
+ctest --preset host-debug
 ```
+
+Use `host-release` for an optimized build. These presets enable hosted tests
+and examples in `build/<preset>`. Existing vendor-specific presets and the
+manual `cmake -S . -B build` flow remain available. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for formatting, static analysis, and the
+[documentation index](docs/README.md) for all guides.
 
 To cross-compile against real ST headers for STM32C0, STM32F4, and STM32G4:
 
@@ -273,6 +282,10 @@ checks, not cycle measurements or hardware tests.
 | `.github/workflows/` | CI: host build, single-backend matrix, freestanding, overhead, lint |
 
 ## Documentation
+
+Start at the [documentation index](docs/README.md). To generate the API reference
+with Doxygen and Graphviz, run `bash scripts/generate_docs.sh` and open
+`docs/doxygen/html/index.html`. Generated output is local-only and not committed.
 
 - [Architecture](docs/architecture.md) — layering, tag dispatch, error model, concurrency contract
 - [API stability and versioning](docs/api_stability.md) — SemVer policy, stable surface, deprecation rules
