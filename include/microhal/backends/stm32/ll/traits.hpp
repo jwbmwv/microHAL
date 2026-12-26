@@ -3299,81 +3299,126 @@ struct watchdog_api final
   }
 };
 
+/// @brief Reports whether an I2S configuration selects an SAI audio block served by the HAL engine.
+template <typename Config> consteval bool i2s_uses_sai() noexcept
+{
+#if MICROHAL_ENABLE_STM32_HAL
+  return backends::stm32::hal::sai_block_config<Config>();
+#else
+  return false;
+#endif
+}
+
 struct i2s_api final
 {
   /// @copybrief microhal::i2s::interface::initialize
   template <typename Config> static bool initialize() noexcept
   {
-#if MICROHAL_ENABLE_STM32_HAL && MICROHAL_STM32_LL_HAS_SPI && defined(LL_I2S_MODE_MASTER_TX)
-    if (!backends::stm32::hal::i2s_api::template initialize<Config>())
+    if constexpr (i2s_uses_sai<Config>())
     {
-      return false;
-    }
-
-    LL_I2S_InitTypeDef init{};
-    init.Mode = LL_I2S_MODE_MASTER_TX;
-    init.Standard = LL_I2S_STANDARD_PHILIPS;
-    init.DataFormat = LL_I2S_DATAFORMAT_16B;
-    init.MCLKOutput = LL_I2S_MCLK_OUTPUT_DISABLE;
-    init.AudioFreq = LL_I2S_AUDIOFREQ_48K;
-    init.ClockPolarity = LL_I2S_POLARITY_LOW;
-
-    SPI_TypeDef* instance = peripheral_instance<SPI_TypeDef, Config>();
-    if (LL_I2S_Init(instance, &init) == SUCCESS) [[likely]]
-    {
-      LL_I2S_Enable(instance);
-      return true;
-    }
-    return false;
+#if MICROHAL_ENABLE_STM32_HAL
+      return backends::stm32::hal::i2s_api::template initialize<Config>();
 #else
-    return false;
+      return false;
 #endif
+    }
+    else
+    {
+#if MICROHAL_ENABLE_STM32_HAL && MICROHAL_STM32_LL_HAS_SPI && defined(LL_I2S_MODE_MASTER_TX)
+      if (!backends::stm32::hal::i2s_api::template initialize<Config>())
+      {
+        return false;
+      }
+
+      LL_I2S_InitTypeDef init{};
+      init.Mode = LL_I2S_MODE_MASTER_TX;
+      init.Standard = LL_I2S_STANDARD_PHILIPS;
+      init.DataFormat = LL_I2S_DATAFORMAT_16B;
+      init.MCLKOutput = LL_I2S_MCLK_OUTPUT_DISABLE;
+      init.AudioFreq = LL_I2S_AUDIOFREQ_48K;
+      init.ClockPolarity = LL_I2S_POLARITY_LOW;
+
+      SPI_TypeDef* instance = peripheral_instance<SPI_TypeDef, Config>();
+      if (LL_I2S_Init(instance, &init) == SUCCESS) [[likely]]
+      {
+        LL_I2S_Enable(instance);
+        return true;
+      }
+      return false;
+#else
+      return false;
+#endif
+    }
   }
 
   /// @copybrief microhal::i2s::interface::transmit_blocking
   template <typename Config> static bool transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
   {
-#if MICROHAL_ENABLE_STM32_HAL && MICROHAL_STM32_LL_HAS_SPI && defined(LL_I2S_MODE_MASTER_TX)
-    SPI_TypeDef* instance = peripheral_instance<SPI_TypeDef, Config>();
-    for (const std::uint16_t sample : samples)
+    if constexpr (i2s_uses_sai<Config>())
     {
-#if defined(SPI_SR_TXP)
-      while (!LL_SPI_IsActiveFlag_TXP(instance))
+#if MICROHAL_ENABLE_STM32_HAL
+      return backends::stm32::hal::i2s_api::template transmit_blocking<Config>(samples);
 #else
-      while (!LL_I2S_IsActiveFlag_TXE(instance))
+      (void)samples;
+      return false;
 #endif
-      {
-      }
-      LL_I2S_TransmitData16(instance, sample);
     }
-    return true;
+    else
+    {
+#if MICROHAL_ENABLE_STM32_HAL && MICROHAL_STM32_LL_HAS_SPI && defined(LL_I2S_MODE_MASTER_TX)
+      SPI_TypeDef* instance = peripheral_instance<SPI_TypeDef, Config>();
+      for (const std::uint16_t sample : samples)
+      {
+#if defined(SPI_SR_TXP)
+        while (!LL_SPI_IsActiveFlag_TXP(instance))
 #else
-    (void)samples;
-    return false;
+        while (!LL_I2S_IsActiveFlag_TXE(instance))
 #endif
+        {
+        }
+        LL_I2S_TransmitData16(instance, sample);
+      }
+      return true;
+#else
+      (void)samples;
+      return false;
+#endif
+    }
   }
 
   /// @copybrief microhal::i2s::interface::receive_blocking
   template <typename Config> static bool receive_blocking(const std::span<std::uint16_t> samples) noexcept
   {
-#if MICROHAL_ENABLE_STM32_HAL && MICROHAL_STM32_LL_HAS_SPI && defined(LL_I2S_MODE_MASTER_TX)
-    SPI_TypeDef* instance = peripheral_instance<SPI_TypeDef, Config>();
-    for (std::uint16_t& sample : samples)
+    if constexpr (i2s_uses_sai<Config>())
     {
-#if defined(SPI_SR_RXP)
-      while (!LL_SPI_IsActiveFlag_RXP(instance))
+#if MICROHAL_ENABLE_STM32_HAL
+      return backends::stm32::hal::i2s_api::template receive_blocking<Config>(samples);
 #else
-      while (!LL_I2S_IsActiveFlag_RXNE(instance))
+      (void)samples;
+      return false;
 #endif
-      {
-      }
-      sample = LL_I2S_ReceiveData16(instance);
     }
-    return true;
+    else
+    {
+#if MICROHAL_ENABLE_STM32_HAL && MICROHAL_STM32_LL_HAS_SPI && defined(LL_I2S_MODE_MASTER_TX)
+      SPI_TypeDef* instance = peripheral_instance<SPI_TypeDef, Config>();
+      for (std::uint16_t& sample : samples)
+      {
+#if defined(SPI_SR_RXP)
+        while (!LL_SPI_IsActiveFlag_RXP(instance))
 #else
-    (void)samples;
-    return false;
+        while (!LL_I2S_IsActiveFlag_RXNE(instance))
 #endif
+        {
+        }
+        sample = LL_I2S_ReceiveData16(instance);
+      }
+      return true;
+#else
+      (void)samples;
+      return false;
+#endif
+    }
   }
 
   /// @copybrief microhal::i2s::interface::start_dma_tx
@@ -4009,24 +4054,28 @@ template <> struct backend_traits<stm32_ll_tag> final
   {
     if constexpr (MICROHAL_STM32_LL_FAMILY_SELECTED != 0)
     {
-#if MICROHAL_ENABLE_STM32_HAL && defined(SPI_I2SCFGR_I2SMOD)
+#if MICROHAL_ENABLE_STM32_HAL && (defined(SPI_I2SCFGR_I2SMOD) || MICROHAL_STM32_HAL_HAS_SAI)
       return {.supported = true,
               .blocking = true,
               .non_blocking = backends::stm32::hal::serial_transfer_modes<peripheral_kind::i2s>().interrupt,
               .isr = backends::stm32::hal::serial_transfer_modes<peripheral_kind::i2s>().interrupt,
-#if MICROHAL_STM32_HAL_HAS_SPI && defined(USE_HAL_I2S_REGISTER_CALLBACKS) && (USE_HAL_I2S_REGISTER_CALLBACKS == 1)
+#if (MICROHAL_STM32_HAL_HAS_SPI && defined(USE_HAL_I2S_REGISTER_CALLBACKS) &&                                          \
+     (USE_HAL_I2S_REGISTER_CALLBACKS == 1)) ||                                                                         \
+    (MICROHAL_STM32_HAL_HAS_SAI && defined(USE_HAL_SAI_REGISTER_CALLBACKS) && (USE_HAL_SAI_REGISTER_CALLBACKS == 1))
               .dma = true,
 #else
               .dma = false,
 #endif
-              .instance_count = 3U,
+              .instance_count = 3U + backends::stm32::hal::sai_block_count,
               .max_frequency_hz = 42'000'000U,
               .full_duplex = true,
               .master_mode = true,
               .slave_mode = true,
               .master_clock_output = true,
               .max_sample_rate = 192'000U,
-#if MICROHAL_STM32_HAL_HAS_SPI && defined(USE_HAL_I2S_REGISTER_CALLBACKS) && (USE_HAL_I2S_REGISTER_CALLBACKS == 1)
+#if (MICROHAL_STM32_HAL_HAS_SPI && defined(USE_HAL_I2S_REGISTER_CALLBACKS) &&                                          \
+     (USE_HAL_I2S_REGISTER_CALLBACKS == 1)) ||                                                                         \
+    (MICROHAL_STM32_HAL_HAS_SAI && defined(USE_HAL_SAI_REGISTER_CALLBACKS) && (USE_HAL_SAI_REGISTER_CALLBACKS == 1))
               .transmit_dma = true,
 #else
               .transmit_dma = false,

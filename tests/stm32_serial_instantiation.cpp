@@ -154,6 +154,45 @@ template <typename Backend, microhal::transfer_mode Mode> void exercise()
     (void)receiver::abort();
   }
 #endif
+#if defined(SAI1_Block_A_BASE) && defined(HAL_SAI_MODULE_ENABLED)
+  if constexpr (backend_traits<Backend>::i2s_capability().transfer_modes.supports(Mode))
+  {
+    using sai = i2s::interface<
+        Backend, bound_config<i2s::i2s_config<1, i2s_mode::master_tx, i2s_standard::philips, 48000, false, false, Mode>,
+                              SAI1_Block_A_BASE>>;
+    std::uint16_t samples[4]{};
+    (void)sai::initialize();
+    (void)sai::transmit_blocking(samples);
+    (void)sai::receive_blocking(samples);
+    (void)sai::template transmit_async<completion>(samples);
+    (void)sai::transfer_status();
+    (void)sai::abort();
+    (void)sai::handle_interrupt();
+    (void)sai::handle_dma_interrupt();
+    (void)backends::stm32::hal::i2s_api::sai_handle<typename sai::config_type>();
+    using sai_receiver = i2s::interface<Backend, receive_config<typename sai::config_type>>;
+    (void)sai_receiver::initialize();
+    (void)sai_receiver::receive_blocking(samples);
+    (void)sai_receiver::template receive_async<completion>(samples);
+    if constexpr (Mode == transfer_mode::polled)
+    {
+      using automatic =
+          i2s::interface<Backend,
+                         bound_config<i2s::i2s_config<1, i2s_mode::master_tx, i2s_standard::philips, 48000, false,
+                                                      backend_traits<Backend>::i2s_capability().transmit_dma,
+                                                      transfer_mode::automatic>,
+                                      SAI1_Block_B_BASE>>;
+      (void)automatic::initialize();
+      (void)automatic::transmit_blocking(samples);
+      (void)automatic::receive_blocking(samples);
+      if constexpr (requires { automatic::template start_dma_tx<completion>(samples); })
+        (void)automatic::template start_dma_tx<completion>(samples);
+      (void)automatic::transfer_status();
+      (void)automatic::handle_interrupt();
+      (void)automatic::handle_dma_interrupt();
+    }
+  }
+#endif
 }
 } // namespace
 

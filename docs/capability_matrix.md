@@ -95,7 +95,7 @@ STM32 LL QSPI and SD/MMC route through Cube HAL module APIs when the correspondi
 STM32 LL explicit UART/SPI/I2C modes use native register-level engines, including
 IRQ/DMA combined I2C transactions and fixed-length SPI/I2C slave transfers.
 Legacy `automatic` adapters and other peripherals may still forward to HAL.
-I2S, generic stream-DMA callbacks, and flash erase-geometry queries retain their
+I2S (SPI-I2S and SAI audio blocks), generic stream-DMA callbacks, and flash erase-geometry queries retain their
 existing HAL dependencies. Both STM32 ADC tags share native acquisition with
 finite/circular DMA, hardware triggers, callbacks, and lifecycle APIs.
 
@@ -140,6 +140,9 @@ availability. `automatic` is the default on every backend.
 STM32 HAL implements polling, interrupt and DMA engines with matching enabled
 HAL modules; interrupt/DMA additionally require callback registration and board
 IRQ/DMA resources. LL UART/SPI/I2C explicit modes use independent native engines.
+STM32 I2S configurations whose binding `base_address` selects an SAI audio block
+use the same three engines through the Cube SAI HAL for finite one-direction
+transfers; `instance_count` includes those blocks.
 STM32 UART additionally supports independent TX/RX, receive-to-IDLE, and circular
 DMA reception. Unsupported combinations,
 including asynchronous calls in polled mode and arbitrary polled I2C combined

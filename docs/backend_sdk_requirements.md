@@ -65,9 +65,10 @@ with an explicit mode it only starts when that mode is `dma`.
 #### STM32 integration
 
 Explicit UART, SPI, and I2C modes use Cube HAL on `stm32_hal_tag` and independent
-register-level engines on `stm32_ll_tag`. I2S retains its existing HAL integration.
+register-level engines on `stm32_ll_tag`. I2S retains its existing HAL integration and
+also drives SAI audio blocks (see [STM32 SAI audio blocks](#stm32-sai-audio-blocks)).
 For the HAL tag, enable the matching `HAL_I2C_MODULE_ENABLED`, `HAL_SPI_MODULE_ENABLED`,
-`HAL_UART_MODULE_ENABLED`, or `HAL_I2S_MODULE_ENABLED`. Interrupt/DMA modes also
+`HAL_UART_MODULE_ENABLED`, `HAL_I2S_MODULE_ENABLED`, or `HAL_SAI_MODULE_ENABLED`. Interrupt/DMA modes also
 require the respective `USE_HAL_*_REGISTER_CALLBACKS=1` option in every translation
 unit, including the linked HAL driver C sources.
 
@@ -110,6 +111,57 @@ probe and shares the same busy guard, irrespective of the selected data engine.
 I2S applies configured TX/RX role, framing standard, sample rate and master-clock
 selection; the public sample format remains 16-bit. Receive DMA is exposed through
 `receive_async`/`receive_blocking` with an RX configuration.
+
+#### STM32 SAI audio blocks
+
+An `i2s::interface` configuration on `stm32_hal_tag` or `stm32_ll_tag` drives an SAI
+audio block when its binding's `base_address` equals one of the device's
+`SAIx_Block_y_BASE` addresses, including TrustZone `_NS`/`_S` aliases. There is no
+separate SAI facade, and an SAI address never falls back to SPI-I2S. Both tags use
+Cube HAL for SAI, so enable `HAL_SAI_MODULE_ENABLED`. Interrupt and DMA modes, and
+the legacy `start_dma_tx`, also need `USE_HAL_SAI_REGISTER_CALLBACKS=1`.
+`i2s_capability().instance_count` counts the device's SAI blocks in addition to the
+SPI-I2S instances.
+
+`initialize()` calls `HAL_SAI_InitProtocol` for two 16-bit slots. It maps the
+configured role (master/slave, TX/RX) and `standard` (Philips, MSB/LSB-justified,
+PCM short/long). A master derives its clock dividers from `sample_rate` and the SAI
+kernel clock. A slave uses the bus clock, and the HAL does not compute dividers for
+it. `enable_master_clock` selects `MckOutput` on families with that field. On F4, F7
+and L4, MCLK output follows the board's pin multiplexing. Defaults are asynchronous
+operation, a quarter-full FIFO threshold and the master divider enabled.
+
+An optional `Config::binding::configure_sai(SAI_HandleTypeDef&)` hook runs before
+`HAL_SAI_InitProtocol`. It may override the `Init` fields that the protocol call does
+not set, such as `Synchro`/`SynchroExt`, `OutputDrive`, `NoDivider`, `FIFOThreshold`,
+`ClockSource`, `AudioFrequency`/`Mckdiv`, `MckOverSampling` and `TriState`. The hook
+returns `status`, `bool` or `void`. A failure ends initialization with that result.
+`configure_dma(handle)` links halfword DMA handles after initialization, as for the
+other serial peripherals.
+
+The board owns the SAI kernel and bus clocks, the SD/SCK/FS/MCLK pins, the NVIC and
+the DMA channels. Set them up in `HAL_SAI_MspInit` or in board startup code. Route the
+SAI IRQ to the facade's `handle_interrupt()` and the linked DMA IRQs to
+`handle_dma_interrupt()` or `HAL_DMA_IRQHandler`.
+
+SAI transfers are finite. `transfer_blocking`, `start_dma_transfer` and
+`start_dma_stream` report `unsupported`. Each configuration has one direction. For
+full duplex, use two configurations: for example, block A as master transmitter and
+block B as a receiver that `configure_sai` makes synchronous with block A. Transmit
+completion means the last sample entered the block FIFO, not that it left the pin.
+Submit even sample counts to keep stereo frames aligned.
+
+The block stays enabled after a finite transfer, so back-to-back submissions continue
+without a gap on the wire. Before a new transfer starts, the block restarts if a FIFO
+underrun/overrun or frame-sync fault is latched, or if a running transmit FIFO has
+drained. A hardware error during a transfer stops and deinitializes the block and
+reports `io_error`; this includes a slave receiver overrun. Call `initialize()` before
+the next transfer.
+
+Explicit polled mode reports `timeout` directly. The legacy `automatic` functions
+return `bool`, so the facade reports `status::error`. `transfer_status()` then holds
+the detailed result, such as `busy`, `timeout` or `unsupported`. Automatic `abort()`
+reports `unsupported`, as for SPI-I2S.
 
 STM32 CAN, timer and PWM configs require a typed binding with `base_address`;
 `can_config`, `timer_config` and `pwm_config` accept that binding as a trailing

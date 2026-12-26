@@ -36,7 +36,7 @@ Interpretation:
 | DMA | `initialize`, `is_valid_range`, `start_transfer`, `start_memcpy`, `abort`, `transfer_status`, `transfer_complete` | 5 | 5 | 5 | Zero-length and overflowing address ranges are rejected; STM32 LL polls the hardware enable bit for one-shot completion, while callback support remains backend-specific. |
 | PWM | `initialize`, `set_duty_cycle`, `set_duty_cycle_percent`, `start`, `stop`, `set_enabled`, `set_frequency` | 5 | 5 | 5 | Permille/percentage inputs are range-checked. STM32 derives timing from the binding clock and maps channels 1–4 and polarity; dead time, complementary output and DMA are not claimed. |
 | Watchdog | `initialize`, `start`, `refresh`, `feed` | 5 | 5 | 5 | STM32 derives IWDG prescaler/reload from the requested timeout and a nominal or binding-provided LSI clock; window mode is not claimed. |
-| I2S | `initialize`, `transmit_blocking`, `receive_blocking`, `transfer_blocking`, `start_dma_tx`, `start_dma_rx`, `start_dma_transfer`, `start_dma_stream`, `transmit_async`, `receive_async`, `stop`, `abort`, `transfer_status`, `handle_interrupt`, `handle_dma_interrupt` | 5 | 5 | 5 | Nordic supports full-duplex and streaming 16-bit stereo DMA with explicit lifecycle ownership; additional operations are backend-gated. Legacy Kinetis/NuttX adapters require complete board bindings. |
+| I2S | `initialize`, `transmit_blocking`, `receive_blocking`, `transfer_blocking`, `start_dma_tx`, `start_dma_rx`, `start_dma_transfer`, `start_dma_stream`, `transmit_async`, `receive_async`, `stop`, `abort`, `transfer_status`, `handle_interrupt`, `handle_dma_interrupt` | 5 | 5 | 5 | Nordic supports full-duplex and streaming 16-bit stereo DMA with explicit lifecycle ownership; additional operations are backend-gated. STM32 HAL/LL also drive SAI audio blocks selected by the binding's base address, with finite one-direction transfers. Legacy Kinetis/NuttX adapters require complete board bindings. |
 | RCC | `configure`, `configure_and_verify`, `get_system_clock_hz`, `enable_peripheral_clock`, `disable_peripheral_clock` | 5 | 5 | 4 | Clock readback/configuration is implemented by the mock, STM32 HAL/LL, and Zephyr; per-peripheral gating requires a board binding on STM32/Kinetis, and Kinetis configuration is binding-provided. |
 | CRC | `initialize`, `calculate`, `calculate_software`, `reset`, `get_random`, `read_random` | 5 | 5 | 5 | The portable software path supports the configured non-reflected 32-bit polynomial and explicit initial/final XOR values. `read_random` preserves native errors; `get_random` returns only the value. STM32 HAL and Kinetis are hardware-CRC only and report `unsupported` for RNG; STM32 LL `read_random` returns raw TRNG words with checked clock/seed errors. |
 
@@ -49,7 +49,7 @@ Interpretation:
 - **Current limits**:
   - Explicit serial execution modes are backend/module-specific, not universally
     available wherever silicon has DMA. STM32 LL UART/SPI/I2C explicit modes are
-    native; I2S retains HAL integration.
+    native; I2S, including SAI audio blocks, retains HAL integration.
     Arbitrary polled I2C combined transactions remain unsupported; interrupt/DMA
     combined paths preserve repeated START. See the [integration contract](backend_sdk_requirements.md#explicit-serial-transfer-modes).
   - Backend parity is not uniform for Ethernet and other peripherals.

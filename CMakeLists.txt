@@ -221,11 +221,11 @@ if(MICROHAL_VENDOR_VALIDATION)
       file(MAKE_DIRECTORY "${_microhal_stm32_hal_conf_dir}")
       configure_file("${_microhal_stm32_hal_conf_template}" "${_microhal_stm32_hal_conf_header}" COPYONLY)
       file(READ "${_microhal_stm32_hal_conf_header}" _microhal_stm32_serial_conf)
-      foreach(_module ADC CRC I2C I2S IWDG RTC SPI TIM UART)
+      foreach(_module ADC CRC I2C I2S IWDG RTC SAI SPI TIM UART)
         string(REGEX REPLACE "/\\*[ \t]*#define[ \t]+HAL_${_module}_MODULE_ENABLED[ \t]*\\*/"
           "#define HAL_${_module}_MODULE_ENABLED" _microhal_stm32_serial_conf "${_microhal_stm32_serial_conf}")
       endforeach()
-      foreach(_serial I2C SPI UART I2S ADC)
+      foreach(_serial I2C SPI UART I2S SAI ADC)
         string(REGEX REPLACE "(#define[ \t]+USE_HAL_${_serial}_REGISTER_CALLBACKS[ \t]+)0[uU]?"
           "\\11U" _microhal_stm32_serial_conf "${_microhal_stm32_serial_conf}")
       endforeach()
@@ -596,7 +596,7 @@ if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
   target_link_libraries(microhal_stm32_serial_state PRIVATE microhal::microhal)
   foreach(_stm32_fixture stm32_adc_state stm32_adc_register stm32_adc_modern_register
       stm32_hal_uart_state stm32_hal_can_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern
-      stm32_ll_rng stm32_hal_gpio_exti)
+      stm32_ll_rng stm32_hal_gpio_exti stm32_sai_driver)
     if(_stm32_fixture STREQUAL "stm32_adc_modern_register")
       add_executable(microhal_${_stm32_fixture} tests/stm32_adc_register_test.cpp)
       target_compile_definitions(microhal_${_stm32_fixture} PRIVATE MICROHAL_TEST_ADC_MODERN=1)
@@ -804,7 +804,7 @@ if(MICROHAL_ENABLE_TESTS)
     add_test(NAME microhal_stm32_serial_state COMMAND microhal_stm32_serial_state)
     foreach(_stm32_fixture stm32_adc_state stm32_adc_register stm32_adc_modern_register
         stm32_hal_uart_state stm32_hal_can_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern
-      stm32_ll_rng stm32_hal_gpio_exti)
+      stm32_ll_rng stm32_hal_gpio_exti stm32_sai_driver)
       add_test(NAME microhal_${_stm32_fixture} COMMAND microhal_${_stm32_fixture})
     endforeach()
     if(TARGET microhal_stm32_pwm_backend)
