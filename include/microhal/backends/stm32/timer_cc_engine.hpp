@@ -169,7 +169,7 @@ status set_compare(Regs* tim, const std::uint32_t ticks) noexcept
   else
   {
     using state = channel_state<Config>;
-    irq_guard guard{};
+    [[maybe_unused]] irq_guard guard{};
     if ((tim == nullptr) || ((state::compare_mask.load(std::memory_order_relaxed) & channel_bit<channel>) == 0U))
       return status::invalid_argument;
 
@@ -247,7 +247,7 @@ template <typename Config, typename ChannelConfig, auto Handler, typename Regs> 
     constexpr std::uint8_t bit = channel_bit<channel>;
     constexpr std::uint32_t ccer_enable = TIM_CCER_CC1E << ccer_shift<channel>;
     {
-      irq_guard guard{};
+      [[maybe_unused]] irq_guard guard{};
       const std::uint8_t owned = static_cast<std::uint8_t>(state::capture_mask.load(std::memory_order_relaxed) |
                                                            state::compare_mask.load(std::memory_order_relaxed));
       if (((owned & bit) != 0U) || ((tim->CCER & ccer_enable) != 0U))
@@ -284,7 +284,7 @@ template <typename Config, typename ChannelConfig, auto Handler, typename Regs> 
       const status armed = set_compare<Config, ChannelConfig>(tim, ChannelConfig::compare_ticks);
       if (armed != status::ok)
       {
-        irq_guard guard{};
+        [[maybe_unused]] irq_guard guard{};
         release<Config, channel>(tim);
       }
       return armed;
@@ -304,7 +304,7 @@ template <typename Config, typename ChannelConfig, typename Regs> status disable
   }
   else
   {
-    irq_guard guard{};
+    [[maybe_unused]] irq_guard guard{};
     release<Config, channel>(tim);
     return status::ok;
   }
@@ -314,7 +314,7 @@ template <typename Config, typename ChannelConfig, typename Regs> status disable
 template <typename Config, typename Regs> void cancel_compares(Regs* tim) noexcept
 {
   using state = channel_state<Config>;
-  irq_guard guard{};
+  [[maybe_unused]] irq_guard guard{};
   const std::uint8_t compares = state::compare_mask.load(std::memory_order_relaxed);
   if ((tim == nullptr) || (compares == 0U))
     return;
@@ -360,7 +360,7 @@ void dispatch(Regs* tim, const std::uint32_t pending) noexcept
   }
   else
   {
-    irq_guard guard{};
+    [[maybe_unused]] irq_guard guard{};
     tim->DIER = tim->DIER & ~interrupt_enable<Channel>;
     tim->SR = ~event_flag<Channel>;
   }
