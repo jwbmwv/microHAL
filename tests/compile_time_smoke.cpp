@@ -11,6 +11,7 @@
 #include "microhal/backends/stm32/pwm_timing.hpp"
 #include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/can/can.hpp"
+#include "microhal/crc/crc.hpp"
 #include "microhal/dac/dac.hpp"
 #include "microhal/dma/dma.hpp"
 #include "microhal/ethernet/ethernet.hpp"
@@ -108,6 +109,14 @@ using flash_dma_cfg = microhal::flash::flash_config<8U, 2048U, true>;
 using timer_cfg = microhal::timers::timer_config<3U, 1000000U, microhal::timer_counter_mode::up,
                                                  microhal::timer_clock_source::internal, false, true>;
 using timer_channel_cfg = microhal::timers::channel_config<1U, true, false>;
+using timer_compare_cfg = microhal::timers::channel_config<2U, false, true>;
+struct timer_both_edges_capture_cfg final
+{
+  static constexpr std::uint8_t channel_index{3U};
+  static constexpr bool enable_capture{true};
+  static constexpr bool enable_compare{false};
+  static constexpr microhal::timer_capture_edge capture_edge{microhal::timer_capture_edge::both};
+};
 using dma_cfg = microhal::dma::dma_config<0U, 0U, 0U>;
 using autobaud_cfg = microhal::uart::autobaud_config<led_pin_cfg, timer_cfg, 9600U, 1000000U, true, false>;
 
@@ -130,6 +139,8 @@ struct status_led_cfg final
 };
 
 void board_exti_handler() noexcept {}
+void timer_event_handler(microhal::status) noexcept {}
+void timer_capture_handler() noexcept {}
 
 struct interrupt_pin_binding final
 {
@@ -139,6 +150,11 @@ struct interrupt_pin_binding final
   template <auto Handler> static void enable_interrupt() noexcept
   {
     (void)Handler;
+  }
+
+  static microhal::status disable_interrupt() noexcept
+  {
+    return microhal::status::ok;
   }
 };
 
@@ -417,6 +433,12 @@ void observe(const microhal::status value) noexcept
     worst_status = value;
   }
 }
+
+template <typename Crc> void observe_random() noexcept
+{
+  if constexpr (Crc::has_rng)
+    (void)Crc::read_random();
+}
 } // namespace
 
 template <typename Backend> void exercise_dac() noexcept
@@ -454,6 +476,19 @@ int main()
   observe(microhal::timers::timer<test_backend, aux_timer_cfg>::set_period(1000U));
   (void)microhal::timers::timer<test_backend, aux_timer_cfg>::capture_value<timer_channel_cfg>();
   (void)microhal::timers::timer<test_backend, aux_timer_cfg>::counter();
+  (void)microhal::timers::timer<test_backend, aux_timer_cfg>::read_counter();
+  observe(microhal::timers::timer<test_backend, aux_timer_cfg>::enable_capture_compare<timer_channel_cfg,
+                                                                                       &timer_capture_handler>());
+  observe(microhal::timers::timer<test_backend, aux_timer_cfg>::enable_capture_compare<timer_both_edges_capture_cfg,
+                                                                                       &timer_event_handler>());
+  observe(microhal::timers::timer<test_backend, aux_timer_cfg>::enable_capture_compare<timer_compare_cfg,
+                                                                                       &timer_event_handler>());
+  observe(microhal::timers::timer<test_backend, aux_timer_cfg>::set_compare<timer_compare_cfg>(500U));
+  observe(microhal::timers::timer<test_backend, aux_timer_cfg>::handle_interrupt());
+  observe(microhal::timers::timer<test_backend, aux_timer_cfg>::disable_capture_compare<timer_compare_cfg>());
+  observe(
+      microhal::timers::timer<test_backend, aux_timer_cfg>::disable_capture_compare<timer_both_edges_capture_cfg>());
+  observe(microhal::timers::timer<test_backend, aux_timer_cfg>::disable_capture_compare<timer_channel_cfg>());
   []<typename Backend>()
   {
     if constexpr (microhal::peripheral_available<Backend, microhal::peripheral_kind::dma>())
@@ -487,8 +522,24 @@ int main()
   observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::set_period(1000U));
   (void)microhal::timers::timer<test_backend_ll, aux_timer_cfg>::capture_value<timer_channel_cfg>();
   (void)microhal::timers::timer<test_backend_ll, aux_timer_cfg>::counter();
+  (void)microhal::timers::timer<test_backend_ll, aux_timer_cfg>::read_counter();
+  observe_random<microhal::crc::accelerator<test_backend_ll, microhal::crc::crc_config<0U, true>>>();
+  observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::enable_capture_compare<timer_channel_cfg,
+                                                                                          &timer_capture_handler>());
+  observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::enable_capture_compare<timer_both_edges_capture_cfg,
+                                                                                          &timer_event_handler>());
+  observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::enable_capture_compare<timer_compare_cfg,
+                                                                                          &timer_event_handler>());
+  observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::set_compare<timer_compare_cfg>(500U));
+  observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::handle_interrupt());
+  observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::disable_capture_compare<timer_compare_cfg>());
+  observe(
+      microhal::timers::timer<test_backend_ll, aux_timer_cfg>::disable_capture_compare<timer_both_edges_capture_cfg>());
+  observe(microhal::timers::timer<test_backend_ll, aux_timer_cfg>::disable_capture_compare<timer_channel_cfg>());
 
   observe(microhal::gpio::pin<test_backend, interrupt_pin_cfg>::template enable_interrupt<board_exti_handler>());
+  observe(microhal::gpio::pin<test_backend, interrupt_pin_cfg>::disable_interrupt());
+  observe(microhal::gpio::pin<test_backend_ll, interrupt_pin_cfg>::disable_interrupt());
 
   exercise_dac<test_backend>();
 

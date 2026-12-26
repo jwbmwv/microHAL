@@ -155,7 +155,8 @@ struct master
    * @return Submission status, or @ref status::invalid_argument when lengths differ. Equal empty
    *         spans return @ref status::ok in automatic mode and do not submit a transfer.
    * @note Requires interrupt-capable SPI support. The completion callback normally runs in interrupt
-   *       context and must not block.
+   *       context and must not block. On Zephyr, submission may wait for the bus. Automatic mode
+   *       permits one outstanding request per configuration and has no cancellation path.
    */
   template <auto CompletionHandler>
   [[nodiscard]] static inline status transfer_async(const std::span<const std::uint8_t> tx_payload,

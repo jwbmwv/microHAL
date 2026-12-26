@@ -92,7 +92,8 @@ struct interface final
   }
 
   /**
-   * @brief Transmits a finite sequence of 16-bit I2S samples and waits for completion.
+   * @brief Submits a finite sequence of 16-bit I2S samples using the blocking backend.
+   * @details On Zephyr, success means copied, queued and started, not drained on the wire.
    * @param[in] samples  Samples to transmit; storage is needed only until this call returns.
    * @return Transfer status, or @ref status::invalid_argument when the sample count is invalid.
    * @note The blocking path uses the configured backend timeout where available and requires live
@@ -194,7 +195,9 @@ struct interface final
   }
 
   /**
-   * @brief Transmits and receives equal-length sample sequences simultaneously.
+   * @brief Exchanges equal-length sample sequences on a duplex interface.
+   * @details Zephyr queues TX before reading the next RX block. An RX error does not undo TX.
+   *          Sample alignment depends on the hardware clock and stream configuration.
    * @param[in]  tx  Samples to transmit; storage is needed only until this call returns.
    * @param[out] rx  Destination samples; storage is needed only until this call returns.
    * @return Transfer status, @ref status::invalid_argument for invalid or unequal lengths, or

@@ -52,7 +52,8 @@ template <typename Config> bool serial_claim(std::atomic<bool>& active) noexcept
 /// @brief Selects a HAL serial driver for the peripheral kind.
 template <peripheral_kind Kind> struct serial_driver;
 
-#if MICROHAL_STM32_HAL_HAS_I2C || MICROHAL_STM32_HAL_HAS_SPI || MICROHAL_STM32_HAL_HAS_UART
+#if MICROHAL_STM32_HAL_HAS_I2C || MICROHAL_STM32_HAL_HAS_SPI || MICROHAL_STM32_HAL_HAS_UART ||                         \
+    MICROHAL_STM32_HAL_HAS_SAI
 /// @brief Stops DMA for the active serial transfer.
 template <typename Dma> inline status serial_stop_dma(Dma* dma) noexcept
 {
@@ -602,16 +603,184 @@ template <> struct serial_driver<peripheral_kind::i2s>
 };
 #endif
 
+#if MICROHAL_STM32_HAL_HAS_SAI
+/**
+ * SAI audio block serving the I2S facade when a configuration's base address selects an SAI block.
+ * Finite transfers leave the block enabled so back-to-back submissions continue without a gap; prepare()
+ * restarts the block only when a latched FIFO or frame fault, or a drained transmit FIFO, would otherwise
+ * fail the next transfer as soon as its error interrupts are enabled.
+ */
+struct sai_driver
+{
+  using handle_type = SAI_HandleTypeDef;
+  /// @brief Returns the backend handle for the selected configuration.
+  template <typename Config> static auto& handle() noexcept
+  {
+    return i2s_api::sai_handle<Config>();
+  }
+  /// @brief Initializes the configured backend resource.
+  template <typename Config> static status initialize() noexcept
+  {
+    constexpr bool master = Config::mode == i2s_mode::master_tx || Config::mode == i2s_mode::master_rx;
+    constexpr std::uint32_t protocol = Config::standard == i2s_standard::philips         ? SAI_I2S_STANDARD
+                                       : Config::standard == i2s_standard::msb_justified ? SAI_I2S_MSBJUSTIFIED
+                                       : Config::standard == i2s_standard::lsb_justified ? SAI_I2S_LSBJUSTIFIED
+                                       : Config::standard == i2s_standard::pcm_short     ? SAI_PCM_SHORT
+                                                                                         : SAI_PCM_LONG;
+    auto& h = handle<Config>();
+    h.Instance = peripheral_instance<SAI_Block_TypeDef, Config>();
+    h.Init.AudioMode = Config::mode == i2s_mode::master_tx   ? SAI_MODEMASTER_TX
+                       : Config::mode == i2s_mode::master_rx ? SAI_MODEMASTER_RX
+                       : Config::mode == i2s_mode::slave_tx  ? SAI_MODESLAVE_TX
+                                                             : SAI_MODESLAVE_RX;
+    h.Init.Synchro = SAI_ASYNCHRONOUS;
+    h.Init.SynchroExt = SAI_SYNCEXT_DISABLE;
+    h.Init.OutputDrive = SAI_OUTPUTDRIVE_DISABLE;
+    h.Init.NoDivider = SAI_MASTERDIVIDER_ENABLE;
+    h.Init.FIFOThreshold = SAI_FIFOTHRESHOLD_1QF;
+    // Slaves take their bit clock from the bus, so skip the HAL's kernel-clock divider calculation.
+    h.Init.AudioFrequency = master ? Config::sample_rate : SAI_AUDIO_FREQUENCY_MCKDIV;
+    h.Init.Mckdiv = 0U;
+    h.Init.MonoStereoMode = SAI_STEREOMODE;
+    h.Init.CompandingMode = SAI_NOCOMPANDING;
+    h.Init.TriState = SAI_OUTPUT_NOTRELEASED;
+#if defined(SAI_MCK_OUTPUT_ENABLE)
+    h.Init.MckOutput = Config::enable_master_clock ? SAI_MCK_OUTPUT_ENABLE : SAI_MCK_OUTPUT_DISABLE;
+#endif
+#if defined(SAI_MCK_OVERSAMPLING_DISABLE)
+    h.Init.MckOverSampling = SAI_MCK_OVERSAMPLING_DISABLE;
+#endif
+#if defined(SAI_PDM_CLOCK1_ENABLE)
+    h.Init.PdmInit.Activation = DISABLE;
+#endif
+    if constexpr (requires { Config::binding::configure_sai(h); })
+    {
+      const auto configured = microhal::detail::as_status([&] { return Config::binding::configure_sai(h); });
+      if (configured != status::ok)
+        return configured;
+    }
+    return serial_status(HAL_SAI_InitProtocol(&h, protocol, SAI_PROTOCOL_DATASIZE_16BIT, 2U));
+  }
+  /// @brief Checks whether the selected peripheral is ready.
+  static bool ready(handle_type& h) noexcept
+  {
+    return HAL_SAI_GetState(&h) == HAL_SAI_STATE_READY;
+  }
+  /// @brief Returns the backend error associated with the operation.
+  static status error(handle_type& h) noexcept
+  {
+    return h.ErrorCode == HAL_SAI_ERROR_NONE ? status::ok : status::io_error;
+  }
+  /// @brief Restarts the block when a latched fault or drained transmit FIFO would break the next transfer.
+  static status prepare(handle_type& h, const bool transmit) noexcept
+  {
+    constexpr std::uint32_t faults = SAI_FLAG_OVRUDR | SAI_FLAG_AFSDET | SAI_FLAG_LFSDET | SAI_FLAG_WCKCFG;
+    const std::uint32_t flags = h.Instance->SR;
+    const bool drained =
+        transmit && (h.Instance->CR1 & SAI_xCR1_SAIEN) != 0U && (flags & SAI_xSR_FLVL) == SAI_FIFOSTATUS_EMPTY;
+    if ((flags & faults) == 0U && !drained)
+      return status::ok;
+    const auto aborted = HAL_SAI_Abort(&h);
+    // HAL_SAI_Abort clears the flags before the block finishes its last frame, which can latch a new underrun.
+    if (aborted == HAL_OK)
+      h.Instance->CLRFR = faults;
+    return serial_status(aborted);
+  }
+  /// @brief Stops the active peripheral operation.
+  static status stop(handle_type& h) noexcept
+  {
+    auto result = HAL_SAI_Abort(&h);
+    if (serial_stop_dma(h.hdmatx) != status::ok)
+      result = HAL_ERROR;
+    if (serial_stop_dma(h.hdmarx) != status::ok)
+      result = HAL_ERROR;
+    if (HAL_SAI_DeInit(&h) != HAL_OK)
+      result = HAL_ERROR;
+    return serial_status(result);
+  }
+  /// @brief Dispatches the SAI block interrupt.
+  static void dispatch_interrupt(handle_type& h) noexcept
+  {
+    HAL_SAI_IRQHandler(&h);
+  }
+#if defined(USE_HAL_SAI_REGISTER_CALLBACKS) && USE_HAL_SAI_REGISTER_CALLBACKS == 1
+  static constexpr bool callbacks = true;
+  /// @brief Returns the driver's transmit-completion callback slot.
+  static auto& tx_callback(handle_type& h) noexcept
+  {
+    return h.TxCpltCallback;
+  }
+  /// @brief Returns the driver's receive-completion callback slot.
+  static auto& rx_callback(handle_type& h) noexcept
+  {
+    return h.RxCpltCallback;
+  }
+  /// @brief Returns the callback slot for a driver error.
+  static auto& error_callback(handle_type& h) noexcept
+  {
+    return h.ErrorCallback;
+  }
+#else
+  static constexpr bool callbacks = false;
+#endif
+  /// @brief Starts the configured peripheral operation using @p Mode.
+  template <typename Config, transfer_mode Mode = configured_transfer_mode<Config>()>
+  static status start(handle_type& h, const std::span<const std::uint16_t> tx, const std::span<std::uint16_t> rx,
+                      std::uint16_t, bool, bool) noexcept
+  {
+    constexpr bool transmit = Config::mode == i2s_mode::master_tx || Config::mode == i2s_mode::slave_tx;
+    if (transmit != rx.empty())
+      return status::unsupported;
+    const auto count = static_cast<std::uint16_t>(transmit ? tx.size() : rx.size());
+    if constexpr (Mode == transfer_mode::dma)
+    {
+      const auto* dma = transmit ? h.hdmatx : h.hdmarx;
+      if (dma == nullptr)
+        return status::unsupported;
+#if defined(DMA_CIRCULAR)
+      if (dma->Init.Mode == DMA_CIRCULAR)
+        return status::unsupported;
+#elif defined(DMA_LINKEDLIST_CIRCULAR)
+      if (dma->Mode == DMA_LINKEDLIST_CIRCULAR)
+        return status::unsupported;
+#endif
+    }
+    const auto prepared = prepare(h, transmit);
+    if (prepared != status::ok)
+      return prepared;
+    if constexpr (Mode == transfer_mode::polled)
+    {
+      const auto result =
+          transmit ? HAL_SAI_Transmit(&h, hal_tx_buffer_as_bytes(tx.data()), count, timeout_for<Config>())
+                   : HAL_SAI_Receive(&h, reinterpret_cast<std::uint8_t*>(rx.data()), count, timeout_for<Config>());
+      if (result == HAL_ERROR && (h.ErrorCode & HAL_SAI_ERROR_TIMEOUT) != 0U)
+        return status::timeout;
+      return serial_status(result);
+    }
+    else if constexpr (Mode == transfer_mode::dma)
+      return serial_status(transmit ? HAL_SAI_Transmit_DMA(&h, hal_tx_buffer_as_bytes(tx.data()), count)
+                                    : HAL_SAI_Receive_DMA(&h, reinterpret_cast<std::uint8_t*>(rx.data()), count));
+    else
+      return serial_status(transmit ? HAL_SAI_Transmit_IT(&h, hal_tx_buffer_as_bytes(tx.data()), count)
+                                    : HAL_SAI_Receive_IT(&h, reinterpret_cast<std::uint8_t*>(rx.data()), count));
+  }
+};
+#endif
+
 struct serial_slot
 {
   std::atomic<bool> active{false};
   std::atomic<status> result{status::unsupported};
 };
 
-/// @brief Implements serial transfers using the selected HAL driver.
-template <peripheral_kind Kind> struct serial_engine
+/**
+ * @brief Implements serial transfers using the selected HAL driver.
+ * @tparam Kind    Peripheral kind served by the engine.
+ * @tparam Driver  HAL driver adapter; defaults to the kind's SPI/I2C/UART/I2S driver.
+ */
+template <peripheral_kind Kind, typename Driver = serial_driver<Kind>> struct serial_engine
 {
-  using driver = serial_driver<Kind>;
+  using driver = Driver;
   using handle_type = typename driver::handle_type;
   using callback_type = void (*)(handle_type*);
   /// @brief Returns the transmit-operation slot for the configuration.
@@ -1019,7 +1188,12 @@ template <peripheral_kind Kind> struct serial_engine
     if constexpr (Kind == peripheral_kind::uart)
       HAL_UART_IRQHandler(&h);
     if constexpr (Kind == peripheral_kind::i2s)
-      HAL_I2S_IRQHandler(&h);
+    {
+      if constexpr (requires { driver::dispatch_interrupt(h); })
+        driver::dispatch_interrupt(h);
+      else
+        HAL_I2S_IRQHandler(&h);
+    }
     return status::ok;
   }
   /// @brief Handles the DMA interrupt for the serial transfer.
@@ -1522,6 +1696,207 @@ template <typename Driver> struct uart_engine
     return status::ok;
   }
 };
+
+/// @brief Stands in for an I2S engine that is not compiled into this build.
+struct unsupported_i2s_engine
+{
+  /// @brief Reports that the configured engine is unavailable.
+  template <typename Config> static status initialize() noexcept
+  {
+    return status::unsupported;
+  }
+  /// @brief Reports that the configured engine is unavailable.
+  template <typename Config, auto Handler> static status transmit(std::span<const std::uint16_t>) noexcept
+  {
+    return status::unsupported;
+  }
+  /// @brief Reports that the configured engine is unavailable.
+  template <typename Config, auto Handler> static status receive(std::span<std::uint16_t>) noexcept
+  {
+    return status::unsupported;
+  }
+  /// @brief Reports that the configured engine is unavailable.
+  template <typename Config> static status abort() noexcept
+  {
+    return status::unsupported;
+  }
+  /// @brief Reports that the configured engine is unavailable.
+  template <typename Config> static status transfer_status() noexcept
+  {
+    return status::unsupported;
+  }
+  /// @brief Reports that the configured engine is unavailable.
+  template <typename Config> static status handle_interrupt() noexcept
+  {
+    return status::unsupported;
+  }
+  /// @brief Reports that the configured engine is unavailable.
+  template <typename Config> static status handle_dma_interrupt() noexcept
+  {
+    return status::unsupported;
+  }
+};
+
+#if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
+using spi_i2s_engine = serial_engine<peripheral_kind::i2s>;
+#else
+using spi_i2s_engine = unsupported_i2s_engine;
+#endif
+
+#if MICROHAL_STM32_HAL_HAS_SAI
+using sai_engine = serial_engine<peripheral_kind::i2s, sai_driver>;
+
+/**
+ * Automatic-mode SAI operations. They share sai_engine's per-configuration state, so the facade's
+ * transfer_status(), handle_interrupt() and handle_dma_interrupt() also report and dispatch automatic
+ * transfers. Blocking calls are polled; start_dma_tx() completes from the DMA and SAI interrupts.
+ */
+template <typename Config> struct sai_automatic_api
+{
+  using engine = sai_engine;
+  using driver = sai_driver;
+
+  /// @brief Initializes the block and, when DMA is requested, lets the board link its DMA handles.
+  static status initialize() noexcept
+  {
+    auto& s = engine::state<Config>();
+    if (s.active.load(std::memory_order_acquire))
+      return status::busy;
+    s.initialized.store(false, std::memory_order_relaxed);
+    auto result = driver::initialize<Config>();
+    if constexpr (Config::enable_dma && requires(SAI_HandleTypeDef& h) { Config::binding::configure_dma(h); })
+    {
+      if (result == status::ok)
+        result = microhal::detail::as_status([] { return Config::binding::configure_dma(driver::handle<Config>()); });
+    }
+    s.result.store(result, std::memory_order_relaxed);
+    s.initialized.store(result == status::ok, std::memory_order_release);
+    return result;
+  }
+  /// @brief Transmits samples with a polled transfer.
+  static status transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
+  {
+    return polled(samples, {});
+  }
+  /// @brief Receives samples with a polled transfer.
+  static status receive_blocking(const std::span<std::uint16_t> samples) noexcept
+  {
+    return polled({}, samples);
+  }
+#if defined(USE_HAL_SAI_REGISTER_CALLBACKS) && USE_HAL_SAI_REGISTER_CALLBACKS == 1
+  /// @brief Starts a finite DMA transmit that reports completion to @p Handler.
+  template <auto Handler> static status start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
+  {
+    if (samples.empty() || samples.size() > UINT16_MAX)
+      return status::invalid_argument;
+    auto& s = engine::state<Config>();
+    if (!s.initialized.load(std::memory_order_acquire))
+      return s.active.load(std::memory_order_acquire) ? status::busy : status::unsupported;
+    if (!serial_claim<Config>(s.active))
+      return status::busy;
+    auto& h = driver::handle<Config>();
+    if (!driver::ready(h))
+    {
+      s.active.store(false, std::memory_order_release);
+      return status::busy;
+    }
+    s.stopping.store(false, std::memory_order_relaxed);
+    s.result.store(status::busy, std::memory_order_relaxed);
+    s.notify = engine::notify<Handler>;
+    s.tx = driver::tx_callback(h);
+    s.rx = driver::rx_callback(h);
+    s.error = driver::error_callback(h);
+    driver::tx_callback(h) = engine::completed<Config>;
+    driver::rx_callback(h) = engine::completed<Config>;
+    driver::error_callback(h) = engine::failed<Config>;
+    const auto result = driver::start<Config, transfer_mode::dma>(h, samples, {}, 0U, true, true);
+    if (result == status::ok)
+      return status::ok;
+    s.notify = nullptr;
+    // Rejections leave the block untouched; a HAL failure may have started DMA and must be stopped first.
+    if (result != status::unsupported && result != status::invalid_argument && result != status::busy)
+    {
+      s.stopping = true;
+      const auto stopped = driver::stop(h);
+      s.initialized = false;
+      if (stopped != status::ok)
+      {
+        s.result = stopped;
+        return stopped;
+      }
+      s.stopping = false;
+    }
+    engine::finish<Config>(result);
+    return result;
+  }
+#endif
+
+private:
+  static status polled(const std::span<const std::uint16_t> tx, const std::span<std::uint16_t> rx) noexcept
+  {
+    if ((tx.empty() && rx.empty()) || tx.size() > UINT16_MAX || rx.size() > UINT16_MAX)
+      return status::invalid_argument;
+    auto& s = engine::state<Config>();
+    if (!s.initialized.load(std::memory_order_acquire))
+      return s.active.load(std::memory_order_acquire) ? status::busy : status::unsupported;
+    if (!serial_claim<Config>(s.active))
+      return status::busy;
+    auto& h = driver::handle<Config>();
+    const auto result =
+        driver::ready(h) ? driver::start<Config, transfer_mode::polled>(h, tx, rx, 0U, true, true) : status::busy;
+    s.result.store(result, std::memory_order_relaxed);
+    s.active.store(false, std::memory_order_release);
+    return result;
+  }
+};
+#else
+using sai_engine = unsupported_i2s_engine;
+#endif
+
+/**
+ * Routes each I2S configuration to the SAI engine when its base address selects an SAI audio block and to
+ * the SPI/I2S engine otherwise. SAI addresses never fall back to SPI/I2S, even when the SAI HAL is disabled.
+ */
+template <typename SpiEngine, typename SaiEngine> struct i2s_router
+{
+  /// @brief Engine serving @p Config.
+  template <typename Config> using engine = std::conditional_t<sai_block_config<Config>(), SaiEngine, SpiEngine>;
+  /// @brief Initializes the configured backend resource.
+  template <typename Config> static status initialize() noexcept
+  {
+    return engine<Config>::template initialize<Config>();
+  }
+  /// @brief Transmits samples using the configured transfer mode.
+  template <typename Config, auto Handler> static status transmit(std::span<const std::uint16_t> tx) noexcept
+  {
+    return engine<Config>::template transmit<Config, Handler>(tx);
+  }
+  /// @brief Receives samples using the configured transfer mode.
+  template <typename Config, auto Handler> static status receive(std::span<std::uint16_t> rx) noexcept
+  {
+    return engine<Config>::template receive<Config, Handler>(rx);
+  }
+  /// @brief Attempts to cancel the active peripheral operation.
+  template <typename Config> static status abort() noexcept
+  {
+    return engine<Config>::template abort<Config>();
+  }
+  /// @brief Queries the current or most recently completed transfer status.
+  template <typename Config> static status transfer_status() noexcept
+  {
+    return engine<Config>::template transfer_status<Config>();
+  }
+  /// @brief Handles the peripheral interrupt.
+  template <typename Config> static status handle_interrupt() noexcept
+  {
+    return engine<Config>::template handle_interrupt<Config>();
+  }
+  /// @brief Handles the DMA interrupt.
+  template <typename Config> static status handle_dma_interrupt() noexcept
+  {
+    return engine<Config>::template handle_dma_interrupt<Config>();
+  }
+};
 } // namespace microhal::backends::stm32::hal
 
 namespace microhal
@@ -1548,10 +1923,12 @@ struct serial_mode_api<stm32_hal_tag, peripheral_kind::uart>
 {
 };
 #endif
-#if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
+#if (MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)) ||                \
+    MICROHAL_STM32_HAL_HAS_SAI
 /// @brief Selects the serial transfer-mode implementation for the backend and peripheral.
 template <>
-struct serial_mode_api<stm32_hal_tag, peripheral_kind::i2s> : backends::stm32::hal::serial_engine<peripheral_kind::i2s>
+struct serial_mode_api<stm32_hal_tag, peripheral_kind::i2s>
+    : backends::stm32::hal::i2s_router<backends::stm32::hal::spi_i2s_engine, backends::stm32::hal::sai_engine>
 {
 };
 /// @brief Selects the serial transfer-mode implementation for the backend and peripheral.

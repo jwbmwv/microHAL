@@ -503,6 +503,19 @@ template <typename Backend> struct gpio_api_adapter final
     return raw_gpio_api_t<Backend>::template enable_interrupt<PinConfig, Handler>();
   }
 
+  /// @copybrief microhal::gpio::pin::disable_interrupt
+  template <typename PinConfig> static auto disable_interrupt() noexcept
+  {
+    if constexpr (requires { raw_gpio_api_t<Backend>::template disable_interrupt<PinConfig>(); })
+    {
+      return raw_gpio_api_t<Backend>::template disable_interrupt<PinConfig>();
+    }
+    else
+    {
+      return status::unsupported;
+    }
+  }
+
   /// @copybrief microhal::gpio::pin::toggle
   template <typename PinConfig> static auto toggle() noexcept
   {
@@ -708,6 +721,15 @@ template <typename Backend> struct timer_api_adapter final
     }
   }
 
+  /// @copybrief microhal::timers::timer::read_counter
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
+    if constexpr (requires { raw_timer_api_t<Backend>::template read_counter<Config>(); })
+      return raw_timer_api_t<Backend>::template read_counter<Config>();
+    else
+      return status::unsupported;
+  }
+
   /// @copybrief microhal::timers::timer::period
   template <typename Config> static auto period() noexcept
   {
@@ -829,6 +851,19 @@ template <typename Backend> struct timer_api_adapter final
     else
     {
       return result<std::uint32_t>{status::unsupported};
+    }
+  }
+
+  /// @copybrief microhal::timers::timer::set_compare
+  template <typename Config, typename ChannelConfig> static status set_compare(const std::uint32_t ticks) noexcept
+  {
+    if constexpr (requires { raw_timer_api_t<Backend>::template set_compare<Config, ChannelConfig>(ticks); })
+      return detail::as_status(
+          [ticks] { return raw_timer_api_t<Backend>::template set_compare<Config, ChannelConfig>(ticks); });
+    else
+    {
+      (void)ticks;
+      return status::unsupported;
     }
   }
 };

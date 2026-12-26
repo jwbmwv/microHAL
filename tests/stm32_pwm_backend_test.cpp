@@ -1,18 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
-// Exercises the STM32 LL and HAL PWM backends against a register-level TIM fake: compare values for 32-bit periods,
-// full-duty saturation on 16-bit timers, BDTR.MOE on advanced timers, and a shared counter that keeps running while
-// another channel still drives an output. The TIM register blocks are mapped at their STM32 addresses because the
-// backends derive the instance pointer from `binding::base_address`.
+// Exercises the STM32 LL and HAL PWM and timer capture/compare backends against a register-level TIM fake: compare
+// values for 32-bit periods, full-duty saturation on 16-bit timers, BDTR.MOE on advanced timers, a shared counter that
+// keeps running while another channel still drives an output, and interrupt-driven input capture and one-shot compare.
+// The TIM register blocks are mapped at their STM32 addresses because the backends derive the instance pointer from
+// `binding::base_address`.
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <sys/mman.h>
+#include <type_traits>
+
+struct TIM_TypeDef;
+namespace fake
+{
+void on_ccr_read(const volatile void* ccr, unsigned channel_index);
+}
+
+// TIMx_SR flags are rc_w0: writing 0 clears a flag and writing 1 leaves it unchanged.
+struct rc_w0_register
+{
+  volatile std::uint32_t value;
+  rc_w0_register& operator=(const std::uint32_t written)
+  {
+    value = value & written;
+    return *this;
+  }
+  operator std::uint32_t() const
+  {
+    return value;
+  }
+};
+
+// Reading TIMx_CCRx clears CCxIF when the channel is configured as an input.
+template <unsigned ChannelIndex> struct ccr_register
+{
+  volatile std::uint32_t value;
+  ccr_register& operator=(const std::uint32_t written)
+  {
+    value = written;
+    return *this;
+  }
+  operator std::uint32_t() const
+  {
+    fake::on_ccr_read(this, ChannelIndex);
+    return value;
+  }
+};
 
 struct TIM_TypeDef
 {
-  volatile std::uint32_t CR1, CR2, SMCR, DIER, SR, EGR, CCMR1, CCMR2, CCER, CNT, PSC, ARR, RCR, CCR1, CCR2, CCR3, CCR4,
-      BDTR;
+  volatile std::uint32_t CR1, CR2, SMCR, DIER;
+  rc_w0_register SR;
+  volatile std::uint32_t EGR, CCMR1, CCMR2, CCER, CNT, PSC, ARR, RCR;
+  ccr_register<0U> CCR1;
+  ccr_register<1U> CCR2;
+  ccr_register<2U> CCR3;
+  ccr_register<3U> CCR4;
+  volatile std::uint32_t BDTR;
 };
+static_assert(std::is_standard_layout_v<TIM_TypeDef> && sizeof(TIM_TypeDef) == 18U * sizeof(std::uint32_t));
 
 #define TIM2_BASE 0x40000000UL
 #define TIM3_BASE 0x40000400UL
@@ -26,17 +73,28 @@ struct TIM_TypeDef
 #define TIM_CCER_CC1E (1UL << 0U)
 #define TIM_CCER_CC1P (1UL << 1U)
 #define TIM_CCER_CC1NE (1UL << 2U)
+#define TIM_CCER_CC1NP (1UL << 3U)
 #define TIM_CCER_CC2E (1UL << 4U)
 #define TIM_CCER_CC2NE (1UL << 6U)
 #define TIM_CCER_CC3E (1UL << 8U)
 #define TIM_CCER_CC3NE (1UL << 10U)
 #define TIM_CCER_CC4E (1UL << 12U)
+#define TIM_DIER_CC1IE (1UL << 1U)
+#define TIM_SR_CC1IF (1UL << 1U)
+#define TIM_SR_CC1OF (1UL << 9U)
+#define TIM_CCMR1_CC1S (3UL << 0U)
+#define TIM_CCMR1_OC1M_3 (1UL << 16U)
 #define READ_REG(REG) ((REG))
 
 // Only TIM2 has a 32-bit counter; only TIM1 is an advanced-control (break) timer.
 #define IS_TIM_INSTANCE(INSTANCE) ((INSTANCE) == TIM1 || (INSTANCE) == TIM2 || (INSTANCE) == TIM3)
 #define IS_TIM_32B_COUNTER_INSTANCE(INSTANCE) ((INSTANCE) == TIM2)
 #define IS_TIM_BREAK_INSTANCE(INSTANCE) ((INSTANCE) == TIM1)
+#define IS_TIM_CC1_INSTANCE(INSTANCE) IS_TIM_INSTANCE(INSTANCE)
+#define IS_TIM_CC2_INSTANCE(INSTANCE) IS_TIM_INSTANCE(INSTANCE)
+// TIM3 is modelled as a two-channel timer so that the capture/compare channel-presence check is exercised.
+#define IS_TIM_CC3_INSTANCE(INSTANCE) ((INSTANCE) == TIM1 || (INSTANCE) == TIM2)
+#define IS_TIM_CC4_INSTANCE(INSTANCE) ((INSTANCE) == TIM1 || (INSTANCE) == TIM2)
 
 namespace fake
 {
@@ -69,6 +127,41 @@ inline std::uint32_t read_ccr(const TIM_TypeDef* tim, const unsigned channel_ind
 }
 inline constexpr std::uint32_t all_output_enables =
     TIM_CCER_CC1E | TIM_CCER_CC2E | TIM_CCER_CC3E | TIM_CCER_CC4E | TIM_CCER_CC1NE | TIM_CCER_CC2NE | TIM_CCER_CC3NE;
+
+void on_ccr_read(const volatile void* ccr, const unsigned channel_index)
+{
+  const auto address =
+      reinterpret_cast<std::uintptr_t>(ccr) - offsetof(TIM_TypeDef, CCR1) - (channel_index * sizeof(std::uint32_t));
+  // NOLINTNEXTLINE(performance-no-int-to-ptr): recovers the fake register block that owns this CCRx.
+  auto* const tim = reinterpret_cast<TIM_TypeDef*>(address);
+  const std::uint32_t ccmr = (channel_index < 2U) ? tim->CCMR1 : tim->CCMR2;
+  const std::uint32_t selection = (ccmr >> ((channel_index % 2U) * 8U)) & TIM_CCMR1_CC1S;
+  if (selection != 0U)
+    tim->SR.value = tim->SR.value & ~(TIM_SR_CC1IF << channel_index);
+}
+
+// Hardware model of a capture event: latches @p ticks and raises CCxIF, or CCxOF when CCxIF is still pending.
+inline void capture(TIM_TypeDef* tim, const unsigned channel, const std::uint32_t ticks)
+{
+  const std::uint32_t flag = TIM_SR_CC1IF << (channel - 1U);
+  if ((tim->SR & flag) != 0U)
+    tim->SR.value = tim->SR.value | (TIM_SR_CC1OF << (channel - 1U));
+  tim->SR.value = tim->SR.value | flag;
+  write_ccr(tim, channel - 1U, ticks);
+}
+
+// Hardware model of the counter reaching @p ticks: a compare match raises CCxIF when CCRx equals the counter.
+inline void advance_to(TIM_TypeDef* tim, const std::uint32_t ticks)
+{
+  tim->CNT = ticks;
+  for (unsigned index = 0U; index < 4U; ++index)
+  {
+    const std::uint32_t ccmr = (index < 2U) ? tim->CCMR1 : tim->CCMR2;
+    const bool output = ((ccmr >> ((index % 2U) * 8U)) & TIM_CCMR1_CC1S) == 0U;
+    if (output && (read_ccr(tim, index) == ticks))
+      tim->SR.value = tim->SR.value | (TIM_SR_CC1IF << index);
+  }
+}
 } // namespace fake
 
 // ---- LL TIM (semantics of the real inline register accessors) ----
@@ -288,6 +381,7 @@ inline HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef* htim, const std::ui
 #include "microhal/backends/stm32/hal/traits.hpp"
 #include "microhal/backends/stm32/ll/traits.hpp"
 #include "microhal/pwm/pwm.hpp"
+#include "microhal/timers/timer.hpp"
 
 namespace
 {
@@ -430,12 +524,231 @@ template <typename Backend> void advanced_timer_outputs_and_shared_counter(const
   expect((TIM2->CR1 & TIM_CR1_CEN) != 0U, "TIM2 counter running");
 }
 
+// ---- Timer capture/compare ----
+template <std::uintptr_t Base> struct cc_binding final
+{
+  static constexpr std::uintptr_t base_address{Base};
+};
+template <std::uintptr_t Base, microhal::timer_counter_mode Mode = microhal::timer_counter_mode::up>
+struct cc_timer final
+{
+  using binding = cc_binding<Base>;
+  static constexpr std::uint32_t clock_hz{1'000'000U};
+  static constexpr std::uint32_t prescaler{0U};
+  static constexpr std::uint32_t period{1'000U};
+  static constexpr microhal::timer_counter_mode counter_mode{Mode};
+  static constexpr microhal::timer_clock_source clock_source{microhal::timer_clock_source::internal};
+  static constexpr bool enable_dma{false};
+  static constexpr bool enable_interrupts{true};
+};
+using cc_tim2 = cc_timer<TIM2_BASE>;
+using cc_tim3 = cc_timer<TIM3_BASE>;
+using cc_tim2_down = cc_timer<TIM2_BASE, microhal::timer_counter_mode::down>;
+// Never initialized through HAL, so its HAL handle has no instance.
+using cc_tim1_uninitialized = cc_timer<TIM1_BASE>;
+
+using capture_ch1 = microhal::timers::channel_config<1U, true, false>;
+using compare_ch2 = microhal::timers::channel_config<2U, false, true>;
+using capture_and_compare_ch2 = microhal::timers::channel_config<2U, true, true>;
+using neither_ch2 = microhal::timers::channel_config<2U, false, false>;
+using capture_ch3 = microhal::timers::channel_config<3U, true, false>;
+template <microhal::timer_capture_edge Edge> struct edge_capture final
+{
+  static constexpr std::uint8_t channel_index{Edge == microhal::timer_capture_edge::falling ? 3U : 4U};
+  static constexpr bool enable_capture{true};
+  static constexpr bool enable_compare{false};
+  static constexpr microhal::timer_capture_edge capture_edge{Edge};
+};
+struct compare_at_300_ch4 final
+{
+  static constexpr std::uint8_t channel_index{4U};
+  static constexpr bool enable_capture{false};
+  static constexpr bool enable_compare{true};
+  static constexpr std::uint32_t compare_ticks{300U};
+};
+
+template <typename Backend, typename Config> using timer = microhal::timers::timer<Backend, Config>;
+
+int events{};
+status last_event{status::error};
+std::uint32_t rearm_ticks{};
+
+void count_event() noexcept
+{
+  ++events;
+}
+template <typename Backend> void rearming_handler(const status event) noexcept
+{
+  ++events;
+  last_event = event;
+  if (rearm_ticks != 0U)
+    (void)timer<Backend, cc_tim2>::template set_compare<compare_ch2>(rearm_ticks);
+}
+
+template <typename Backend> void one_shot_compare(const char* backend)
+{
+  using tim = timer<Backend, cc_tim2>;
+  reset_registers();
+  std::printf("[%s] one-shot compare\n", backend);
+  events = 0;
+  rearm_ticks = 0U;
+  expect(tim::initialize() == status::ok && TIM2->ARR == 999U, "TIM2 1000-tick period");
+  expect(tim::template set_compare<compare_ch2>(200U) == status::invalid_argument, "set_compare before enable");
+  TIM2->CCMR1 = 0x0101'7878U;
+  expect(tim::template enable_capture_compare<compare_ch2, &rearming_handler<Backend>>() == status::ok,
+         "compare channel enabled");
+  expect(TIM2->CCMR1 == 0x0001'0078U, "CH2 frozen output mode clears OC2M and OC2M_3, CH1 untouched");
+  expect((TIM2->CCER & TIM_CCER_CC2E) == 0U, "compare drives no output pin");
+  expect((TIM2->DIER & (TIM_DIER_CC1IE << 1U)) == 0U, "no compare armed without compare_ticks");
+  expect(tim::template enable_capture_compare<compare_ch2, &rearming_handler<Backend>>() == status::busy,
+         "second enable of an owned channel is busy");
+
+  TIM2->CNT = 100U;
+  expect(tim::template set_compare<compare_ch2>(200U) == status::ok, "100 ticks ahead arms");
+  expect(TIM2->CCR2 == 200U && (TIM2->DIER & (TIM_DIER_CC1IE << 1U)) != 0U, "CCR2 written and CC2IE set");
+  fake::advance_to(TIM2, 150U);
+  expect(tim::handle_interrupt() == status::ok && events == 0, "no event before the match");
+  fake::advance_to(TIM2, 200U);
+  expect(tim::handle_interrupt() == status::ok && events == 1 && last_event == status::ok, "match delivered once");
+  expect((TIM2->DIER & (TIM_DIER_CC1IE << 1U)) == 0U && (TIM2->SR & (TIM_SR_CC1IF << 1U)) == 0U,
+         "one-shot disarms and clears CC2IF");
+  fake::advance_to(TIM2, 200U);
+  expect(tim::handle_interrupt() == status::ok && events == 1, "a second match after the one-shot is not delivered");
+
+  expect(tim::template set_compare<compare_ch2>(200U) == status::timeout, "ticks equal to the counter time out");
+  expect(tim::template set_compare<compare_ch2>(100U) == status::timeout, "ticks behind the counter time out");
+  expect((TIM2->DIER & (TIM_DIER_CC1IE << 1U)) == 0U, "a timed-out compare stays disarmed");
+  expect(tim::template set_compare<compare_ch2>(700U) == status::timeout, "500 ticks ahead exceeds half a wrap");
+  expect(tim::template set_compare<compare_ch2>(699U) == status::ok, "499 ticks ahead is within half a wrap");
+  expect(tim::template set_compare<compare_ch2>(1'000U) == status::invalid_argument, "ticks above ARR rejected");
+  TIM2->CNT = 900U;
+  expect(tim::template set_compare<compare_ch2>(100U) == status::ok, "compare across the counter wrap arms");
+
+  rearm_ticks = 400U;
+  fake::advance_to(TIM2, 100U);
+  expect(tim::handle_interrupt() == status::ok && events == 2, "wrapped match delivered");
+  expect(TIM2->CCR2 == 400U && (TIM2->DIER & (TIM_DIER_CC1IE << 1U)) != 0U, "handler re-armed the compare");
+  rearm_ticks = 0U;
+
+  expect(tim::set_period(1'000U) == status::ok && (TIM2->DIER & (TIM_DIER_CC1IE << 1U)) == 0U,
+         "set_period cancels an armed compare");
+  fake::advance_to(TIM2, 400U);
+  expect(tim::handle_interrupt() == status::ok && events == 2, "a cancelled compare is not delivered");
+  TIM2->CNT = 300U;
+  expect(tim::template set_compare<compare_ch2>(400U) == status::ok, "the channel stays owned after set_period");
+
+  TIM2->DIER = TIM2->DIER | (TIM_DIER_CC1IE << 3U);
+  TIM2->SR.value = TIM2->SR.value | (TIM_SR_CC1IF << 3U) | (1UL << 0U);
+  expect(tim::handle_interrupt() == status::ok && events == 2, "flags of channels not owned are ignored");
+  expect((TIM2->SR & ((TIM_SR_CC1IF << 3U) | (1UL << 0U))) == ((TIM_SR_CC1IF << 3U) | (1UL << 0U)),
+         "flags of channels not owned are left pending");
+
+  expect(tim::template disable_capture_compare<compare_ch2>() == status::ok, "compare disabled");
+  expect((TIM2->DIER & (TIM_DIER_CC1IE << 1U)) == 0U, "disable masks CC2IE");
+  expect(tim::template set_compare<compare_ch2>(500U) == status::invalid_argument, "set_compare after disable");
+  expect(tim::template disable_capture_compare<compare_ch2>() == status::ok, "disabling twice succeeds");
+}
+
+template <typename Backend> void input_capture(const char* backend)
+{
+  using tim = timer<Backend, cc_tim2>;
+  using falling = edge_capture<microhal::timer_capture_edge::falling>;
+  using both = edge_capture<microhal::timer_capture_edge::both>;
+  reset_registers();
+  std::printf("[%s] input capture\n", backend);
+  events = 0;
+  expect(tim::initialize() == status::ok, "TIM2 initialized");
+  TIM2->CCER = TIM_CCER_CC1P | TIM_CCER_CC1NP;
+  TIM2->CCMR1 = 0x7878U;
+  expect(tim::template enable_capture_compare<capture_ch1, &count_event>() == status::ok, "capture enabled");
+  expect(TIM2->CCMR1 == 0x7801U, "CC1S selects TI1 with no filter or prescaler");
+  expect(TIM2->CCER == TIM_CCER_CC1E, "rising edge, capture enabled");
+  expect((TIM2->DIER & TIM_DIER_CC1IE) != 0U, "CC1IE set");
+  expect(tim::template capture_value<capture_ch1>().value_or(1U) == 0U, "no capture latched yet");
+
+  fake::capture(TIM2, 1U, 1'234U);
+  expect(tim::handle_interrupt() == status::ok && events == 1, "capture delivered");
+  expect(tim::template capture_value<capture_ch1>().value_or(0U) == 1'234U, "capture latched");
+  expect((TIM2->SR & TIM_SR_CC1IF) == 0U, "reading CCR1 cleared CC1IF");
+  fake::capture(TIM2, 1U, 1'500U);
+  fake::capture(TIM2, 1U, 1'600U);
+  expect((TIM2->SR & TIM_SR_CC1OF) != 0U, "overcapture raised");
+  expect(tim::handle_interrupt() == status::ok && events == 2, "overcaptured event delivered once");
+  expect(tim::template capture_value<capture_ch1>().value_or(0U) == 1'600U, "latest capture latched");
+  expect((TIM2->SR & (TIM_SR_CC1IF | TIM_SR_CC1OF)) == 0U, "CC1IF and CC1OF cleared");
+
+  expect(tim::template enable_capture_compare<falling, &count_event>() == status::ok, "falling edge on CH3");
+  expect((TIM2->CCER & (0xFUL << 8U)) == ((TIM_CCER_CC1E | TIM_CCER_CC1P) << 8U), "CC3P set, CC3NP clear");
+  expect(tim::template enable_capture_compare<both, &count_event>() == status::ok, "both edges on CH4");
+  expect((TIM2->CCER & (0xFUL << 12U)) == ((TIM_CCER_CC1E | TIM_CCER_CC1P | TIM_CCER_CC1NP) << 12U),
+         "CC4P and CC4NP set");
+  expect(tim::template disable_capture_compare<falling>() == status::ok &&
+             tim::template disable_capture_compare<both>() == status::ok,
+         "edge captures disabled");
+
+  expect(tim::template disable_capture_compare<capture_ch1>() == status::ok, "capture disabled");
+  expect((TIM2->CCER & TIM_CCER_CC1E) == 0U && (TIM2->DIER & TIM_DIER_CC1IE) == 0U, "CC1E and CC1IE cleared");
+  fake::write_ccr(TIM2, 0U, 77U);
+  expect(tim::template capture_value<capture_ch1>().value_or(0U) == 77U, "raw CCR1 read after disable");
+  fake::capture(TIM2, 1U, 88U);
+  expect(tim::handle_interrupt() == status::ok && events == 2, "no event after disable");
+}
+
+template <typename Backend> void capture_compare_rejections(const char* backend)
+{
+  reset_registers();
+  std::printf("[%s] capture/compare rejections\n", backend);
+  events = 0;
+  expect(timer<Backend, cc_tim2>::initialize() == status::ok, "TIM2 initialized");
+  expect(timer<Backend, cc_tim2>::template enable_capture_compare<capture_and_compare_ch2, &count_event>() ==
+             status::unsupported,
+         "capture and compare on one channel");
+  expect(timer<Backend, cc_tim2>::template enable_capture_compare<neither_ch2, &count_event>() == status::unsupported,
+         "neither capture nor compare");
+  expect(timer<Backend, cc_tim2_down>::template enable_capture_compare<compare_ch2, &count_event>() ==
+             status::unsupported,
+         "compare on a down-counting timer");
+  TIM2->CCER = TIM_CCER_CC2E;
+  expect(timer<Backend, cc_tim2>::template enable_capture_compare<compare_ch2, &count_event>() == status::busy,
+         "channel already driven by PWM");
+  TIM2->CCER = 0U;
+
+  expect(timer<Backend, cc_tim3>::initialize() == status::ok, "TIM3 initialized");
+  expect(timer<Backend, cc_tim3>::template enable_capture_compare<capture_ch3, &count_event>() ==
+             status::invalid_argument,
+         "channel absent on the instance");
+
+  TIM2->CNT = 100U;
+  expect(timer<Backend, cc_tim2>::template enable_capture_compare<compare_at_300_ch4, &count_event>() == status::ok,
+         "compare_ticks arms on enable");
+  expect(TIM2->CCR4 == 300U && (TIM2->DIER & (TIM_DIER_CC1IE << 3U)) != 0U, "CH4 armed at 300");
+  expect(timer<Backend, cc_tim2>::template disable_capture_compare<compare_at_300_ch4>() == status::ok, "CH4 freed");
+  TIM2->CNT = 400U;
+  expect(timer<Backend, cc_tim2>::template enable_capture_compare<compare_at_300_ch4, &count_event>() ==
+             status::timeout,
+         "compare_ticks behind the counter fails the enable");
+  expect(timer<Backend, cc_tim2>::template set_compare<compare_at_300_ch4>(500U) == status::invalid_argument,
+         "a failed enable releases the channel");
+
+  if constexpr (std::is_same_v<Backend, hal>)
+  {
+    expect(timer<Backend, cc_tim1_uninitialized>::template enable_capture_compare<capture_ch1, &count_event>() ==
+               status::error,
+           "HAL enable before initialize");
+    expect(timer<Backend, cc_tim1_uninitialized>::handle_interrupt() == status::error,
+           "HAL handle_interrupt before initialize");
+  }
+}
+
 template <typename Backend> void run(const char* backend)
 {
   initialize_programs_timer<Backend>(backend);
   wide_period_duty_does_not_overflow<Backend>(backend);
   sixteen_bit_full_duty_saturates<Backend>(backend);
   advanced_timer_outputs_and_shared_counter<Backend>(backend);
+  one_shot_compare<Backend>(backend);
+  input_capture<Backend>(backend);
+  capture_compare_rejections<Backend>(backend);
 }
 } // namespace
 
@@ -449,6 +762,6 @@ int main()
   run<ll>("LL");
   run<hal>("HAL");
   if (failures == 0)
-    std::puts("stm32_pwm_backend: all checks passed");
+    std::puts("stm32_pwm_backend: all PWM and timer capture/compare checks passed");
   return failures == 0 ? 0 : 1;
 }

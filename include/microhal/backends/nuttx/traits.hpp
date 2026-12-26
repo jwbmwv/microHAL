@@ -1674,6 +1674,33 @@ struct timer_api final
   {
     return get_counter<Config>();
   }
+
+  /// @copybrief microhal::timers::timer::read_counter
+  /// @return Elapsed ticks in the current timeout; @ref status::error when the device cannot be opened, or
+  ///         @ref status::io_error when TCIOC_GETSTATUS or close fails.
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
+#if defined(__NUTTX__) && defined(CONFIG_TIMER)
+    const int fd = open_device<Config>(O_RDONLY);
+    if (fd < 0)
+    {
+      return status::error;
+    }
+    struct timer_status_s timer_status
+    {
+    };
+    const bool ok = ioctl(fd, TCIOC_GETSTATUS, reinterpret_cast<unsigned long>(&timer_status)) == 0;
+    const int close_result = close(fd);
+    if (!ok || (close_result < 0))
+    {
+      return status::io_error;
+    }
+    return ticks_from_us<Config>(timer_status.timeout - timer_status.timeleft);
+#else
+    (void)sizeof(Config);
+    return status::unsupported;
+#endif
+  }
 };
 
 struct adc_api final

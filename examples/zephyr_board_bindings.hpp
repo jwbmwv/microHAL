@@ -8,7 +8,7 @@
 
 #pragma once
 
-#ifdef CONFIG_ZEPHYR_KERNEL
+#if defined(__ZEPHYR__) || defined(CONFIG_ZEPHYR_KERNEL)
 
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>

@@ -482,6 +482,14 @@ enum class timer_clock_source : std::uint8_t
   core_cycle_counter
 };
 
+/// @brief Input-capture edge selected by an optional `ChannelConfig::capture_edge` member (STM32 HAL/LL backends).
+enum class timer_capture_edge : std::uint8_t
+{
+  rising,
+  falling,
+  both
+};
+
 /// @brief Number of data lines used by a phase in a QSPI command.
 enum class qspi_io_mode : std::uint8_t
 {

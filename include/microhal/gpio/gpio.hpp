@@ -57,22 +57,34 @@ struct pin final
 
   /**
    * @brief Drives the configured pin high.
-   * @note The pin must be configured for output. This operation has no status return and is not a substitute for
-   *       configuring the pin.
+   * @note The pin must be configured for output. This operation discards backend errors; use @ref write when a
+   *       driver-backed backend such as Zephyr must report a failed write.
    */
   static inline void set() noexcept
   {
-    gpio_api_t<Backend>::template write<PinConfig>(true);
+    (void)gpio_api_t<Backend>::template write<PinConfig>(true);
   }
 
   /**
    * @brief Drives the configured pin low.
-   * @note The pin must be configured for output. This operation has no status return and is not a substitute for
-   *       configuring the pin.
+   * @note The pin must be configured for output. This operation discards backend errors; use @ref write when a
+   *       driver-backed backend such as Zephyr must report a failed write.
    */
   static inline void clear() noexcept
   {
-    gpio_api_t<Backend>::template write<PinConfig>(false);
+    (void)gpio_api_t<Backend>::template write<PinConfig>(false);
+  }
+
+  /**
+   * @brief Drives the configured pin to @p level and reports the backend result.
+   * @param level `true` drives the pin high; `false` drives it low.
+   * @return @ref status::ok on success; otherwise the backend status. Backends whose writes cannot fail report
+   *         @ref status::ok.
+   * @note The pin must be configured for output.
+   */
+  [[nodiscard]] static inline status write(const bool level) noexcept
+  {
+    return detail::as_status([level] { return gpio_api_t<Backend>::template write<PinConfig>(level); });
   }
 
   /**
@@ -100,13 +112,31 @@ struct pin final
    * @tparam Handler Backend-compatible callback invoked when the configured trigger occurs.
    * @return @ref status::ok on success; otherwise the backend status.
    * @note Requires an ISR-capable GPIO backend. The callback executes in interrupt context and must be noexcept,
-   *       bounded, and non-blocking. Board-owned interrupt routing/dispatch may also be required.
+   *       bounded, and non-blocking. Board-owned interrupt routing/dispatch may also be required. On Zephyr the
+   *       handler may take no arguments, a @ref status, or Zephyr's native callback arguments; enabling again replaces
+   *       the previous handler, and a `none` trigger returns @ref status::invalid_argument.
    */
   template <auto Handler>
   [[nodiscard]] static inline status enable_interrupt() noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::gpio>
   {
     return detail::as_status([] { return gpio_api_t<Backend>::template enable_interrupt<PinConfig, Handler>(); });
+  }
+
+  /**
+   * @brief Disables the pin interrupt and stops delivery to the handler registered by @ref enable_interrupt.
+   * @return @ref status::ok on success; @ref status::unsupported when the backend cannot disable a pin interrupt;
+   *         otherwise the backend status. On Zephyr, disabling a pin with no registered handler returns
+   *         @ref status::ok.
+   * @note Call from thread context and serialize with @ref enable_interrupt for the same pin. On STM32 HAL/LL this
+   * masks the EXTI line and clears its triggers only while this pin's port still owns the line, discards a latched
+   *       pending flag, reapplies `PinConfig`, then calls an optional `binding::disable_interrupt()`; the shared NVIC
+   *       vector stays enabled unless that binding disables it.
+   */
+  [[nodiscard]] static inline status disable_interrupt() noexcept
+    requires IsrCapableConcept<Backend, peripheral_kind::gpio>
+  {
+    return detail::as_status([] { return gpio_api_t<Backend>::template disable_interrupt<PinConfig>(); });
   }
 };
 

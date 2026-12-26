@@ -55,7 +55,9 @@ enum class operation : std::uint8_t
   query,
   reset_counter,
   period_read,
-  recover_bus
+  recover_bus,
+  disable_interrupt,
+  set_compare
 };
 
 /// @brief One recorded backend call.
@@ -95,6 +97,8 @@ struct recorder final
   inline static std::uint32_t timer_count{0U};
   inline static std::uint32_t timer_capture{0U};
   inline static std::uint32_t timer_period{0U};
+  /// @brief Last absolute compare value accepted by @ref timer_api::set_compare.
+  inline static std::uint32_t timer_compare{0U};
 
   inline static bool qspi_memory_mapped{false};
   inline static dma_transfer_state dma_state{dma_transfer_state::idle};
@@ -125,6 +129,7 @@ struct recorder final
     timer_count = 0U;
     timer_capture = 0U;
     timer_period = 0U;
+    timer_compare = 0U;
     qspi_memory_mapped = false;
     dma_state = dma_transfer_state::idle;
     rtc_hours = 0U;
@@ -227,6 +232,12 @@ struct gpio_api final
   template <typename PinConfig, auto Handler> static bool enable_interrupt() noexcept
   {
     return recorder::step(peripheral_kind::gpio, operation::enable_interrupt, PinConfig::pin_index);
+  }
+
+  /// @copybrief microhal::gpio::pin::disable_interrupt
+  template <typename PinConfig> static bool disable_interrupt() noexcept
+  {
+    return recorder::step(peripheral_kind::gpio, operation::disable_interrupt, PinConfig::pin_index);
   }
 };
 
@@ -582,6 +593,17 @@ struct timer_api final
     return recorder::timer_count++;
   }
 
+  /// @copybrief microhal::timers::timer::read_counter
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
+    (void)sizeof(Config);
+    if (!recorder::step(peripheral_kind::timer, operation::read))
+    {
+      return status::error;
+    }
+    return recorder::timer_count++;
+  }
+
   /// @copybrief microhal::timers::timer::capture_value
   template <typename Config, typename ChannelConfig> static result<std::uint32_t> capture_value() noexcept
   {
@@ -591,6 +613,19 @@ struct timer_api final
       return status::error;
     }
     return recorder::timer_capture;
+  }
+
+  /// @copybrief microhal::timers::timer::set_compare
+  template <typename Config, typename ChannelConfig> static status set_compare(const std::uint32_t ticks) noexcept
+  {
+    (void)sizeof(Config);
+    (void)sizeof(ChannelConfig);
+    if (!recorder::step(peripheral_kind::timer, operation::set_compare, ticks))
+    {
+      return status::error;
+    }
+    recorder::timer_compare = ticks;
+    return status::ok;
   }
 };
 

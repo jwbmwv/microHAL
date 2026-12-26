@@ -196,9 +196,10 @@ Backends were deliberately left free to return `void`, `bool`, or `status`: norm
 facade avoids rewriting five backends times twenty peripherals, and the adapter compiles away.
 
 Facade entry points are `[[nodiscard]]`, so ignoring a failure is a warning (an error under the
-vendor-validation build, which uses `-Werror`). Operations that cannot fail — `gpio::pin::set()`,
-`gpio::pin::clear()` — still return `void`, and pure queries such as `timer::counter()` return their
-value directly rather than a `status`.
+vendor-validation build, which uses `-Werror`). `gpio::pin::set()` and `gpio::pin::clear()` still
+return `void` for fast output paths and discard backend errors; use `gpio::pin::write(level)` when a
+caller must observe a not-ready device or driver error. Pure queries such as `timer::counter()`
+return their value directly rather than a `status`.
 
 ## Concepts: predicate layer versus diagnostic layer
 
@@ -231,6 +232,7 @@ to branch on.
 - STM32 SD bindings may expose `binding::base_address` plus optional startup tuning such as `binding::clock_divider` and `binding::hardware_flow_control` when the vendor HAL needs board-specific values.
 - Traditional vendor HAL bindings can also carry clock gates, DMA mux selections, timer channels, and static flash layout alongside those identity fields.
 - STM32 GPIO interrupt bindings must provide `binding::enable_interrupt<Handler>()`. microHAL configures the EXTI edge from `PinConfig::interrupt_trigger`; the board hook owns NVIC setup and the interrupt-vector dispatch to `Handler`.
+- Zephyr GPIO interrupts need no board hook: the backend registers a `gpio_callback` for `binding::spec`, and `gpio::pin::disable_interrupt()` removes it. Nordic nrfx and STM32 HAL/LL also implement `disable_interrupt()`; Kinetis returns `unsupported`.
 - STM32 DAC configs resolve a nested binding's `base_address` first, then a legacy `instance_index` (`1` maps to `DAC1`, and so on). HAL state is isolated per configuration so two board DAC bindings cannot alias a shared handle.
 - Peripheral clocks, pin muxing, DMA/DMAMUX routing, cache policy, and IRQ priorities remain explicit board work. The generic facade does not infer those routes from an instance number because the mapping is MCU-, package-, and board-specific.
 - Backends should prefer `Config::binding` when present and treat raw numeric locators as a compatibility path for generic examples and simple bring-up.

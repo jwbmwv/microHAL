@@ -97,6 +97,9 @@
 
 #include "microhal/backends/stm32/adc_registers.hpp"
 #include "microhal/backends/stm32/pwm_timing.hpp"
+#if defined(TIM_CCER_CC1E)
+#include "microhal/backends/stm32/timer_cc_engine.hpp"
+#endif
 #include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/core/traits.hpp"
 
@@ -146,6 +149,12 @@ template <typename T> [[nodiscard]] inline T* hal_tx_buffer(const T* data) noexc
 [[nodiscard]] inline std::uint32_t* hal_tx_buffer_as_words(const std::uint16_t* data) noexcept
 {
   return const_cast<std::uint32_t*>(reinterpret_cast<const std::uint32_t*>(data));
+}
+
+/// @brief Adapts a 16-bit sample buffer to the byte pointer expected by the HAL SAI transmit APIs.
+[[nodiscard]] inline std::uint8_t* hal_tx_buffer_as_bytes(const std::uint16_t* data) noexcept
+{
+  return const_cast<std::uint8_t*>(reinterpret_cast<const std::uint8_t*>(data));
 }
 /// @}
 
@@ -198,6 +207,12 @@ inline constexpr bool family_has_legacy_can =
 #define MICROHAL_STM32_HAL_HAS_UART 1
 #else
 #define MICROHAL_STM32_HAL_HAS_UART 0
+#endif
+
+#if defined(HAL_SAI_MODULE_ENABLED) && defined(SAI_I2S_STANDARD) && defined(SAI1_Block_A_BASE)
+#define MICROHAL_STM32_HAL_HAS_SAI 1
+#else
+#define MICROHAL_STM32_HAL_HAS_SAI 0
 #endif
 
 #if defined(TIM1) || defined(TIM2) || defined(TIM3) || defined(TIM4) || defined(TIM5) || defined(TIM6) ||              \
@@ -789,6 +804,78 @@ template <typename PeripheralType, typename Config> constexpr auto peripheral_in
 {
   return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
 }
+
+/// @brief SAI audio-block base addresses declared by the selected device header, terminated by zero.
+/// @details TrustZone device headers may also declare non-secure and secure aliases; some (N6, U3) declare the
+///          secure ones only for secure builds. Every declared spelling is accepted.
+inline constexpr auto sai_block_addresses = std::to_array<std::uintptr_t>({
+#if defined(SAI1_Block_A_BASE)
+    SAI1_Block_A_BASE, SAI1_Block_B_BASE,
+#endif
+#if defined(SAI1_Block_A_BASE_NS)
+    SAI1_Block_A_BASE_NS, SAI1_Block_B_BASE_NS,
+#endif
+#if defined(SAI1_Block_A_BASE_S)
+    SAI1_Block_A_BASE_S, SAI1_Block_B_BASE_S,
+#endif
+#if defined(SAI2_Block_A_BASE)
+    SAI2_Block_A_BASE, SAI2_Block_B_BASE,
+#endif
+#if defined(SAI2_Block_A_BASE_NS)
+    SAI2_Block_A_BASE_NS, SAI2_Block_B_BASE_NS,
+#endif
+#if defined(SAI2_Block_A_BASE_S)
+    SAI2_Block_A_BASE_S, SAI2_Block_B_BASE_S,
+#endif
+#if defined(SAI3_Block_A_BASE)
+    SAI3_Block_A_BASE, SAI3_Block_B_BASE,
+#endif
+#if defined(SAI4_Block_A_BASE)
+    SAI4_Block_A_BASE, SAI4_Block_B_BASE,
+#endif
+    std::uintptr_t{0U}});
+
+/// @brief Number of SAI audio blocks usable by the I2S facade in this build.
+inline constexpr std::uint32_t sai_block_count =
+#if MICROHAL_STM32_HAL_HAS_SAI && defined(SAI1_Block_A_BASE)
+    2U +
+#endif
+#if MICROHAL_STM32_HAL_HAS_SAI && defined(SAI2_Block_A_BASE)
+    2U +
+#endif
+#if MICROHAL_STM32_HAL_HAS_SAI && defined(SAI3_Block_A_BASE)
+    2U +
+#endif
+#if MICROHAL_STM32_HAL_HAS_SAI && defined(SAI4_Block_A_BASE)
+    2U +
+#endif
+    0U;
+
+/**
+ * @brief Reports whether an I2S configuration selects an SAI audio block instead of an SPI/I2S instance.
+ * @tparam Config  I2S configuration exposing `base_address` directly or through `binding`.
+ * @return `true` when the base address equals an SAI block base declared by the device header, independent
+ *         of whether the HAL SAI module is enabled; `false` otherwise or when no base address is exposed.
+ */
+template <typename Config> consteval bool sai_block_config() noexcept
+{
+  std::uintptr_t address = 0U;
+  if constexpr (requires { Config::base_address; })
+    address = static_cast<std::uintptr_t>(Config::base_address);
+  else if constexpr (requires { Config::binding::base_address; })
+    address = static_cast<std::uintptr_t>(Config::binding::base_address);
+  if (address == 0U)
+    return false;
+  for (const auto block : sai_block_addresses)
+  {
+    if (block == address)
+      return true;
+  }
+  return false;
+}
+
+/// @brief Automatic-mode SAI audio-block operations, defined with the serial transfer engines.
+template <typename Config> struct sai_automatic_api;
 
 #if defined(GPIOA)
 // Helper to get GPIO port base address
@@ -1499,6 +1586,57 @@ struct gpio_api final
     (void)Handler;
 #endif
   }
+
+  /// @brief Disables the pin interrupt enabled by @ref enable_interrupt.
+  /// @return @ref status::ok after the pin's EXTI line is released, or the status returned by an optional
+  ///         `binding::disable_interrupt()`; @ref status::unsupported when the device has no GPIO or EXTI block.
+  /// @note `HAL_GPIO_DeInit()` masks the line, clears its edge triggers and releases its port selection only when this
+  ///       port still owns the line, so a pin on another port that later claimed the same line number keeps working.
+  ///       The pin is then reprogrammed from `PinConfig`. A latched pending flag is discarded once the line is masked.
+  ///       The NVIC line stays enabled unless the binding disables it, because several EXTI lines can share a vector.
+  template <typename PinConfig> static status disable_interrupt() noexcept
+  {
+#if defined(GPIOA) && defined(EXTI)
+    constexpr std::uint32_t line = 1UL << gpio_pin_index<PinConfig>();
+    HAL_GPIO_DeInit(gpio_port<gpio_port_index<PinConfig>()>(), line);
+    configure<PinConfig>();
+    if ((exti_interrupt_mask() & line) == 0U)
+    {
+#if defined(DUAL_CORE) && defined(CORE_CM4) && defined(EXTI_D2)
+      __HAL_GPIO_EXTID2_CLEAR_IT(line);
+#else
+      __HAL_GPIO_EXTI_CLEAR_IT(line);
+#endif
+    }
+
+    if constexpr (requires { typename PinConfig::binding; } && requires { PinConfig::binding::disable_interrupt(); })
+    {
+      return microhal::detail::as_status([] { return PinConfig::binding::disable_interrupt(); });
+    }
+    else
+    {
+      return status::ok;
+    }
+#else
+    (void)sizeof(PinConfig);
+    return status::unsupported;
+#endif
+  }
+
+private:
+#if defined(GPIOA) && defined(EXTI)
+  /// @brief Returns this core's EXTI interrupt mask for lines 0..31.
+  static std::uint32_t exti_interrupt_mask() noexcept
+  {
+#if defined(DUAL_CORE) && defined(CORE_CM4) && defined(EXTI_D2)
+    return EXTI_D2->IMR1;
+#elif defined(EXTI_IMR1_IM0)
+    return EXTI->IMR1;
+#else
+    return EXTI->IMR;
+#endif
+  }
+#endif
 };
 
 struct i2c_api final
@@ -2947,6 +3085,7 @@ struct timer_api final
     {
       return status::invalid_argument;
     }
+    timer_cc::cancel_compares<Config>(handle<Config>().Instance);
     __HAL_TIM_SET_AUTORELOAD(&handle<Config>(), period - 1U);
     return status::ok;
 #else
@@ -2963,6 +3102,23 @@ struct timer_api final
     return __HAL_TIM_GET_COUNTER(&handle_storage);
 #else
     return 0U;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::read_counter
+  /// @return Counter ticks; @ref status::error before initialize() has bound the timer instance.
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    auto& handle_storage = handle<Config>();
+    if (handle_storage.Instance == nullptr)
+    {
+      return status::error;
+    }
+    return static_cast<std::uint32_t>(__HAL_TIM_GET_COUNTER(&handle_storage));
+#else
+    (void)sizeof(Config);
+    return status::unsupported;
 #endif
   }
 
@@ -2988,9 +3144,15 @@ struct timer_api final
   }
 
   /// @copybrief microhal::timers::timer::capture_value
+  /// @return The ticks latched by the most recent capture event (zero before the first) while the channel is enabled
+  ///         through enable_capture_compare(); otherwise the raw CCRx value.
   template <typename Config, typename ChannelConfig> static result<std::uint32_t> capture_value() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
+    if (std::uint32_t latched{}; timer_cc::latched_capture<Config, ChannelConfig::channel_index>(latched))
+    {
+      return latched;
+    }
     if constexpr (ChannelConfig::channel_index == 1U)
     {
       return HAL_TIM_ReadCapturedValue(&handle<Config>(), TIM_CHANNEL_1);
@@ -3014,6 +3176,61 @@ struct timer_api final
 #else
     (void)sizeof(Config);
     (void)sizeof(ChannelConfig);
+    return status::unsupported;
+#endif
+  }
+
+  /// @brief Enables input capture or one-shot compare on TIMx channel `ChannelConfig::channel_index`.
+  /// @return @ref status::error before initialize(); see @ref timer_cc::enable for the remaining statuses.
+  /// @note Capture uses TIx directly, rising edge unless the channel declares `capture_edge`; board MSP code routes
+  ///       the pin. Compare uses frozen output mode, drives no pin and requires up-counting. Enable the TIMx IRQ in
+  ///       the NVIC (CubeMX MSP) and call handle_interrupt() from its vector.
+  template <typename Config, typename ChannelConfig, auto Handler> static status enable_capture_compare() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::enable<Config, ChannelConfig, Handler>(handle<Config>().Instance);
+#else
+    (void)sizeof(Config);
+    (void)sizeof(ChannelConfig);
+    (void)Handler;
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::set_compare
+  template <typename Config, typename ChannelConfig> static status set_compare(const std::uint32_t ticks) noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::set_compare<Config, ChannelConfig>(handle<Config>().Instance, ticks);
+#else
+    (void)sizeof(Config);
+    (void)sizeof(ChannelConfig);
+    (void)ticks;
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::disable_capture_compare
+  template <typename Config, typename ChannelConfig> static status disable_capture_compare() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::disable<Config, ChannelConfig>(handle<Config>().Instance);
+#else
+    (void)sizeof(Config);
+    (void)sizeof(ChannelConfig);
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::handle_interrupt
+  /// @return @ref status::error before initialize(); otherwise @ref status::ok. Only channels enabled through
+  ///         enable_capture_compare() are serviced; other TIMx flags are left for the application.
+  template <typename Config> static status handle_interrupt() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::handle_interrupt<Config>(handle<Config>().Instance);
+#else
+    (void)sizeof(Config);
     return status::unsupported;
 #endif
   }
@@ -4276,6 +4493,21 @@ struct watchdog_api final
 
 struct i2s_api final
 {
+#if MICROHAL_STM32_HAL_HAS_SAI
+  /**
+   * @brief Returns the SAI audio-block handle owned by an I2S configuration that selects an SAI block.
+   * @tparam Config  I2S configuration whose base address equals an `SAIx_Block_y_BASE` value.
+   * @return Handle storage shared by the automatic and explicit transfer modes of @p Config; boards may use
+   *         it to link DMA handles or identify the block in `HAL_SAI_MspInit`.
+   */
+  template <typename Config> static auto& sai_handle() noexcept
+  {
+    static_assert(sai_block_config<Config>(), "microHAL: sai_handle requires an SAI audio-block base address");
+    static SAI_HandleTypeDef handle_storage{};
+    return handle_storage;
+  }
+#endif
+
 #if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
   /// @brief Returns the backend handle for the selected configuration.
   template <typename Config> static auto& handle() noexcept
@@ -4365,101 +4597,148 @@ struct i2s_api final
   /// @copybrief microhal::i2s::interface::initialize
   template <typename Config> static bool initialize() noexcept
   {
+    if constexpr (sai_block_config<Config>())
+    {
+#if MICROHAL_STM32_HAL_HAS_SAI
+      return sai_automatic_api<Config>::initialize() == status::ok;
+#else
+      return false;
+#endif
+    }
+    else
+    {
 #if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
-    auto& handle_storage = handle<Config>();
-    handle_storage.Instance = peripheral_instance<SPI_TypeDef, Config>();
-    handle_storage.Init.Mode = I2S_MODE_MASTER_TX;
-    handle_storage.Init.Standard = I2S_STANDARD_PHILIPS;
-    handle_storage.Init.DataFormat = I2S_DATAFORMAT_16B;
-    handle_storage.Init.MCLKOutput = I2S_MCLKOUTPUT_DISABLE;
-    handle_storage.Init.AudioFreq = I2S_AUDIOFREQ_48K;
-    handle_storage.Init.CPOL = I2S_CPOL_LOW;
+      auto& handle_storage = handle<Config>();
+      handle_storage.Instance = peripheral_instance<SPI_TypeDef, Config>();
+      handle_storage.Init.Mode = I2S_MODE_MASTER_TX;
+      handle_storage.Init.Standard = I2S_STANDARD_PHILIPS;
+      handle_storage.Init.DataFormat = I2S_DATAFORMAT_16B;
+      handle_storage.Init.MCLKOutput = I2S_MCLKOUTPUT_DISABLE;
+      handle_storage.Init.AudioFreq = I2S_AUDIOFREQ_48K;
+      handle_storage.Init.CPOL = I2S_CPOL_LOW;
 #if defined(I2S_CLOCK_PLL)
-    handle_storage.Init.ClockSource = I2S_CLOCK_PLL;
+      handle_storage.Init.ClockSource = I2S_CLOCK_PLL;
 #endif
 
-    if (HAL_I2S_Init(&handle_storage) == HAL_OK) [[likely]]
-    {
-      return true;
-    }
-    return false;
+      if (HAL_I2S_Init(&handle_storage) == HAL_OK) [[likely]]
+      {
+        return true;
+      }
+      return false;
 #else
-    return false;
+      return false;
 #endif
+    }
   }
 
   /// @copybrief microhal::i2s::interface::transmit_blocking
   template <typename Config> static bool transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
   {
-#if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
-    auto& handle_storage = handle<Config>();
-    constexpr std::uint32_t timeout_ms = timeout_for<Config>();
-    if (HAL_I2S_Transmit(&handle_storage, hal_tx_buffer(samples.data()), static_cast<std::uint16_t>(samples.size()),
-                         timeout_ms) == HAL_OK) [[likely]]
+    if constexpr (sai_block_config<Config>())
     {
-      return true;
-    }
-    return false;
+#if MICROHAL_STM32_HAL_HAS_SAI
+      return sai_automatic_api<Config>::transmit_blocking(samples) == status::ok;
 #else
-    (void)samples;
-    return false;
+      (void)samples;
+      return false;
 #endif
+    }
+    else
+    {
+#if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
+      auto& handle_storage = handle<Config>();
+      constexpr std::uint32_t timeout_ms = timeout_for<Config>();
+      if (HAL_I2S_Transmit(&handle_storage, hal_tx_buffer(samples.data()), static_cast<std::uint16_t>(samples.size()),
+                           timeout_ms) == HAL_OK) [[likely]]
+      {
+        return true;
+      }
+      return false;
+#else
+      (void)samples;
+      return false;
+#endif
+    }
   }
 
   /// @copybrief microhal::i2s::interface::receive_blocking
   template <typename Config> static bool receive_blocking(const std::span<std::uint16_t> samples) noexcept
   {
-#if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
-    auto& handle_storage = handle<Config>();
-    constexpr std::uint32_t timeout_ms = timeout_for<Config>();
-    if (HAL_I2S_Receive(&handle_storage, samples.data(), static_cast<std::uint16_t>(samples.size()), timeout_ms) ==
-        HAL_OK) [[likely]]
+    if constexpr (sai_block_config<Config>())
     {
-      return true;
-    }
-    return false;
+#if MICROHAL_STM32_HAL_HAS_SAI
+      return sai_automatic_api<Config>::receive_blocking(samples) == status::ok;
 #else
-    (void)samples;
-    return false;
+      (void)samples;
+      return false;
 #endif
+    }
+    else
+    {
+#if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
+      auto& handle_storage = handle<Config>();
+      constexpr std::uint32_t timeout_ms = timeout_for<Config>();
+      if (HAL_I2S_Receive(&handle_storage, samples.data(), static_cast<std::uint16_t>(samples.size()), timeout_ms) ==
+          HAL_OK) [[likely]]
+      {
+        return true;
+      }
+      return false;
+#else
+      (void)samples;
+      return false;
+#endif
+    }
   }
 
   /// @copybrief microhal::i2s::interface::start_dma_tx
   template <typename Config, auto Handler>
   static bool start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
   {
+    if constexpr (sai_block_config<Config>())
+    {
+#if MICROHAL_STM32_HAL_HAS_SAI && defined(USE_HAL_SAI_REGISTER_CALLBACKS) && (USE_HAL_SAI_REGISTER_CALLBACKS == 1)
+      return sai_automatic_api<Config>::template start_dma_tx<Handler>(samples) == status::ok;
+#else
+      (void)samples;
+      return false;
+#endif
+    }
+    else
+    {
 #if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS) &&                  \
     defined(USE_HAL_I2S_REGISTER_CALLBACKS) && (USE_HAL_I2S_REGISTER_CALLBACKS == 1)
-    if (samples.size() > UINT16_MAX)
-    {
+      if (samples.size() > UINT16_MAX)
+      {
+        return false;
+      }
+
+      auto& transfer_state = state<Config, Handler>();
+      if (transfer_state.active)
+      {
+        return false;
+      }
+
+      auto& handle_storage = handle<Config>();
+      transfer_state.previous_tx_callback = handle_storage.TxCpltCallback;
+      transfer_state.previous_error_callback = handle_storage.ErrorCallback;
+      transfer_state.active = true;
+      handle_storage.TxCpltCallback = dma_complete<Config, Handler>;
+      handle_storage.ErrorCallback = dma_error<Config, Handler>;
+
+      if (HAL_I2S_Transmit_DMA(&handle_storage, hal_tx_buffer(samples.data()),
+                               static_cast<std::uint16_t>(samples.size())) == HAL_OK) [[likely]]
+      {
+        return true;
+      }
+      restore_callbacks<Config, Handler>();
       return false;
-    }
-
-    auto& transfer_state = state<Config, Handler>();
-    if (transfer_state.active)
-    {
-      return false;
-    }
-
-    auto& handle_storage = handle<Config>();
-    transfer_state.previous_tx_callback = handle_storage.TxCpltCallback;
-    transfer_state.previous_error_callback = handle_storage.ErrorCallback;
-    transfer_state.active = true;
-    handle_storage.TxCpltCallback = dma_complete<Config, Handler>;
-    handle_storage.ErrorCallback = dma_error<Config, Handler>;
-
-    if (HAL_I2S_Transmit_DMA(&handle_storage, hal_tx_buffer(samples.data()),
-                             static_cast<std::uint16_t>(samples.size())) == HAL_OK) [[likely]]
-    {
-      return true;
-    }
-    restore_callbacks<Config, Handler>();
-    return false;
 #else
-    (void)samples;
-    (void)Handler;
-    return false;
+      (void)samples;
+      (void)Handler;
+      return false;
 #endif
+    }
   }
 };
 
@@ -4663,13 +4942,23 @@ template <peripheral_kind Kind> consteval transfer_mode_capability serial_transf
   }
   if constexpr (Kind == peripheral_kind::i2s)
   {
+    // SPI/I2S instances and SAI audio blocks share the I2S facade, so the claim is the union of both engines.
+    transfer_mode_capability modes{};
 #if MICROHAL_STM32_HAL_HAS_SPI && defined(HAL_I2S_MODULE_ENABLED) && defined(I2S_STANDARD_PHILIPS)
 #if defined(USE_HAL_I2S_REGISTER_CALLBACKS) && USE_HAL_I2S_REGISTER_CALLBACKS == 1
-    return {true, true, true};
+    modes = {true, true, true};
 #else
-    return {true, false, false};
+    modes = {true, false, false};
 #endif
 #endif
+#if MICROHAL_STM32_HAL_HAS_SAI
+    modes.polled = true;
+#if defined(USE_HAL_SAI_REGISTER_CALLBACKS) && USE_HAL_SAI_REGISTER_CALLBACKS == 1
+    modes.interrupt = true;
+    modes.dma = true;
+#endif
+#endif
+    return modes;
   }
   return {};
 }
@@ -5185,7 +5474,7 @@ template <> struct backend_traits<stm32_hal_tag> final
             .non_blocking = true,
             .isr = true,
             .dma = true,
-            .instance_count = 3U,
+            .instance_count = 3U + backends::stm32::hal::sai_block_count,
             .max_frequency_hz = 42'000'000U,
             .full_duplex = true,
             .master_mode = true,
@@ -5193,7 +5482,9 @@ template <> struct backend_traits<stm32_hal_tag> final
             .master_clock_output = true,
             .max_sample_rate = 192'000U,
 #if MICROHAL_STM32_HAL_FAMILY_SELECTED == 0 ||                                                                         \
-    (MICROHAL_STM32_HAL_HAS_SPI && defined(USE_HAL_I2S_REGISTER_CALLBACKS) && (USE_HAL_I2S_REGISTER_CALLBACKS == 1))
+    (MICROHAL_STM32_HAL_HAS_SPI && defined(USE_HAL_I2S_REGISTER_CALLBACKS) &&                                          \
+     (USE_HAL_I2S_REGISTER_CALLBACKS == 1)) ||                                                                         \
+    (MICROHAL_STM32_HAL_HAS_SAI && defined(USE_HAL_SAI_REGISTER_CALLBACKS) && (USE_HAL_SAI_REGISTER_CALLBACKS == 1))
             .transmit_dma = true,
 #else
             .transmit_dma = false,
