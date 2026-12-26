@@ -20,6 +20,15 @@ tests:
       # boards/native_sim_native_64.overlay adds an emulated UART for the receive tests.
       - CONFIG_EMUL=y
       - CONFIG_UART_INTERRUPT_DRIVEN=y
+      - CONFIG_SPI=y
+      - CONFIG_SPI_ASYNC=y
+      - CONFIG_I2S=y
+      - CONFIG_CSPRNG_NEEDED=y
+      # Enables the fake-device watchdog sequencing regressions.
+      - CONFIG_WATCHDOG=y
+      # Lets the fake counter in src/main.cpp exercise the experimental capture API.
+      - CONFIG_MICROHAL_TEST_FAKE_COUNTER_CAPTURE=y
+      - CONFIG_COUNTER_CAPTURE=y
 
   microhal.ztest.nrf52840dk:
     platform_allow:

@@ -121,6 +121,15 @@ struct timer final
   }
 
   /**
+   * @brief Reads the raw counter without interpreting a failed read as zero.
+   * @return Ticks, a driver error, or @ref status::unsupported without a checked read path.
+   */
+  [[nodiscard]] static result<std::uint32_t> read_counter() noexcept
+  {
+    return timer_api_t<Backend>::template read_counter<Config>();
+  }
+
+  /**
    * @brief Reads the timer period in counter ticks.
    * @return Period on success, or the backend error; backends without period readback may return
    *         @ref status::unsupported.
@@ -138,7 +147,16 @@ struct timer final
    * @return @ref status::ok on success; otherwise the backend status, including invalid channel or unsupported
    *         operation.
    * @note Requires an ISR-capable timer backend. Callbacks run in interrupt context and must be noexcept, bounded,
-   *       and non-blocking. Input capture may require board-provided hardware event routing.
+   *       and non-blocking. Input capture may require board-provided hardware event routing. Enabling both capture
+   *       and compare on one channel is rejected with @ref status::unsupported by backends that implement this call.
+   *       Compare timing is backend-specific: Nordic fires once per counter period, at an optional compare_ticks
+   *       member or at the period boundary, while Zephyr and STM32 HAL/LL arm a one-shot event at compare_ticks when
+   *       present and otherwise wait for set_compare(). STM32 HAL/LL support channels 1-4 of an up-counting timer,
+   *       select the capture edge with an optional `timer_capture_edge capture_edge` member (rising by default), return
+   *       @ref status::busy when another user such as PWM owns the channel, and need the board's TIMx vector to call
+   *       handle_interrupt(). Their set_period() cancels armed compares. While a channel is enabled, the HAL
+   *       backend's stop() cannot halt the counter because HAL_TIM_Base_Stop leaves it running whenever a CCxE bit
+   *       is set; the LL backend's stop() clears CEN unconditionally.
    */
   template <typename ChannelConfig, auto Handler>
   [[nodiscard]] static inline status enable_capture_compare() noexcept
@@ -163,6 +181,32 @@ struct timer final
       return status::invalid_argument;
     }
     return timer_api_t<Backend>::template capture_value<Config, ChannelConfig>();
+  }
+
+  /**
+   * @brief Arms, or re-arms, a one-shot compare event at an absolute counter value.
+   * @tparam ChannelConfig Compare-enabled channel previously passed to enable_capture_compare().
+   * @param[in] ticks Absolute counter value, at most the counter top value.
+   * @return @ref status::ok when armed; @ref status::invalid_argument when compare is disabled or not yet enabled for
+   *         the channel, the channel index is out of range, or @p ticks exceeds the counter top value;
+   *         @ref status::timeout when @p ticks is not strictly ahead of the counter by at most half a counter wrap, in
+   *         which case no event is delivered; @ref status::unsupported when the backend has no runtime compare
+   *         programming; otherwise the backend error.
+   * @note Replaces any pending compare on the channel. The Handler registered by enable_capture_compare() runs once,
+   *       in interrupt context, when the counter reaches @p ticks.
+   */
+  template <typename ChannelConfig> [[nodiscard]] static inline status set_compare(const std::uint32_t ticks) noexcept
+  {
+    if constexpr (!ChannelConfig::enable_compare || (ChannelConfig::channel_index < 1U) ||
+                  (ChannelConfig::channel_index > backend_traits<Backend>::timer_capability().channel_count))
+    {
+      (void)ticks;
+      return status::invalid_argument;
+    }
+    else
+    {
+      return timer_api_t<Backend>::template set_compare<Config, ChannelConfig>(ticks);
+    }
   }
 
   /**

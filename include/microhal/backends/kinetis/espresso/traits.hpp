@@ -1240,6 +1240,17 @@ struct timer_api final
     return get_counter<Config>();
   }
 
+  /// @copybrief microhal::timers::timer::read_counter
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
+#if MICROHAL_KINETIS_SDK_PRESENT && (defined(FTM0) || defined(GPT1) || defined(PIT))
+    return get_counter<Config>();
+#else
+    (void)sizeof(Config);
+    return status::unsupported;
+#endif
+  }
+
   /// @brief Resets the counter for the timer.
   template <typename Config> static status reset_counter() noexcept
   {

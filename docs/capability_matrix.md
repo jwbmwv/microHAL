@@ -11,7 +11,7 @@ mirrors those accessors; if the two disagree, the header wins.
 | STM32Cube HAL | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | STM32Cube LL | ✅ | ✅ | ✅ | ✅* | ✅ | ✅ | ✅ | ✅ |
 | Kinetis MCUXpresso | ✅ | ✅ | ✅ | ✅* | ✅ | ✅ | ✅ | ✅ |
-| Zephyr RTOS | ✅ | ✅ | ✅ | ✅* | ✅ | ✅ | ✅ | ✅ |
+| Zephyr RTOS | ✅ | ✅ | ✅* | ✅* | ✅ | ✅ | ✅ | ✅* |
 | NuttX RTOS | ❌ | ✅* | ✅* | ❌ | ✅* | ✅* | ✅* | ✅* |
 | Nordic nrfx (bare metal) | ✅* | ✅* | ✅* | ✅* | ✅* | ✅* | ✅* | ✅* |
 | Mock (host) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -63,8 +63,11 @@ Capability claims must be backed by a working code path (`scripts/check_capabili
 runs in CTest). Operations a backend does not implement return `unsupported` instead of a generic error:
 
 - The CRC facade exposes `random_number_generator` only on backends with a native entropy source
-  (Nordic, STM32 LL on families with an RNG block, Zephyr, mock). STM32 HAL and Kinetis provide
-  hardware CRC only and do not advertise an RNG; `crc::accelerator::read_random()` returns `unsupported`.
+  (Nordic, STM32 LL on families with an RNG block, Zephyr with `CONFIG_ENTROPY_HAS_DRIVER`, mock).
+  STM32 HAL and Kinetis provide hardware CRC only and do not advertise an RNG. On Zephyr,
+  `read_random()` additionally requires a non-test CSPRNG; otherwise it returns `unsupported`.
+  STM32 LL `read_random()` returns raw TRNG words: clock or seed errors report `io_error` and a
+  generator that never becomes ready reports `timeout`. Use it to seed a DRBG, not as a CSPRNG.
 - Kinetis ADC and DAC do not advertise DMA; `start_dma`, `start_continuous` and the DAC DMA entry
   points return `unsupported`. Kinetis I2S operations return `unsupported` for the legacy
   `automatic` mode without a binding.
@@ -79,6 +82,8 @@ runs in CTest). Operations a backend does not implement return `unsupported` ins
   STM32 HAL/LL, Kinetis, Zephyr and NuttX.
 - GPIO `isr` is not advertised by Kinetis (no verifiable SDK path). STM32 LL advertises it only when the
   HAL backend is enabled, because the LL `enable_interrupt` forwards to the HAL implementation.
+  GPIO `disable_interrupt` is implemented by Zephyr, Nordic nrfx, STM32 HAL/LL and the mock; other backends
+  return `unsupported`.
 - Ethernet on STM32 LL, Kinetis and Nordic, DAC and SD/MMC on Nordic, and Zephyr ADC/DAC DMA, CAN RX
   interrupt and SD erase operations return `unsupported`. The legacy raw-backend fallbacks in
   `backend_selector.hpp` also return `unsupported`.
@@ -102,6 +107,21 @@ so its UART DMA capability is false. Zephyr UART ISR and non-blocking capabiliti
 are advertised only when `CONFIG_SERIAL` and `CONFIG_UART_INTERRUPT_DRIVEN` are
 enabled (hosted builds keep them). Zephyr ADC `start_continuous()` is currently
 unsupported rather than a single blocking conversion.
+
+Zephyr SPI requires `CONFIG_SPI`. Automatic-mode full-duplex callbacks require
+`CONFIG_SPI_ASYNC` and driver support; explicit DMA is not advertised. Zephyr
+timers require `CONFIG_COUNTER` and support checked reads, one-shot absolute
+compare alarms through `set_compare`, and input capture when
+`CONFIG_COUNTER_CAPTURE` is enabled; DMA is not supported. The capability
+advertises four channels, and the device's runtime channel count is checked.
+STM32 HAL/LL implement input capture and one-shot compare on channels 1-4 of an
+up-counting timer; the board's TIMx vector must call `handle_interrupt()`.
+Kinetis advertises capture/compare but implements only `capture_value`, so
+`enable_capture_compare` reports `unsupported` there. Runtime `set_compare` is
+implemented by Zephyr, STM32 HAL/LL, Nordic nrfx and mock. Zephyr I2S supports blocking 16-bit
+streams, including duplex with one or two devices, not explicit DMA or async
+transfers. See [Zephyr operation contracts](zephyr_module.md#zephyr-operation-contracts)
+for buffer ownership and driver limits.
 
 `*` Capability is conditional on the target SDK and/or hardware: STM32 LL forwards to HAL when the
 selected family supports the peripheral; Kinetis QSPI, SD, USB, and I2S require the relevant

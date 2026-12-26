@@ -595,7 +595,8 @@ if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
   add_executable(microhal_stm32_serial_state tests/stm32_serial_state_test.cpp)
   target_link_libraries(microhal_stm32_serial_state PRIVATE microhal::microhal)
   foreach(_stm32_fixture stm32_adc_state stm32_adc_register stm32_adc_modern_register
-      stm32_hal_uart_state stm32_hal_can_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern)
+      stm32_hal_uart_state stm32_hal_can_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern
+      stm32_ll_rng stm32_hal_gpio_exti)
     if(_stm32_fixture STREQUAL "stm32_adc_modern_register")
       add_executable(microhal_${_stm32_fixture} tests/stm32_adc_register_test.cpp)
       target_compile_definitions(microhal_${_stm32_fixture} PRIVATE MICROHAL_TEST_ADC_MODERN=1)
@@ -802,7 +803,8 @@ if(MICROHAL_ENABLE_TESTS)
     endif()
     add_test(NAME microhal_stm32_serial_state COMMAND microhal_stm32_serial_state)
     foreach(_stm32_fixture stm32_adc_state stm32_adc_register stm32_adc_modern_register
-        stm32_hal_uart_state stm32_hal_can_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern)
+        stm32_hal_uart_state stm32_hal_can_state stm32_ll_serial_state stm32_ll_serial_legacy stm32_ll_serial_modern
+      stm32_ll_rng stm32_hal_gpio_exti)
       add_test(NAME microhal_${_stm32_fixture} COMMAND microhal_${_stm32_fixture})
     endforeach()
     if(TARGET microhal_stm32_pwm_backend)

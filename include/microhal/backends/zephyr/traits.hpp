@@ -9,13 +9,15 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
 // Zephyr RTOS driver includes - conditional compilation when building for Zephyr
-#ifdef CONFIG_ZEPHYR_KERNEL
+#if defined(__ZEPHYR__) || defined(CONFIG_ZEPHYR_KERNEL)
+#include <cstring>
 #include <errno.h>
 
 #include <zephyr/device.h>
@@ -57,7 +59,32 @@
 namespace microhal::backends::zephyr
 {
 
-#ifdef CONFIG_ZEPHYR_KERNEL
+#if defined(__ZEPHYR__) || defined(CONFIG_ZEPHYR_KERNEL)
+/// @brief Maps a Zephyr driver return code to a microHAL operation status.
+inline status driver_status(int rc) noexcept
+{
+  switch (rc)
+  {
+  case 0:
+    return status::ok;
+  case -ETIMEDOUT:
+  case -EAGAIN:
+    return status::timeout;
+  case -EBUSY:
+    return status::busy;
+  case -EINVAL:
+    return status::invalid_argument;
+  case -ENOTSUP:
+  case -ENOSYS:
+    return status::unsupported;
+  case -EIO:
+  case -ENXIO:
+    return status::io_error;
+  default:
+    return status::error;
+  }
+}
+
 /// @brief Resolves the device from the board binding.
 template <typename Binding> static auto device_from_binding() noexcept -> const struct device*
 {
@@ -151,6 +178,38 @@ template <typename PinConfig> static auto gpio_spec_from_config() noexcept -> co
   }
   return nullptr;
 }
+
+/// @brief Zephyr callback registration owned by one GPIO pin configuration.
+template <typename PinConfig> struct gpio_interrupt_state final
+{
+  static inline gpio_callback callback{};
+  static inline bool registered{false};
+};
+
+/// @brief Forwards a Zephyr GPIO callback to a native, status-taking, or nullary microHAL handler.
+template <auto Handler>
+void gpio_interrupt_trampoline(const struct device* port, struct gpio_callback* callback,
+                               const gpio_port_pins_t pins) noexcept
+{
+  if constexpr (requires { Handler(port, callback, pins); })
+  {
+    Handler(port, callback, pins);
+  }
+  else if constexpr (requires { Handler(status::ok); })
+  {
+    Handler(status::ok);
+  }
+  else if constexpr (requires { Handler(); })
+  {
+    Handler();
+  }
+  else
+  {
+    static_assert(dependent_false_v<decltype(Handler)>,
+                  "microHAL: Zephyr GPIO handlers must accept (), (microhal::status), or "
+                  "(const device*, gpio_callback*, gpio_port_pins_t).");
+  }
+}
 #endif
 
 #if defined(CONFIG_SPI)
@@ -191,6 +250,50 @@ template <typename Config> static auto rtc_epoch_ticks() noexcept -> std::uint32
   static std::uint32_t ticks = 0U;
   return ticks;
 }
+
+/// @brief Capture/compare ownership for one timer configuration and one-based channel configuration.
+/// @details compare_callback is read by set_compare() from the compare ISR, so disable clears it before cancelling.
+template <typename Config, typename ChannelConfig> struct timer_channel_state final
+{
+  static inline std::atomic<std::uint32_t> captured_ticks{0U};
+  static inline std::atomic<counter_alarm_callback_t> compare_callback{nullptr};
+  static inline std::atomic<bool> capture_enabled{false};
+};
+
+/// @brief Forwards a timer capture/compare event to a status-taking or nullary microHAL handler.
+template <auto Handler> void notify_timer_event() noexcept
+{
+  if constexpr (requires { Handler(status::ok); })
+  {
+    Handler(status::ok);
+  }
+  else if constexpr (requires { Handler(); })
+  {
+    Handler();
+  }
+  else
+  {
+    static_assert(dependent_false_v<decltype(Handler)>,
+                  "microHAL: Zephyr timer capture/compare handlers must accept () or (microhal::status).");
+  }
+}
+
+/// @brief Counter alarm callback used for one-shot compare events.
+template <auto Handler> void timer_compare_trampoline(const struct device*, std::uint8_t, std::uint32_t, void*) noexcept
+{
+  notify_timer_event<Handler>();
+}
+
+#if defined(CONFIG_COUNTER_CAPTURE)
+/// @brief Counter capture callback that latches the captured ticks before notifying the handler.
+template <typename Config, typename ChannelConfig, auto Handler>
+void timer_capture_trampoline(const struct device*, std::uint8_t, counter_capture_flags_t, const std::uint32_t ticks,
+                              void*) noexcept
+{
+  timer_channel_state<Config, ChannelConfig>::captured_ticks.store(ticks, std::memory_order_relaxed);
+  notify_timer_event<Handler>();
+}
+#endif
 #endif
 
 #if defined(CONFIG_CAN)
@@ -396,11 +499,35 @@ template <typename Config> static auto pwm_spec_from_config() noexcept -> const 
 #endif
 
 #if defined(CONFIG_WATCHDOG)
-/// @brief Returns the watchdog channel associated with the configuration.
-template <typename Config> static auto watchdog_channel_id() noexcept -> int&
+/// @brief Zephyr watchdog channel and start state owned by one watchdog configuration.
+struct watchdog_state final
 {
-  static int channel = -1;
-  return channel;
+  int channel{-1};
+  bool started{false};
+};
+
+/// @brief Returns the watchdog state associated with the configuration.
+template <typename Config> static auto watchdog_state_for() noexcept -> watchdog_state&
+{
+  static watchdog_state state{};
+  return state;
+}
+
+/// @brief Resolves optional `wdt_setup()` options such as `WDT_OPT_PAUSE_HALTED_BY_DBG`; defaults to none.
+template <typename Config> consteval std::uint8_t watchdog_setup_options() noexcept
+{
+  if constexpr (requires { Config::binding::setup_options; })
+  {
+    return static_cast<std::uint8_t>(Config::binding::setup_options);
+  }
+  else if constexpr (requires { Config::setup_options; })
+  {
+    return static_cast<std::uint8_t>(Config::setup_options);
+  }
+  else
+  {
+    return 0U;
+  }
 }
 #endif
 
@@ -461,34 +588,37 @@ template <typename Config> static auto i2s_rx_config_from_config() noexcept -> c
 struct gpio_api final
 {
   /// @brief Configures the selected backend resource.
-  template <typename PinConfig> static void configure() noexcept
+  template <typename PinConfig> static status configure() noexcept
   {
 #if defined(CONFIG_GPIO)
     const auto* spec = gpio_spec_from_config<PinConfig>();
     if ((spec == nullptr) || !device_is_ready(spec->port))
     {
-      return;
+      return status::error;
     }
 
-    (void)gpio_pin_configure(spec->port, spec->pin,
-                             spec->dt_flags | zephyr_gpio_flags(PinConfig::mode, PinConfig::pull));
+    return driver_status(gpio_pin_configure(spec->port, spec->pin,
+                                            spec->dt_flags | zephyr_gpio_flags(PinConfig::mode, PinConfig::pull)));
+#else
+    (void)sizeof(PinConfig);
+    return status::unsupported;
 #endif
   }
 
   /// @brief Writes data using the configured backend.
-  template <typename PinConfig> static void write(const bool level) noexcept
+  template <typename PinConfig> static status write(const bool level) noexcept
   {
 #if defined(CONFIG_GPIO)
     const auto* spec = gpio_spec_from_config<PinConfig>();
     if ((spec == nullptr) || !device_is_ready(spec->port))
     {
-      return;
+      return status::error;
     }
 
-    (void)gpio_pin_set(spec->port, spec->pin, level ? 1 : 0);
-    (void)level;
+    return driver_status(gpio_pin_set(spec->port, spec->pin, level ? 1 : 0));
 #else
     (void)level;
+    return status::unsupported;
 #endif
   }
 
@@ -518,59 +648,109 @@ struct gpio_api final
       return status::error;
     }
 
-    return (gpio_pin_toggle(spec->port, spec->pin) == 0) ? status::ok : status::error;
+    return driver_status(gpio_pin_toggle(spec->port, spec->pin));
 #else
     (void)sizeof(PinConfig);
     return status::unsupported;
 #endif
   }
 
-  /// @brief Enables the interrupt for the GPIO pin.
-  template <typename PinConfig, auto Handler> static void enable_interrupt() noexcept
+  /// @brief Registers @p Handler for the pin and enables the configured trigger, replacing a prior handler.
+  template <typename PinConfig, auto Handler> static status enable_interrupt() noexcept
+  {
+#if defined(CONFIG_GPIO)
+    if constexpr (PinConfig::interrupt_trigger == gpio_interrupt_trigger::none)
+    {
+      return status::invalid_argument;
+    }
+    else
+    {
+      const auto* spec = gpio_spec_from_config<PinConfig>();
+      if ((spec == nullptr) || !device_is_ready(spec->port))
+      {
+        return status::error;
+      }
+
+      using state = gpio_interrupt_state<PinConfig>;
+      if (state::registered)
+      {
+        const status disabled = disable_interrupt<PinConfig>();
+        if (disabled != status::ok)
+        {
+          return disabled;
+        }
+      }
+
+      // Register before enabling so the first edge after enabling is delivered.
+      gpio_init_callback(&state::callback, gpio_interrupt_trampoline<Handler>,
+                         static_cast<gpio_port_pins_t>(BIT(spec->pin)));
+      const int added = gpio_add_callback(spec->port, &state::callback);
+      if (added != 0)
+      {
+        return driver_status(added);
+      }
+      state::registered = true;
+
+      const int enabled = gpio_pin_interrupt_configure(spec->port, spec->pin,
+                                                       zephyr_gpio_interrupt_flags(PinConfig::interrupt_trigger));
+      if (enabled != 0)
+      {
+        (void)gpio_remove_callback(spec->port, &state::callback);
+        state::registered = false;
+        return driver_status(enabled);
+      }
+      return status::ok;
+    }
+#else
+    (void)sizeof(PinConfig);
+    return status::unsupported;
+#endif
+  }
+
+  /// @brief Disables the pin interrupt and unregisters the handler installed by @ref enable_interrupt.
+  template <typename PinConfig> static status disable_interrupt() noexcept
   {
 #if defined(CONFIG_GPIO)
     const auto* spec = gpio_spec_from_config<PinConfig>();
     if ((spec == nullptr) || !device_is_ready(spec->port))
     {
-      return;
+      return status::error;
     }
 
-    (void)gpio_pin_interrupt_configure(spec->port, spec->pin,
-                                       zephyr_gpio_interrupt_flags(PinConfig::interrupt_trigger));
-    (void)Handler;
+    const int disabled = gpio_pin_interrupt_configure(spec->port, spec->pin, GPIO_INT_DISABLE);
+    if (disabled != 0)
+    {
+      return driver_status(disabled);
+    }
+
+    using state = gpio_interrupt_state<PinConfig>;
+    if (state::registered)
+    {
+      const int removed = gpio_remove_callback(spec->port, &state::callback);
+      if (removed != 0)
+      {
+        return driver_status(removed);
+      }
+      state::registered = false;
+    }
+    return status::ok;
 #else
-    (void)Handler;
+    (void)sizeof(PinConfig);
+    return status::unsupported;
 #endif
   }
 };
 
 struct i2c_api final
 {
-#ifdef CONFIG_ZEPHYR_KERNEL
+#if defined(__ZEPHYR__) || defined(CONFIG_ZEPHYR_KERNEL)
   /// @brief Converts a driver transfer result to a microHAL status.
   static status transfer_status(const int result) noexcept
   {
-    if (result == 0)
-    {
-      return status::ok;
-    }
-    if (result == -ETIMEDOUT)
-    {
-      return status::timeout;
-    }
-    if (result == -EBUSY)
-    {
-      return status::busy;
-    }
-    if ((result == -ENOTSUP) || (result == -ENOSYS))
-    {
-      return status::unsupported;
-    }
-    if ((result == -EIO) || (result == -ENXIO))
-    {
-      return status::io_error;
-    }
-    return status::error;
+    // Preserve the existing I2C mapping (EAGAIN can indicate arbitration loss).
+    if (result == -EAGAIN || result == -EINVAL)
+      return status::error;
+    return driver_status(result);
   }
 #endif
 
@@ -786,15 +966,55 @@ struct spi_api final
 #endif
   }
 
-  /// @brief Reports that this operation is unsupported by the backend.
+#if defined(CONFIG_SPI) && defined(CONFIG_SPI_ASYNC)
+  // Drivers can retain both descriptor sets until completion. Share the slot across handlers.
+  template <typename Config> struct async_state final
+  {
+    static inline atomic_t active{ATOMIC_INIT(0)};
+    static inline spi_buf tx{};
+    static inline spi_buf rx{};
+    static inline const spi_buf_set tx_set{&tx, 1U};
+    static inline const spi_buf_set rx_set{&rx, 1U};
+  };
+#endif
+
+  /// @copybrief microhal::spi::master::transfer_async
   template <typename Config, auto Handler>
   static status transfer_async(const std::span<const std::uint8_t> tx_payload,
                                std::span<std::uint8_t> rx_payload) noexcept
   {
+#if defined(CONFIG_SPI) && defined(CONFIG_SPI_ASYNC)
+    static_assert(valid_serial_completion_handler<Handler>());
+    const auto* dev = device_from_config<Config>();
+    const auto* config = spi_config_from_config<Config>();
+    if (dev == nullptr || !device_is_ready(dev) || config == nullptr)
+      return status::error;
+    const auto* api = static_cast<const spi_driver_api*>(dev->api);
+    if (api == nullptr || api->transceive_async == nullptr)
+      return status::unsupported;
+    using state = async_state<Config>;
+    if (!atomic_cas(&state::active, 0, 1))
+      return status::busy;
+    state::tx = {const_cast<std::uint8_t*>(tx_payload.data()), tx_payload.size()};
+    state::rx = {rx_payload.data(), rx_payload.size()};
+    const auto complete = [](const struct device*, int rc, void*) noexcept
+    {
+      atomic_clear(&state::active);
+      if constexpr (requires { Handler(status::ok); })
+        Handler(driver_status(rc));
+      else
+        Handler();
+    };
+    const int rc = spi_transceive_cb(dev, config, &state::tx_set, &state::rx_set, complete, nullptr);
+    if (rc != 0)
+      atomic_clear(&state::active);
+    return driver_status(rc);
+#else
     (void)tx_payload;
     (void)rx_payload;
     (void)Handler;
     return status::unsupported;
+#endif
   }
 };
 
@@ -1356,22 +1576,29 @@ struct timer_api final
   /// @copybrief microhal::timers::timer::counter
   template <typename Config> static std::uint32_t counter() noexcept
   {
+    return read_counter<Config>().value_or(0U);
+  }
+
+  /// @copybrief microhal::timers::timer::read_counter
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
 #if defined(CONFIG_COUNTER)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
-      return 0U;
+      return status::error;
     }
 
     std::uint32_t ticks = 0U;
-    if (counter_get_value(dev, &ticks) != 0)
+    const int rc = counter_get_value(dev, &ticks);
+    if (rc != 0)
     {
-      return 0U;
+      return driver_status(rc);
     }
 
     return ticks;
 #else
-    return 0U;
+    return status::unsupported;
 #endif
   }
 
@@ -1391,6 +1618,186 @@ struct timer_api final
       return status::error;
     }
     return top_value + 1U;
+#else
+    return status::unsupported;
+#endif
+  }
+
+  /// @brief Enables input capture or one-shot compare on a counter channel (Zephyr channel = index - 1).
+  template <typename Config, typename ChannelConfig, auto Handler> static status enable_capture_compare() noexcept
+  {
+#if defined(CONFIG_COUNTER)
+    const struct device* dev = device_from_config<Config>();
+    if ((dev == nullptr) || !device_is_ready(dev))
+    {
+      return status::error;
+    }
+    if ((ChannelConfig::channel_index < 1U) || (ChannelConfig::channel_index > counter_get_num_of_channels(dev)))
+    {
+      return status::invalid_argument;
+    }
+    if constexpr (ChannelConfig::enable_capture == ChannelConfig::enable_compare)
+    {
+      return status::unsupported;
+    }
+    else
+    {
+      using state = timer_channel_state<Config, ChannelConfig>;
+      if (state::capture_enabled.load() || (state::compare_callback.load() != nullptr))
+      {
+        return status::busy;
+      }
+
+      if constexpr (ChannelConfig::enable_capture)
+      {
+#if defined(CONFIG_COUNTER_CAPTURE)
+        constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
+        counter_capture_flags_t flags = COUNTER_CAPTURE_RISING_EDGE | COUNTER_CAPTURE_CONTINUOUS;
+        if constexpr (requires { ChannelConfig::capture_flags; })
+        {
+          flags = ChannelConfig::capture_flags;
+        }
+        state::captured_ticks.store(0U, std::memory_order_relaxed);
+        int rc = counter_capture_configure(dev, channel, flags,
+                                           &timer_capture_trampoline<Config, ChannelConfig, Handler>, nullptr);
+        if (rc == 0)
+        {
+          rc = counter_enable_capture(dev, channel);
+        }
+        if (rc != 0)
+        {
+          return driver_status(rc);
+        }
+        state::capture_enabled.store(true);
+        return status::ok;
+#else
+        return status::unsupported;
+#endif
+      }
+      else
+      {
+        state::compare_callback.store(&timer_compare_trampoline<Handler>);
+        if constexpr (requires { ChannelConfig::compare_ticks; })
+        {
+          const status armed = set_compare<Config, ChannelConfig>(ChannelConfig::compare_ticks);
+          if (armed != status::ok)
+          {
+            state::compare_callback.store(nullptr);
+          }
+          return armed;
+        }
+        return status::ok;
+      }
+    }
+#else
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::set_compare
+  /// @details Cancels any pending alarm, sets the counter guard period to half the top value so that a deadline
+  ///          that passes while arming is reported as late, and arms an absolute one-shot alarm.
+  template <typename Config, typename ChannelConfig> static status set_compare(const std::uint32_t ticks) noexcept
+  {
+#if defined(CONFIG_COUNTER)
+    const struct device* dev = device_from_config<Config>();
+    if ((dev == nullptr) || !device_is_ready(dev))
+    {
+      return status::error;
+    }
+    using state = timer_channel_state<Config, ChannelConfig>;
+    const counter_alarm_callback_t callback = state::compare_callback.load();
+    const std::uint32_t top = counter_get_top_value(dev);
+    if ((callback == nullptr) || (ticks > top))
+    {
+      return status::invalid_argument;
+    }
+
+    constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
+    int rc = counter_cancel_channel_alarm(dev, channel);
+    if (rc != 0)
+    {
+      return driver_status(rc);
+    }
+
+    std::uint32_t now = 0U;
+    rc = counter_get_value(dev, &now);
+    if (rc != 0)
+    {
+      return driver_status(rc);
+    }
+    const std::uint64_t wrap = static_cast<std::uint64_t>(top) + 1U;
+    const std::uint64_t ahead = (static_cast<std::uint64_t>(ticks) + wrap - now) % wrap;
+    if ((ahead == 0U) || (ahead > (top / 2U)))
+    {
+      return status::timeout;
+    }
+
+    rc = counter_set_guard_period(dev, top / 2U, COUNTER_GUARD_PERIOD_LATE_TO_SET);
+    if ((rc != 0) && (rc != -ENOTSUP) && (rc != -ENOSYS))
+    {
+      return driver_status(rc);
+    }
+
+    struct counter_alarm_cfg alarm
+    {
+    };
+    alarm.callback = callback;
+    alarm.ticks = ticks;
+    alarm.user_data = nullptr;
+    alarm.flags = COUNTER_ALARM_CFG_ABSOLUTE;
+    rc = counter_set_channel_alarm(dev, channel, &alarm);
+    return (rc == -ETIME) ? status::timeout : driver_status(rc);
+#else
+    (void)ticks;
+    return status::unsupported;
+#endif
+  }
+
+  /// @brief Returns the ticks latched by the most recent capture event, or zero before the first event.
+  template <typename Config, typename ChannelConfig> static result<std::uint32_t> capture_value() noexcept
+  {
+#if defined(CONFIG_COUNTER_CAPTURE)
+    using state = timer_channel_state<Config, ChannelConfig>;
+    if (!state::capture_enabled.load())
+    {
+      return status::unsupported;
+    }
+    return state::captured_ticks.load(std::memory_order_relaxed);
+#else
+    return status::unsupported;
+#endif
+  }
+
+  /// @brief Cancels a pending compare or stops capture on the channel; succeeds when nothing is enabled.
+  template <typename Config, typename ChannelConfig> static status disable_capture_compare() noexcept
+  {
+#if defined(CONFIG_COUNTER)
+    const struct device* dev = device_from_config<Config>();
+    if ((dev == nullptr) || !device_is_ready(dev))
+    {
+      return status::error;
+    }
+    if ((ChannelConfig::channel_index < 1U) || (ChannelConfig::channel_index > counter_get_num_of_channels(dev)))
+    {
+      return status::invalid_argument;
+    }
+
+    using state = timer_channel_state<Config, ChannelConfig>;
+    constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
+    int rc = 0;
+    // Clear before cancelling so a compare handler running set_compare() cannot re-arm after the cancel.
+    if (state::compare_callback.exchange(nullptr) != nullptr)
+    {
+      rc = counter_cancel_channel_alarm(dev, channel);
+    }
+#if defined(CONFIG_COUNTER_CAPTURE)
+    if (state::capture_enabled.exchange(false))
+    {
+      rc = counter_disable_capture(dev, channel);
+    }
+#endif
+    return driver_status(rc);
 #else
     return status::unsupported;
 #endif
@@ -2362,159 +2769,256 @@ struct pwm_api final
 
 struct watchdog_api final
 {
-  /// @copybrief microhal::watchdog::timer::initialize
-  template <typename Config> static bool initialize() noexcept
+  /// @brief Installs the timeout once and starts the watchdog once; repeated calls after a start return ok.
+  template <typename Config> static status initialize() noexcept
   {
 #if defined(CONFIG_WATCHDOG)
     const struct device* dev = device_from_config<Config>();
     if ((dev == nullptr) || !device_is_ready(dev))
     {
-      return false;
+      return status::error;
     }
 
-    struct wdt_timeout_cfg timeout_cfg
+    auto& state = watchdog_state_for<Config>();
+    if (state.started)
     {
-    };
-    timeout_cfg.window.min = Config::window_mode ? (Config::timeout_ms / 2U) : 0U;
-    timeout_cfg.window.max = Config::timeout_ms;
-    timeout_cfg.callback = nullptr;
-    timeout_cfg.flags = WDT_FLAG_RESET_SOC;
+      return status::ok;
+    }
 
-    watchdog_channel_id<Config>() = wdt_install_timeout(dev, &timeout_cfg);
-    return (watchdog_channel_id<Config>() >= 0) && (wdt_setup(dev, 0U) == 0);
+    // Many Zephyr drivers reject a second install (STM32 IWDG returns -ENOMEM), so keep a valid channel across a
+    // failed setup and never store a negative error code as the channel.
+    if (state.channel < 0)
+    {
+      struct wdt_timeout_cfg timeout_cfg
+      {
+      };
+      timeout_cfg.window.min = Config::window_mode ? (Config::timeout_ms / 2U) : 0U;
+      timeout_cfg.window.max = Config::timeout_ms;
+      timeout_cfg.callback = nullptr;
+      timeout_cfg.flags = WDT_FLAG_RESET_SOC;
+
+      const int channel = wdt_install_timeout(dev, &timeout_cfg);
+      if (channel < 0)
+      {
+        return driver_status(channel);
+      }
+      state.channel = channel;
+    }
+
+    const int setup = wdt_setup(dev, watchdog_setup_options<Config>());
+    if (setup != 0)
+    {
+      return driver_status(setup);
+    }
+    state.started = true;
+    return status::ok;
 #else
-    return false;
+    (void)sizeof(Config);
+    return status::unsupported;
 #endif
   }
 
-  /// @copybrief microhal::watchdog::timer::start
-  template <typename Config> static bool start() noexcept
+  /// @brief Starts the watchdog if @ref initialize has not already started it.
+  template <typename Config> static status start() noexcept
   {
-#if defined(CONFIG_WATCHDOG)
     return initialize<Config>();
-#else
-    return false;
-#endif
   }
 
   /// @copybrief microhal::watchdog::timer::refresh
-  template <typename Config> static bool refresh() noexcept
+  template <typename Config> static status refresh() noexcept
   {
 #if defined(CONFIG_WATCHDOG)
     const struct device* dev = device_from_config<Config>();
-    return (dev != nullptr) && device_is_ready(dev) && (watchdog_channel_id<Config>() >= 0) &&
-           (wdt_feed(dev, watchdog_channel_id<Config>()) == 0);
+    const auto& state = watchdog_state_for<Config>();
+    if ((dev == nullptr) || !device_is_ready(dev) || !state.started)
+    {
+      return status::error;
+    }
+
+    return driver_status(wdt_feed(dev, state.channel));
 #else
-    return false;
+    (void)sizeof(Config);
+    return status::unsupported;
 #endif
   }
 };
 
 struct i2s_api final
 {
-  /// @copybrief microhal::i2s::interface::initialize
-  template <typename Config> static bool initialize() noexcept
-  {
 #if defined(CONFIG_I2S)
-    const struct device* dev = device_from_config<Config>();
-    const struct i2s_config* tx_config = i2s_tx_config_from_config<Config>();
-    if ((dev == nullptr) || !device_is_ready(dev) || (tx_config == nullptr))
+  enum class phase
+  {
+    idle,
+    running,
+    drop_pending
+  };
+
+  template <typename Config> static inline bool initialized{false};
+
+  template <typename Config, i2s_dir Direction> struct stream final
+  {
+    static inline phase state{phase::idle};
+
+    static const struct device* port() noexcept
     {
-      return false;
+      if constexpr (Direction == I2S_DIR_TX && requires { Config::binding::tx_device; })
+        return Config::binding::tx_device;
+      else if constexpr (Direction == I2S_DIR_RX && requires { Config::binding::rx_device; })
+        return Config::binding::rx_device;
+      else
+        return device_from_config<Config>();
     }
 
-    bool configured = i2s_configure(dev, I2S_DIR_TX, tx_config) == 0;
-    if (const struct i2s_config* rx_config = i2s_rx_config_from_config<Config>(); rx_config != nullptr)
+    static status configure(const struct i2s_config* cfg) noexcept
     {
-      configured = configured && (i2s_configure(dev, I2S_DIR_RX, rx_config) == 0);
+      if (!cfg || !cfg->mem_slab || !cfg->block_size || cfg->block_size > cfg->mem_slab->info.block_size ||
+          cfg->word_size != 16U || !cfg->frame_clk_freq)
+        return status::invalid_argument;
+      if (!port() || !device_is_ready(port()))
+        return status::error;
+      return driver_status(i2s_configure(port(), Direction, cfg));
     }
-    return configured;
+
+    static status start() noexcept
+    {
+      if (state == phase::running)
+        return status::ok;
+      if (state == phase::drop_pending)
+        return status::busy;
+      const int rc = i2s_trigger(port(), Direction, I2S_TRIGGER_START);
+      if (rc != 0)
+      {
+        // A queued TX block belongs to the driver even when START fails.
+        state = phase::drop_pending;
+        const auto dropped = drop();
+        return dropped != status::ok ? dropped : driver_status(rc);
+      }
+      state = phase::running;
+      return status::ok;
+    }
+
+    static status drop() noexcept
+    {
+      if (state == phase::idle)
+        return status::ok;
+      const int rc = i2s_trigger(port(), Direction, I2S_TRIGGER_DROP);
+      state = rc == 0 ? phase::idle : phase::drop_pending;
+      return driver_status(rc);
+    }
+  };
+#endif
+
+  /// @copybrief microhal::i2s::interface::initialize
+  template <typename Config> static status initialize() noexcept
+  {
+#if defined(CONFIG_I2S)
+    using tx = stream<Config, I2S_DIR_TX>;
+    using rx = stream<Config, I2S_DIR_RX>;
+    if (tx::state != phase::idle || rx::state != phase::idle)
+      return status::busy;
+    initialized<Config> = false;
+    const auto* tx_cfg = i2s_tx_config_from_config<Config>();
+    const auto* rx_cfg = i2s_rx_config_from_config<Config>();
+    if (!tx_cfg && !rx_cfg)
+      return status::invalid_argument;
+    auto rc = tx_cfg ? tx::configure(tx_cfg) : status::ok;
+    if (rc == status::ok && rx_cfg)
+      rc = rx::configure(rx_cfg);
+    initialized<Config> = rc == status::ok;
+    return rc;
 #else
-    return false;
+    return status::unsupported;
 #endif
   }
 
   /// @copybrief microhal::i2s::interface::transmit_blocking
-  template <typename Config> static bool transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
+  template <typename Config> static status transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
   {
 #if defined(CONFIG_I2S)
-    const struct device* dev = device_from_config<Config>();
-    if ((dev == nullptr) || !device_is_ready(dev))
-    {
-      return false;
-    }
-
-    if (i2s_trigger(dev, I2S_DIR_TX, I2S_TRIGGER_START) != 0)
-    {
-      return false;
-    }
-
-    return i2s_write(dev, const_cast<std::uint16_t*>(samples.data()), samples.size() * sizeof(std::uint16_t)) == 0;
+    using tx = stream<Config, I2S_DIR_TX>;
+    if (!i2s_tx_config_from_config<Config>())
+      return status::unsupported;
+    if (!initialized<Config>)
+      return status::error;
+    if (tx::state == phase::drop_pending)
+      return status::busy;
+    // Zephyr copies into a TX slab and releases that block if queueing fails.
+    const int rc = i2s_buf_write(tx::port(), const_cast<std::uint16_t*>(samples.data()), samples.size_bytes());
+    return rc == 0 ? tx::start() : driver_status(rc);
 #else
     (void)samples;
-    return false;
+    return status::unsupported;
 #endif
   }
 
   /// @copybrief microhal::i2s::interface::receive_blocking
-  template <typename Config> static bool receive_blocking(const std::span<std::uint16_t> samples) noexcept
+  template <typename Config> static status receive_blocking(const std::span<std::uint16_t> samples) noexcept
   {
 #if defined(CONFIG_I2S)
-    const struct device* dev = device_from_config<Config>();
-    if ((dev == nullptr) || !device_is_ready(dev))
-    {
-      return false;
-    }
-
-    if (i2s_trigger(dev, I2S_DIR_RX, I2S_TRIGGER_START) != 0)
-    {
-      return false;
-    }
+    using rx = stream<Config, I2S_DIR_RX>;
+    const auto* cfg = i2s_rx_config_from_config<Config>();
+    if (!cfg)
+      return status::unsupported;
+    if (!initialized<Config>)
+      return status::error;
+    if (!cfg->mem_slab || samples.size_bytes() != cfg->block_size)
+      return status::invalid_argument;
+    const auto started = rx::start();
+    if (started != status::ok)
+      return started;
 
     void* block = nullptr;
     std::size_t bytes_read = 0U;
-    if (i2s_read(dev, &block, &bytes_read) != 0)
-    {
-      return false;
-    }
-
-    const std::size_t sample_count =
-        ((bytes_read / sizeof(std::uint16_t)) < samples.size()) ? (bytes_read / sizeof(std::uint16_t)) : samples.size();
-    auto* input = static_cast<std::uint16_t*>(block);
-    for (std::size_t index = 0U; index < sample_count; ++index)
-    {
-      samples[index] = input[index];
-    }
-    return true;
+    const int rc = i2s_read(rx::port(), &block, &bytes_read);
+    if (rc != 0)
+      return driver_status(rc);
+    if (bytes_read == samples.size_bytes())
+      std::memcpy(samples.data(), block, bytes_read);
+    k_mem_slab_free(cfg->mem_slab, block);
+    return bytes_read == samples.size_bytes() ? status::ok : status::io_error;
 #else
     (void)samples;
-    return false;
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::i2s::interface::transfer_blocking
+  template <typename Config>
+  static status transfer_blocking(std::span<const std::uint16_t> tx, std::span<std::uint16_t> rx) noexcept
+  {
+#if defined(CONFIG_I2S)
+    const auto* cfg = i2s_rx_config_from_config<Config>();
+    if (!cfg)
+      return status::unsupported;
+    if (rx.size_bytes() != cfg->block_size)
+      return status::invalid_argument;
+    if (stream<Config, I2S_DIR_RX>::state == phase::drop_pending)
+      return status::busy;
+    const auto sent = transmit_blocking<Config>(tx);
+    return sent == status::ok ? receive_blocking<Config>(rx) : sent;
+#else
+    (void)tx;
+    (void)rx;
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::i2s::interface::stop
+  template <typename Config> static status stop() noexcept
+  {
+#if defined(CONFIG_I2S)
+    const auto rx = stream<Config, I2S_DIR_RX>::drop();
+    const auto tx = stream<Config, I2S_DIR_TX>::drop();
+    return rx != status::ok ? rx : tx;
+#else
+    return status::unsupported;
 #endif
   }
 
   /// @copybrief microhal::i2s::interface::start_dma_tx
-  template <typename Config, auto Handler>
-  static bool start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
+  template <typename Config, auto Handler> static status start_dma_tx(std::span<const std::uint16_t>) noexcept
   {
-#if defined(CONFIG_I2S)
-    const struct device* dev = device_from_config<Config>();
-    if ((dev == nullptr) || !device_is_ready(dev))
-    {
-      return false;
-    }
-
-    if (i2s_trigger(dev, I2S_DIR_TX, I2S_TRIGGER_START) != 0)
-    {
-      return false;
-    }
-
-    (void)Handler;
-    return i2s_write(dev, const_cast<std::uint16_t*>(samples.data()), samples.size() * sizeof(std::uint16_t)) == 0;
-#else
-    (void)samples;
-    (void)Handler;
-    return false;
-#endif
+    return status::unsupported;
   }
 };
 
@@ -2659,11 +3163,25 @@ struct crc_api final
   /// @copybrief microhal::crc::accelerator::get_random
   template <typename Config> static std::uint32_t get_random() noexcept
   {
-#if defined(CONFIG_ENTROPY_GENERATOR)
+#if defined(CONFIG_ENTROPY_HAS_DRIVER)
     (void)sizeof(Config);
     return sys_rand32_get();
 #else
     return 0U;
+#endif
+  }
+
+  /// @copybrief microhal::crc::accelerator::read_random
+  template <typename Config> static result<std::uint32_t> read_random() noexcept
+  {
+#if defined(CONFIG_CSPRNG_ENABLED) && !defined(CONFIG_TEST_CSPRNG_GENERATOR)
+    std::uint32_t value{};
+    const int rc = sys_csrand_get(&value, sizeof(value));
+    if (rc != 0)
+      return driver_status(rc);
+    return value;
+#else
+    return status::unsupported;
 #endif
   }
 };
@@ -2740,16 +3258,24 @@ template <> struct backend_traits<zephyr_tag> final
   /// @brief Reports the backend's SPI capabilities.
   static consteval struct spi_capability spi_capability() noexcept
   {
+#if defined(__ZEPHYR__) && !defined(CONFIG_SPI)
+    return {};
+#endif
+#if defined(CONFIG_SPI) && defined(CONFIG_SPI_ASYNC)
+    constexpr bool async_available = true;
+#else
+    constexpr bool async_available = false;
+#endif
     return {.supported = true,
             .blocking = true,
-            .non_blocking = true,
-            .isr = true,
-            .dma = true,
+            .non_blocking = async_available,
+            .isr = async_available,
+            .dma = false,
             .instance_count = 8U,
             .max_frequency_hz = 80'000'000U,
             .transmit_only = true,
             .receive_only = true,
-            .async_transfer = false};
+            .async_transfer = async_available};
   }
 
   /// @brief Reports the backend's QSPI capabilities.
@@ -2780,7 +3306,8 @@ template <> struct backend_traits<zephyr_tag> final
   /// only available with @c CONFIG_SERIAL and @c CONFIG_UART_INTERRUPT_DRIVEN. Hosted builds keep the full model.
   static consteval struct uart_capability uart_capability() noexcept
   {
-#if !defined(CONFIG_ZEPHYR_KERNEL) || (defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN))
+#if (!defined(__ZEPHYR__) && !defined(CONFIG_ZEPHYR_KERNEL)) ||                                                        \
+    (defined(CONFIG_SERIAL) && defined(CONFIG_UART_INTERRUPT_DRIVEN))
     constexpr bool interrupt_driven = true;
 #else
     constexpr bool interrupt_driven = false;
@@ -2832,17 +3359,23 @@ template <> struct backend_traits<zephyr_tag> final
   }
 
   /// @brief Reports the backend's timer capabilities.
+  /// @details Compare uses counter alarms; input capture additionally needs CONFIG_COUNTER_CAPTURE and a driver that
+  ///          implements it. channel_count is a compile-time ceiling; the device's channel count is checked at runtime.
   static consteval struct timer_capability timer_capability() noexcept
   {
+#if defined(__ZEPHYR__) && !defined(CONFIG_COUNTER)
+    return {};
+#endif
     return {.supported = true,
             .blocking = true,
-            .non_blocking = true,
+            .non_blocking = false,
             .isr = true,
-            .dma = true,
+            .dma = false,
             .instance_count = 16U,
             .max_frequency_hz = 200'000'000U,
             .capture_compare = true,
             .periodic = true,
+            .channel_count = 4U,
             .period_readback = true};
   }
 
@@ -3072,6 +3605,11 @@ template <> struct backend_traits<zephyr_tag> final
   /// @brief Reports the backend's CRC capabilities.
   static consteval struct crc_capability crc_capability() noexcept
   {
+#if defined(CONFIG_ENTROPY_HAS_DRIVER)
+    constexpr bool rng_available = true;
+#else
+    constexpr bool rng_available = false;
+#endif
     return {.supported = true,
             .blocking = true,
             .non_blocking = false,
@@ -3081,7 +3619,7 @@ template <> struct backend_traits<zephyr_tag> final
             .max_frequency_hz = 0U,
             .hardware_crc32 = false,
             .programmable_polynomial = false,
-            .random_number_generator = true,
+            .random_number_generator = rng_available,
             .seed_configurable = false,
             .output_xor_configurable = false,
             .checksum_width_bits = 32U};

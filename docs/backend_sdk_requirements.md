@@ -151,7 +151,35 @@ leaves it running with the previous prescaler/reload.
 STM32 timer configs use `binding::base_address`; up/down/center-aligned counting is
 applied where the family supports it. Only the internal clock source is implemented;
 external and core-cycle sources are rejected at compile time. Timer DMA is not
-implemented or advertised. `examples/stm32_can_communication.cpp` and
+implemented or advertised.
+
+STM32 HAL and LL share one register-level capture/compare engine for channels 1-4.
+A channel enables either input capture or one-shot compare, not both, and compare
+requires up-counting. An optional `timer_capture_edge capture_edge` member selects
+rising (default), falling or both edges, and an optional `compare_ticks` member arms
+the first compare. `set_compare(ticks)` rejects ticks above ARR and returns `timeout`
+unless ticks are strictly ahead of the counter by at most half a wrap. A compare is
+disarmed before its handler runs, so the handler may re-arm it, and `set_period()`
+cancels armed compares. A channel whose CCxE bit is already set, for example by PWM,
+reports `busy`. The board enables the TIMx NVIC line and calls
+`timer<...>::handle_interrupt()` from the vector; flags of channels the engine does
+not own are left alone. `HAL_TIM_Base_Stop` leaves the counter running while any
+CCxE bit is set. With a full 32-bit period the auto-reload is `0xFFFF'FFFE`, so derive
+the wrap from `period()`.
+
+STM32 GPIO `disable_interrupt()` masks the EXTI line and clears its triggers only while
+the pin's port still owns the line, reapplies the pin configuration, discards a latched
+pending flag once the line is masked and then calls an optional
+`binding::disable_interrupt()`. The shared NVIC vector stays enabled unless the binding
+disables it. The LL backend delegates GPIO interrupts to the HAL backend, so it needs
+`MICROHAL_ENABLE_STM32_HAL`. `tests/stm32_hal_gpio_exti_test.cpp` covers an owned line,
+a line another port has since claimed and the binding status.
+
+STM32 LL `read_random()` needs a `crc_config` with `enable_rng`, whose `initialize()`
+enables the RNG; the board enables its bus and kernel clocks (HSI48 on U5) first. It
+polls `DRDY` at most `rng_ready_poll_limit` times, checking the clock and seed error
+flags before every poll and the seed error again after the read. It returns raw TRNG
+output; seed a DRBG from it. The HAL backend returns `unsupported`. `examples/stm32_can_communication.cpp` and
 `examples/stm32_pwm_motor_control.cpp` show the binding pattern for an STM32F407.
 
 STM32 vendor-validation auto-setup enables serial callback registration in its
@@ -448,6 +476,8 @@ Current operation limits:
   `capture_disconnect(channel)` to allocate/release a real edge-to-CAPTURE route and arrange
   edge notification; CAPTURE alone does not generate a compare interrupt. Optional
   `Channel::compare_ticks` selects a compare point; otherwise callbacks occur at the period.
+  `set_compare` switches the channel to one-shot compare until it is disabled; its ticks may
+  not exceed the period, and `set_period` cancels a pending one-shot compare.
   `disable_capture_compare` releases that channel's resources.
 - PWM supports four independently owned outputs per peripheral, sharing one period.
   Duty updates modify looping EasyDMA values without stopping neighboring outputs.

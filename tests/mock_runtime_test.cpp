@@ -347,6 +347,15 @@ void test_gpio_round_trip() noexcept
 
   const auto log = recorder::log();
   check(log[0].argument == 5U, "gpio calls carry the configured pin index");
+
+  check_status(microhal::gpio::pin<backend, led_pin>::write(false), status::ok, "gpio checked write succeeds");
+  check(!microhal::gpio::pin<backend, led_pin>::read(), "gpio checked write drives the requested level");
+
+  recorder::reset();
+  recorder::fail_after_calls(0U);
+  check_status(microhal::gpio::pin<backend, led_pin>::disable_interrupt(), status::error,
+               "gpio disable_interrupt propagates backend failure");
+  check(recorder::log()[0].op == operation::disable_interrupt, "gpio disable_interrupt forwards to the backend");
 }
 
 void test_flash_forwards_address() noexcept
@@ -610,13 +619,34 @@ void test_timer_controls_and_capture() noexcept
   static_cast<void>(timer::counter());
   check_status(timer::reset_counter(), status::ok, "timer counter resets");
   check(timer::counter() == 0U, "timer counter reset takes effect");
+  const auto checked_count = timer::read_counter();
+  check(checked_count.has_value() && checked_count.value() == 1U, "timer checked counter read returns ticks");
   const auto captured = timer::capture_value<host_timer_channel>();
   check(captured.has_value() && captured.value() == 0x1234U, "timer returns captured channel value");
   check_status(timer::set_period(0U), status::invalid_argument, "timer rejects zero period");
   using non_capture_channel = microhal::timers::channel_config<1U>;
   check_status(timer::capture_value<non_capture_channel>().error(), status::invalid_argument,
                "timer rejects capture reads on channels not configured for capture");
+
+  using compare_channel = microhal::timers::channel_config<2U, false, true>;
+  const std::size_t calls_before_compare = recorder::call_count;
+  check_status(timer::set_compare<compare_channel>(0x00C0'FFEEU), status::ok, "timer arms a compare channel");
+  check(recorder::call_count == calls_before_compare + 1U &&
+            recorder::calls[calls_before_compare].op == operation::set_compare &&
+            recorder::calls[calls_before_compare].argument == 0x00C0'FFEEU && recorder::timer_compare == 0x00C0'FFEEU,
+        "timer set_compare forwards the absolute compare ticks");
+  check_status(timer::set_compare<host_timer_channel>(5U), status::invalid_argument,
+               "timer rejects set_compare on channels not configured for compare");
+  using out_of_range_channel = microhal::timers::channel_config<5U, false, true>;
+  check_status(timer::set_compare<out_of_range_channel>(5U), status::invalid_argument,
+               "timer rejects set_compare beyond the advertised channel count");
+  check(recorder::call_count == calls_before_compare + 1U, "rejected set_compare calls never reach the backend");
   check_status(timer::stop(), status::ok, "timer stops");
+
+  recorder::reset();
+  recorder::fail_after_calls(0U);
+  check_status(timer::read_counter().error(), status::error, "timer checked counter read reports backend failure");
+  check(recorder::log()[0].op == operation::read, "timer checked counter read forwards to the backend");
 }
 
 void test_adc_and_dac_helpers() noexcept

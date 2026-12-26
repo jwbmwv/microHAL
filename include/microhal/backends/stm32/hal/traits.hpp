@@ -97,6 +97,9 @@
 
 #include "microhal/backends/stm32/adc_registers.hpp"
 #include "microhal/backends/stm32/pwm_timing.hpp"
+#if defined(TIM_CCER_CC1E)
+#include "microhal/backends/stm32/timer_cc_engine.hpp"
+#endif
 #include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/core/traits.hpp"
 
@@ -1499,6 +1502,57 @@ struct gpio_api final
     (void)Handler;
 #endif
   }
+
+  /// @brief Disables the pin interrupt enabled by @ref enable_interrupt.
+  /// @return @ref status::ok after the pin's EXTI line is released, or the status returned by an optional
+  ///         `binding::disable_interrupt()`; @ref status::unsupported when the device has no GPIO or EXTI block.
+  /// @note `HAL_GPIO_DeInit()` masks the line, clears its edge triggers and releases its port selection only when this
+  ///       port still owns the line, so a pin on another port that later claimed the same line number keeps working.
+  ///       The pin is then reprogrammed from `PinConfig`. A latched pending flag is discarded once the line is masked.
+  ///       The NVIC line stays enabled unless the binding disables it, because several EXTI lines can share a vector.
+  template <typename PinConfig> static status disable_interrupt() noexcept
+  {
+#if defined(GPIOA) && defined(EXTI)
+    constexpr std::uint32_t line = 1UL << gpio_pin_index<PinConfig>();
+    HAL_GPIO_DeInit(gpio_port<gpio_port_index<PinConfig>()>(), line);
+    configure<PinConfig>();
+    if ((exti_interrupt_mask() & line) == 0U)
+    {
+#if defined(DUAL_CORE) && defined(CORE_CM4) && defined(EXTI_D2)
+      __HAL_GPIO_EXTID2_CLEAR_IT(line);
+#else
+      __HAL_GPIO_EXTI_CLEAR_IT(line);
+#endif
+    }
+
+    if constexpr (requires { typename PinConfig::binding; } && requires { PinConfig::binding::disable_interrupt(); })
+    {
+      return microhal::detail::as_status([] { return PinConfig::binding::disable_interrupt(); });
+    }
+    else
+    {
+      return status::ok;
+    }
+#else
+    (void)sizeof(PinConfig);
+    return status::unsupported;
+#endif
+  }
+
+private:
+#if defined(GPIOA) && defined(EXTI)
+  /// @brief Returns this core's EXTI interrupt mask for lines 0..31.
+  static std::uint32_t exti_interrupt_mask() noexcept
+  {
+#if defined(DUAL_CORE) && defined(CORE_CM4) && defined(EXTI_D2)
+    return EXTI_D2->IMR1;
+#elif defined(EXTI_IMR1_IM0)
+    return EXTI->IMR1;
+#else
+    return EXTI->IMR;
+#endif
+  }
+#endif
 };
 
 struct i2c_api final
@@ -2947,6 +3001,7 @@ struct timer_api final
     {
       return status::invalid_argument;
     }
+    timer_cc::cancel_compares<Config>(handle<Config>().Instance);
     __HAL_TIM_SET_AUTORELOAD(&handle<Config>(), period - 1U);
     return status::ok;
 #else
@@ -2963,6 +3018,23 @@ struct timer_api final
     return __HAL_TIM_GET_COUNTER(&handle_storage);
 #else
     return 0U;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::read_counter
+  /// @return Counter ticks; @ref status::error before initialize() has bound the timer instance.
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    auto& handle_storage = handle<Config>();
+    if (handle_storage.Instance == nullptr)
+    {
+      return status::error;
+    }
+    return static_cast<std::uint32_t>(__HAL_TIM_GET_COUNTER(&handle_storage));
+#else
+    (void)sizeof(Config);
+    return status::unsupported;
 #endif
   }
 
@@ -2988,9 +3060,15 @@ struct timer_api final
   }
 
   /// @copybrief microhal::timers::timer::capture_value
+  /// @return The ticks latched by the most recent capture event (zero before the first) while the channel is enabled
+  ///         through enable_capture_compare(); otherwise the raw CCRx value.
   template <typename Config, typename ChannelConfig> static result<std::uint32_t> capture_value() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
+    if (std::uint32_t latched{}; timer_cc::latched_capture<Config, ChannelConfig::channel_index>(latched))
+    {
+      return latched;
+    }
     if constexpr (ChannelConfig::channel_index == 1U)
     {
       return HAL_TIM_ReadCapturedValue(&handle<Config>(), TIM_CHANNEL_1);
@@ -3014,6 +3092,61 @@ struct timer_api final
 #else
     (void)sizeof(Config);
     (void)sizeof(ChannelConfig);
+    return status::unsupported;
+#endif
+  }
+
+  /// @brief Enables input capture or one-shot compare on TIMx channel `ChannelConfig::channel_index`.
+  /// @return @ref status::error before initialize(); see @ref timer_cc::enable for the remaining statuses.
+  /// @note Capture uses TIx directly, rising edge unless the channel declares `capture_edge`; board MSP code routes
+  ///       the pin. Compare uses frozen output mode, drives no pin and requires up-counting. Enable the TIMx IRQ in
+  ///       the NVIC (CubeMX MSP) and call handle_interrupt() from its vector.
+  template <typename Config, typename ChannelConfig, auto Handler> static status enable_capture_compare() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::enable<Config, ChannelConfig, Handler>(handle<Config>().Instance);
+#else
+    (void)sizeof(Config);
+    (void)sizeof(ChannelConfig);
+    (void)Handler;
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::set_compare
+  template <typename Config, typename ChannelConfig> static status set_compare(const std::uint32_t ticks) noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::set_compare<Config, ChannelConfig>(handle<Config>().Instance, ticks);
+#else
+    (void)sizeof(Config);
+    (void)sizeof(ChannelConfig);
+    (void)ticks;
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::disable_capture_compare
+  template <typename Config, typename ChannelConfig> static status disable_capture_compare() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::disable<Config, ChannelConfig>(handle<Config>().Instance);
+#else
+    (void)sizeof(Config);
+    (void)sizeof(ChannelConfig);
+    return status::unsupported;
+#endif
+  }
+
+  /// @copybrief microhal::timers::timer::handle_interrupt
+  /// @return @ref status::error before initialize(); otherwise @ref status::ok. Only channels enabled through
+  ///         enable_capture_compare() are serviced; other TIMx flags are left for the application.
+  template <typename Config> static status handle_interrupt() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_TIM
+    return timer_cc::handle_interrupt<Config>(handle<Config>().Instance);
+#else
+    (void)sizeof(Config);
     return status::unsupported;
 #endif
   }

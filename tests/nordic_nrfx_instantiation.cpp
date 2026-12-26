@@ -168,9 +168,12 @@ void instantiate(std::span<std::uint8_t> bytes)
   (void)timer_api::stop<config>();
   (void)timer_api::reset_counter<config>();
   (void)timer_api::counter<config>();
+  (void)timer_api::read_counter<config>();
   (void)timer_api::period<config>();
   (void)timer_api::set_period<config>(100U);
   (void)timer_api::enable_capture_compare<config, timers::channel_config<1U, false, true>, callback>();
+  (void)timer_api::set_compare<config, timers::channel_config<1U, false, true>>(50U);
+  (void)timer_api::disable_capture_compare<config, timers::channel_config<1U, false, true>>();
   (void)adc_api::initialize<config>();
   (void)adc_api::read_blocking<config>(0U);
   (void)adc_api::start_async<config, callback>(0U);

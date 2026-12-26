@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test-only Kconfig for the microHAL ztest application.
+
+config MICROHAL_TEST_FAKE_COUNTER_CAPTURE
+	bool "Fake counter driver implements the counter capture API"
+	depends on COUNTER
+	select COUNTER_SUPPORTS_CAPTURE
+	help
+	  The fake counter in src/main.cpp implements capture_configure,
+	  enable_capture and disable_capture. Enable this together with
+	  CONFIG_COUNTER_CAPTURE to run the timer capture tests on boards
+	  whose real counter drivers do not support capture.
+
+source "Kconfig.zephyr"

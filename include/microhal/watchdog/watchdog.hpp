@@ -41,10 +41,11 @@ struct timer final
   static constexpr bool has_window{backend_traits<Backend>::watchdog_capability().window};
 
   /**
-   * @brief Initializes and, on STM32 IWDG, starts the configured watchdog.
+   * @brief Initializes and, on STM32 IWDG and Zephyr, starts the configured watchdog.
    * @return Backend initialization status.
    * @note STM32 timeout accuracy follows the LSI tolerance. Supply `Config::binding::lsi_hz` for a board-specific
-   *       nominal clock; otherwise the backend assumes 32 kHz.
+   *       nominal clock; otherwise the backend assumes 32 kHz. Zephyr installs the timeout once and passes optional
+   *       `Config::binding::setup_options` (for example `WDT_OPT_PAUSE_HALTED_BY_DBG`) to `wdt_setup()`.
    */
   [[nodiscard]] static inline status initialize() noexcept
   {
@@ -54,7 +55,8 @@ struct timer final
   /**
    * @brief Starts the configured watchdog with its compile-time timeout.
    * @return Backend start status.
-   * @note Expiration and reset behavior follow the selected watchdog hardware and backend capability.
+   * @note Expiration and reset behavior follow the selected watchdog hardware and backend capability. On Zephyr,
+   *       starting a watchdog that @ref initialize already started returns @ref status::ok without reinstalling it.
    */
   [[nodiscard]] static inline status start() noexcept
   {

@@ -409,6 +409,7 @@ struct timer_state
   std::array<std::uint32_t, 6U> compare_ticks{};
   std::uint8_t captures{};
   std::uint8_t periodic{};
+  std::uint8_t one_shot{};
 };
 inline std::array<timer_state, std::size(timer_instances)> timer_states{};
 /// @brief Returns the number of capture/compare channels for a timer instance.
@@ -428,9 +429,12 @@ inline void timer_handler(const nrf_timer_event_t event, void* context) noexcept
 {
   auto& state = *static_cast<timer_state*>(context);
   const auto channel = (static_cast<std::uint32_t>(event) - NRF_TIMER_EVENT_COMPARE0) / 4U;
-  if (channel > 0U && channel <= state.callbacks.size() && (state.captures & (1U << (channel - 1U))) == 0U &&
-      state.callbacks[channel - 1U] != nullptr)
-    state.callbacks[channel - 1U]();
+  if (channel == 0U || channel > state.callbacks.size() || (state.captures & (1U << (channel - 1U))) != 0U)
+    return;
+  if ((state.one_shot & (1U << (channel - 1U))) != 0U)
+    nrfx_timer_compare_int_disable(&timer_instances[static_cast<std::size_t>(&state - timer_states.data())], channel);
+  if (const auto callback = state.callbacks[channel - 1U]; callback != nullptr)
+    callback();
 }
 #endif
 
@@ -1274,18 +1278,21 @@ struct timer_api final
     const bool running = nrfx_timer_is_enabled(&instance);
     auto& state = detail::timer_states[Config::instance_index];
     for (std::size_t channel = 0U; channel < state.callbacks.size(); ++channel)
-      if (state.callbacks[channel] != nullptr && (state.captures & (1U << channel)) == 0U &&
-          (state.periodic & (1U << channel)) == 0U && state.compare_ticks[channel] > ticks)
+      if (state.callbacks[channel] != nullptr &&
+          ((state.captures | state.periodic | state.one_shot) & (1U << channel)) == 0U &&
+          state.compare_ticks[channel] > ticks)
         return status::invalid_argument;
     if (running)
       nrfx_timer_pause(&instance);
     nrfx_timer_clear(&instance);
     nrfx_timer_extended_compare(&instance, NRF_TIMER_CC_CHANNEL0, ticks, NRF_TIMER_SHORT_COMPARE0_CLEAR_MASK, false);
     state.period = ticks;
+    // Clearing the counter invalidates absolute one-shot deadlines, so they are cancelled.
     for (std::size_t channel = 0U; channel < state.callbacks.size(); ++channel)
       if (state.callbacks[channel] != nullptr && (state.captures & (1U << channel)) == 0U)
         nrfx_timer_compare(&instance, static_cast<nrf_timer_cc_channel_t>(channel + 1U),
-                           (state.periodic & (1U << channel)) != 0U ? ticks : state.compare_ticks[channel], true);
+                           (state.periodic & (1U << channel)) != 0U ? ticks : state.compare_ticks[channel],
+                           (state.one_shot & (1U << channel)) == 0U);
     if (running)
       nrfx_timer_resume(&instance);
     return status::ok;
@@ -1318,6 +1325,20 @@ struct timer_api final
           static_cast<nrf_timer_cc_channel_t>(detail::timer_cc_count(Config::instance_index) - 1U));
 #endif
     return 0U;
+  }
+  /// @copybrief microhal::timers::timer::read_counter
+  /// @return Counter ticks; @ref status::error when the instance is out of range or not initialized.
+  template <typename Config> static result<std::uint32_t> read_counter() noexcept
+  {
+#if MICROHAL_NORDIC_HAS_TIMER
+    if ((Config::instance_index >= std::size(detail::timer_instances)) ||
+        !nrfx_timer_init_check(&detail::timer_instances[Config::instance_index]))
+      return status::error;
+    return counter<Config>();
+#else
+    (void)sizeof(Config);
+    return status::unsupported;
+#endif
   }
   /// @brief Enables the configured timer capture/compare channel.
   template <typename Config, typename Channel, auto Handler> static status enable_capture_compare() noexcept
@@ -1385,6 +1406,39 @@ struct timer_api final
 #endif
     return status::unsupported;
   }
+  /// @copybrief microhal::timers::timer::set_compare
+  /// @details Switches the compare channel to one-shot mode until it is disabled. The counter wraps at the period,
+  ///          so @p ticks may not exceed it; set_period() cancels a pending one-shot compare.
+  template <typename Config, typename Channel> static status set_compare(const std::uint32_t ticks) noexcept
+  {
+#if MICROHAL_NORDIC_HAS_TIMER
+    if (Config::instance_index >= std::size(detail::timer_instances) || Channel::channel_index < 1U ||
+        Channel::channel_index > detail::timer_cc_count(Config::instance_index) - 2U)
+      return status::invalid_argument;
+    auto& instance = detail::timer_instances[Config::instance_index];
+    if (!nrfx_timer_init_check(&instance))
+      return status::unsupported;
+    auto& state = detail::timer_states[Config::instance_index];
+    constexpr auto slot = Channel::channel_index - 1U;
+    constexpr auto channel = static_cast<nrf_timer_cc_channel_t>(Channel::channel_index);
+    if (state.callbacks[slot] == nullptr || (state.captures & (1U << slot)) != 0U || ticks > state.period)
+      return status::invalid_argument;
+    nrfx_timer_compare(&instance, channel, ticks, false);
+    state.periodic &= ~(1U << slot);
+    state.one_shot |= 1U << slot;
+    // Clear stale events before sampling: a match after this point stays latched until the interrupt is enabled.
+    nrf_timer_event_clear(instance.p_reg, nrf_timer_compare_event_get(Channel::channel_index));
+    const std::uint64_t wrap = state.period;
+    const std::uint64_t ahead = (static_cast<std::uint64_t>(ticks) + wrap - counter<Config>()) % wrap;
+    if (ahead == 0U || ahead > wrap / 2U)
+      return status::timeout;
+    nrf_timer_int_enable(instance.p_reg, nrf_timer_compare_int_get(Channel::channel_index));
+    return status::ok;
+#else
+    (void)ticks;
+    return status::unsupported;
+#endif
+  }
   /// @brief Disables the configured timer capture/compare channel.
   template <typename Config, typename Channel> static status disable_capture_compare() noexcept
   {
@@ -1403,6 +1457,7 @@ struct timer_api final
     nrfx_timer_compare_int_disable(&detail::timer_instances[Config::instance_index], Channel::channel_index);
     state.captures &= ~(1U << (Channel::channel_index - 1U));
     state.periodic &= ~(1U << (Channel::channel_index - 1U));
+    state.one_shot &= ~(1U << (Channel::channel_index - 1U));
     state.callbacks[Channel::channel_index - 1U] = nullptr;
     return status::ok;
 #else
