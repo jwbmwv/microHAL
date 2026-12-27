@@ -32,6 +32,16 @@ struct rc_w0_register
   }
 };
 
+struct ccer_register
+{
+  volatile std::uint32_t value;
+  ccer_register& operator=(std::uint32_t written);
+  operator std::uint32_t() const
+  {
+    return value;
+  }
+};
+
 // Reading TIMx_CCRx clears CCxIF when the channel is configured as an input.
 template <unsigned ChannelIndex> struct ccr_register
 {
@@ -52,7 +62,9 @@ struct TIM_TypeDef
 {
   volatile std::uint32_t CR1, CR2, SMCR, DIER;
   rc_w0_register SR;
-  volatile std::uint32_t EGR, CCMR1, CCMR2, CCER, CNT, PSC, ARR, RCR;
+  volatile std::uint32_t EGR, CCMR1, CCMR2;
+  ccer_register CCER;
+  volatile std::uint32_t CNT, PSC, ARR, RCR;
   ccr_register<0U> CCR1;
   ccr_register<1U> CCR2;
   ccr_register<2U> CCR3;
@@ -98,6 +110,8 @@ static_assert(std::is_standard_layout_v<TIM_TypeDef> && sizeof(TIM_TypeDef) == 1
 
 namespace fake
 {
+inline bool edge_on_enable{};
+
 // Hardware model: 16-bit timers drop the upper half of ARR and CCRx writes.
 inline std::uint32_t width_mask(const TIM_TypeDef* tim)
 {
@@ -163,6 +177,17 @@ inline void advance_to(TIM_TypeDef* tim, const std::uint32_t ticks)
   }
 }
 } // namespace fake
+
+ccer_register& ccer_register::operator=(const std::uint32_t written)
+{
+  value = written;
+  if (fake::edge_on_enable && this == &TIM2->CCER && (written & TIM_CCER_CC1E) != 0U)
+  {
+    fake::edge_on_enable = false;
+    fake::capture(TIM2, 1U, 1'234U);
+  }
+  return *this;
+}
 
 // ---- LL TIM (semantics of the real inline register accessors) ----
 enum ErrorStatus
@@ -672,6 +697,34 @@ template <typename Backend> void rearm_pending_channel()
   expect(tim::template disable_capture_compare<compare_ch2>() == status::ok, "CH2 freed");
 }
 
+template <typename Backend> void shared_compare_ownership()
+{
+  using owner = timer<Backend, cc_tim2>;
+  using other_config =
+      microhal::timers::timer_config<2U, 1'000'000U, microhal::timer_counter_mode::up,
+                                     microhal::timer_clock_source::internal, false, true, 1U, 1'000U, tim2_binding>;
+  using other = timer<Backend, other_config>;
+  reset_registers();
+  events = 0;
+  expect(owner::initialize() == status::ok && other::initialize() == status::ok, "two bindings for TIM2");
+  expect(owner::template enable_capture_compare<compare_ch2, &count_event>() == status::ok, "CH2 claimed");
+  expect(owner::template set_compare<compare_ch2>(100U) == status::ok, "owner arms CH2");
+  expect(other::template enable_capture_compare<compare_ch2, &count_event>() == status::busy,
+         "another configuration cannot claim the same compare");
+  expect(other::template set_compare<compare_ch2>(200U) == status::invalid_argument, "non-owner cannot re-arm CH2");
+  expect(other::template disable_capture_compare<compare_ch2>() == status::ok, "non-owner disable is a no-op");
+  fake::advance_to(TIM2, 100U);
+  expect(owner::handle_interrupt() == status::ok && events == 1, "original alarm remains intact");
+  expect(owner::template set_compare<compare_ch2>(200U) == status::ok, "owner re-arms CH2");
+  expect(other::set_period(500U) == status::ok && TIM2->ARR == 499U, "alias changes the counter period");
+  fake::advance_to(TIM2, 200U);
+  expect(owner::handle_interrupt() == status::ok && events == 1, "period change cancels all TIM2 compares");
+  expect(owner::template set_compare<compare_ch2>(300U) == status::ok, "period change preserves the claim");
+  expect(owner::template disable_capture_compare<compare_ch2>() == status::ok, "owner releases CH2");
+  expect(other::template enable_capture_compare<compare_ch2, &count_event>() == status::ok, "CH2 can be reclaimed");
+  expect(other::template disable_capture_compare<compare_ch2>() == status::ok, "CH2 released");
+}
+
 template <typename Backend> void input_capture(const char* backend)
 {
   using tim = timer<Backend, cc_tim2>;
@@ -683,14 +736,14 @@ template <typename Backend> void input_capture(const char* backend)
   expect(tim::initialize() == status::ok, "TIM2 initialized");
   TIM2->CCER = TIM_CCER_CC1P | TIM_CCER_CC1NP;
   TIM2->CCMR1 = 0x7878U;
+  fake::edge_on_enable = true;
   expect(tim::template enable_capture_compare<capture_ch1, &count_event>() == status::ok, "capture enabled");
   expect(TIM2->CCMR1 == 0x7801U, "CC1S selects TI1 with no filter or prescaler");
   expect(TIM2->CCER == TIM_CCER_CC1E, "rising edge, capture enabled");
   expect((TIM2->DIER & TIM_DIER_CC1IE) != 0U, "CC1IE set");
   expect(tim::template capture_value<capture_ch1>().value_or(1U) == 0U, "no capture latched yet");
 
-  fake::capture(TIM2, 1U, 1'234U);
-  expect(tim::handle_interrupt() == status::ok && events == 1, "capture delivered");
+  expect(tim::handle_interrupt() == status::ok && events == 1, "edge at the instant CC1E is set is delivered");
   expect(tim::template capture_value<capture_ch1>().value_or(0U) == 1'234U, "capture latched");
   expect((TIM2->SR & TIM_SR_CC1IF) == 0U, "reading CCR1 cleared CC1IF");
   fake::capture(TIM2, 1U, 1'500U);
@@ -776,6 +829,7 @@ template <typename Backend> void run(const char* backend)
   advanced_timer_outputs_and_shared_counter<Backend>(backend);
   one_shot_compare<Backend>(backend);
   rearm_pending_channel<Backend>();
+  shared_compare_ownership<Backend>();
   input_capture<Backend>(backend);
   capture_compare_rejections<Backend>(backend);
 }

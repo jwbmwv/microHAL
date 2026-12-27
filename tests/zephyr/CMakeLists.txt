@@ -9,7 +9,8 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(microhal_zephyr_tests LANGUAGES CXX)
 
 target_sources(app PRIVATE
-  src/main.cpp)
+  src/main.cpp
+  src/watchdog_peer.cpp)
 
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 

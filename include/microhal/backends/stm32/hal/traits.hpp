@@ -3085,7 +3085,8 @@ struct timer_api final
     {
       return status::invalid_argument;
     }
-    timer_cc::cancel_compares<Config>(handle<Config>().Instance);
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    timer_cc::cancel_compares<peripheral_base_address<Config>()>(handle<Config>().Instance);
     __HAL_TIM_SET_AUTORELOAD(&handle<Config>(), period - 1U);
     return status::ok;
 #else
@@ -3188,7 +3189,8 @@ struct timer_api final
   template <typename Config, typename ChannelConfig, auto Handler> static status enable_capture_compare() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
-    return timer_cc::enable<Config, ChannelConfig, Handler>(handle<Config>().Instance);
+    return timer_cc::enable<peripheral_base_address<Config>(), Config, ChannelConfig, Handler>(
+        handle<Config>().Instance);
 #else
     (void)sizeof(Config);
     (void)sizeof(ChannelConfig);
@@ -3214,7 +3216,7 @@ struct timer_api final
   template <typename Config, typename ChannelConfig> static status disable_capture_compare() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
-    return timer_cc::disable<Config, ChannelConfig>(handle<Config>().Instance);
+    return timer_cc::disable<peripheral_base_address<Config>(), Config, ChannelConfig>(handle<Config>().Instance);
 #else
     (void)sizeof(Config);
     (void)sizeof(ChannelConfig);

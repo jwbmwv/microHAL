@@ -31,6 +31,7 @@
 #include "microhal/timers/timer.hpp"
 #include "microhal/uart/uart.hpp"
 #include "microhal/watchdog/watchdog.hpp"
+#include "watchdog_fixture.hpp"
 
 namespace board = microhal::examples::zephyr_board;
 
@@ -155,6 +156,9 @@ ZTEST(microhal_zephyr, test_gpio_interrupt_reaches_handler)
   zassert_equal(edge_input::configure(), microhal::status::ok);
   zassert_ok(gpio_emul_input_set(port, pin, 0));
   zassert_equal(edge_input::enable_interrupt<on_rising_edge>(), microhal::status::ok);
+  using other = microhal::gpio::pin<zephyr_backend, test_pin_cfg<edge_input_binding, microhal::gpio_mode::input,
+                                                                 microhal::gpio_interrupt_trigger::falling>>;
+  zassert_equal(other::disable_interrupt(), microhal::status::ok, "unregistered alias must leave the pin alone");
   zassert_ok(gpio_emul_input_set(port, pin, 1));
   zassert_equal(rising_edges, 1, "a rising edge must reach the microHAL handler");
   zassert_ok(gpio_emul_input_set(port, pin, 0));
@@ -240,7 +244,7 @@ ZTEST(microhal_zephyr, test_gpio_reports_device_and_driver_errors)
   zassert_equal(absent::write(true), microhal::status::error);
   zassert_equal(absent::toggle(), microhal::status::error);
   zassert_equal(absent::enable_interrupt<on_rising_edge>(), microhal::status::error);
-  zassert_equal(absent::disable_interrupt(), microhal::status::error);
+  zassert_equal(absent::disable_interrupt(), microhal::status::ok, "no handler means no device access");
 
   zassert_equal(faulty::configure(), microhal::status::io_error, "driver configuration errors are mapped");
   zassert_equal(faulty::write(true), microhal::status::busy, "driver write errors are mapped");
@@ -438,6 +442,8 @@ struct fake_counter final
   int guard_result{0};
   int cancel_result{0};
   int cancels{0};
+  void (*during_arm)(){};
+  void (*during_cancel)(){};
   std::array<bool, fake_counter_slots> alarm_armed{};
   std::array<counter_alarm_cfg, fake_counter_slots> alarm{};
 #if defined(CONFIG_COUNTER_CAPTURE)
@@ -492,6 +498,8 @@ static int fake_counter_set_alarm(const struct device* dev, std::uint8_t channel
     return -ETIME;
   counter->alarm[channel] = *cfg;
   counter->alarm_armed[channel] = true;
+  if (counter->during_arm != nullptr)
+    counter->during_arm();
   return 0;
 }
 
@@ -500,6 +508,8 @@ static int fake_counter_cancel_alarm(const struct device* dev, std::uint8_t chan
   auto* counter = static_cast<fake_counter*>(dev->data);
   if (counter->cancel_result != 0)
     return counter->cancel_result;
+  if (counter->during_cancel != nullptr)
+    counter->during_cancel();
   counter->alarm_armed[channel] = false;
   ++counter->cancels;
   return 0;
@@ -767,6 +777,63 @@ ZTEST(microhal_zephyr_timer, test_compare_cancel_failure_retains_channel)
   fake_counter_state.cancel_result = 0;
   zassert_equal(slot_timer::disable_capture_compare<preset_compare_channel>(), status::ok);
   zassert_false(fake_counter_state.alarm_armed[2], "retry must reach the driver");
+}
+
+ZTEST(microhal_zephyr_timer, test_compare_never_cancels_an_external_alarm)
+{
+  using microhal::status;
+  constexpr std::uint8_t channel{compare_channel::channel_index - 1U};
+  fake_counter_state.alarm_armed[channel] = true;
+  zassert_equal((slot_timer::enable_capture_compare<compare_channel, on_compare>()), status::ok);
+  zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::ok);
+  zassert_true(fake_counter_state.alarm_armed[channel], "registration alone does not own the alarm");
+
+  zassert_equal((slot_timer::enable_capture_compare<compare_channel, on_compare>()), status::ok);
+  zassert_equal(slot_timer::set_compare<compare_channel>(100U), status::busy, "another user already has an alarm");
+  zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::ok);
+  zassert_true(fake_counter_state.alarm_armed[channel], "a failed arm does not confer ownership");
+
+  fake_counter_state.alarm_armed[channel] = false;
+  zassert_equal((slot_timer::enable_capture_compare<compare_channel, on_compare>()), status::ok);
+  fake_counter_state.during_arm = [] { fire_fake_alarm(channel); };
+  zassert_equal(slot_timer::set_compare<compare_channel>(100U), status::ok);
+  zassert_equal(compare_events, 1, "the one-shot can complete before the driver returns");
+  fake_counter_state.alarm_armed[channel] = true;
+  zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::ok);
+  zassert_true(fake_counter_state.alarm_armed[channel], "a completed one-shot no longer owns an alarm");
+  zassert_equal(fake_counter_state.cancels, 0);
+}
+
+ZTEST(microhal_zephyr_timer, test_compare_rearm_and_disable_do_not_overlap)
+{
+  using microhal::status;
+  constexpr std::uint8_t channel{compare_channel::channel_index - 1U};
+  zassert_equal((slot_timer::enable_capture_compare<compare_channel, on_compare>()), status::ok);
+  zassert_equal(slot_timer::set_compare<compare_channel>(100U), status::ok);
+  const auto replaced = fake_counter_state.alarm[channel];
+  zassert_equal(slot_timer::set_compare<compare_channel>(150U), status::ok);
+  replaced.callback(DEVICE_GET(fake_counter_dev), channel, replaced.ticks, replaced.user_data);
+  zassert_equal(compare_events, 0, "a stale callback cannot consume the new alarm");
+  compare_rearm_ticks = 200U;
+  fake_counter_state.during_arm = []
+  {
+    zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::busy,
+                  "disable cannot report success in the middle of rearming");
+  };
+  fire_fake_alarm(channel);
+  zassert_equal(compare_rearm_result, status::ok);
+  fake_counter_state.during_arm = nullptr;
+  const auto rearmed = fake_counter_state.alarm[channel];
+  fake_counter_state.during_cancel = []
+  {
+    fake_counter_state.during_cancel = nullptr;
+    zassert_equal(slot_timer::set_compare<compare_channel>(250U), status::busy,
+                  "a handler cannot re-arm while disable is cancelling");
+  };
+  zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::ok);
+  zassert_false(fake_counter_state.alarm_armed[channel], "retry cancels the replacement alarm");
+  rearmed.callback(DEVICE_GET(fake_counter_dev), channel, rearmed.ticks, rearmed.user_data);
+  zassert_equal(compare_events, 1, "a cancelled alarm cannot notify the handler");
 }
 
 ZTEST(microhal_zephyr_timer, test_compare_ticks_member_and_channel_validation)
@@ -1173,27 +1240,19 @@ static fake_watchdog flaky_wdt_state{};
 DEVICE_DEFINE(iwdg_like, "iwdg_like", nullptr, nullptr, &iwdg_like_state, nullptr, POST_KERNEL, 90, &fake_wdt_api);
 DEVICE_DEFINE(flaky_wdt, "flaky_wdt", nullptr, nullptr, &flaky_wdt_state, nullptr, POST_KERNEL, 90, &fake_wdt_api);
 
-struct iwdg_like_binding final
-{
-  static constexpr const struct device* device{DEVICE_GET(iwdg_like)};
-  static constexpr std::uint8_t setup_options{WDT_OPT_PAUSE_HALTED_BY_DBG};
-};
+const struct device* const iwdg_like_binding::device = DEVICE_GET(iwdg_like);
 
 struct flaky_wdt_binding final
 {
   static constexpr const struct device* device{DEVICE_GET(flaky_wdt)};
 };
 
-template <typename Binding>
-using test_watchdog =
-    microhal::watchdog::timer<zephyr_backend, microhal::watchdog::watchdog_config<0U, 1'000U, true, false, Binding>>;
-
 ZTEST(microhal_zephyr, test_watchdog_initialize_then_start_keeps_channel)
 {
   using watchdog = test_watchdog<iwdg_like_binding>;
   zassert_equal(watchdog::initialize(), microhal::status::ok);
   zassert_equal(watchdog::start(), microhal::status::ok, "start after initialize must not reinstall the timeout");
-  zassert_equal(watchdog::refresh(), microhal::status::ok);
+  zassert_equal(refresh_from_peer(), microhal::status::ok, "the installed watchdog is shared across translation units");
   zassert_equal(watchdog::feed(), microhal::status::ok);
   zassert_equal(iwdg_like_state.installs, 1);
   zassert_equal(iwdg_like_state.setups, 1);

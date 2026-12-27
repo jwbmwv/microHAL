@@ -2384,7 +2384,8 @@ struct timer_api final
     {
       return status::invalid_argument;
     }
-    timer_cc::cancel_compares<Config>(peripheral_instance<TIM_TypeDef, Config>());
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    timer_cc::cancel_compares<peripheral_base_address<Config>()>(peripheral_instance<TIM_TypeDef, Config>());
     LL_TIM_SetAutoReload(peripheral_instance<TIM_TypeDef, Config>(), period - 1U);
     return status::ok;
 #else
@@ -2488,7 +2489,8 @@ struct timer_api final
   template <typename Config, typename ChannelConfig, auto Handler> static status enable_capture_compare() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
-    return timer_cc::enable<Config, ChannelConfig, Handler>(peripheral_instance<TIM_TypeDef, Config>());
+    return timer_cc::enable<peripheral_base_address<Config>(), Config, ChannelConfig, Handler>(
+        peripheral_instance<TIM_TypeDef, Config>());
 #else
     (void)sizeof(Config);
     (void)sizeof(ChannelConfig);
@@ -2514,7 +2516,8 @@ struct timer_api final
   template <typename Config, typename ChannelConfig> static status disable_capture_compare() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
-    return timer_cc::disable<Config, ChannelConfig>(peripheral_instance<TIM_TypeDef, Config>());
+    return timer_cc::disable<peripheral_base_address<Config>(), Config, ChannelConfig>(
+        peripheral_instance<TIM_TypeDef, Config>());
 #else
     (void)sizeof(Config);
     (void)sizeof(ChannelConfig);
@@ -3624,8 +3627,7 @@ struct crc_api final
         if (LL_RNG_IsActiveFlag_DRDY(RNG))
         {
           const std::uint32_t value = LL_RNG_ReadRandData32(RNG);
-          // A seed error raised while the word was produced invalidates it.
-          if (LL_RNG_IsActiveFlag_SECS(RNG)) [[unlikely]]
+          if (LL_RNG_IsActiveFlag_CECS(RNG) || LL_RNG_IsActiveFlag_SECS(RNG)) [[unlikely]]
           {
             return status::io_error;
           }

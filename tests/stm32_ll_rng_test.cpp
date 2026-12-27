@@ -19,8 +19,7 @@ namespace fake
 // DRDY polls that report "not ready" before the data register fills; a negative value never fills it.
 inline int polls_until_ready{};
 inline int drdy_polls{};
-// Raises SECS while the word is being read, as a seed error detected during generation would.
-inline bool seed_error_on_read{};
+inline std::uint32_t error_on_read{};
 } // namespace fake
 
 inline std::uint32_t LL_RNG_IsActiveFlag_DRDY(const RNG_TypeDef* rng)
@@ -43,8 +42,7 @@ inline std::uint32_t LL_RNG_IsActiveFlag_SECS(const RNG_TypeDef* rng)
 inline std::uint32_t LL_RNG_ReadRandData32(RNG_TypeDef* rng)
 {
   rng->SR = rng->SR & ~RNG_SR_DRDY;
-  if (fake::seed_error_on_read)
-    rng->SR = rng->SR | RNG_SR_SECS;
+  rng->SR = rng->SR | fake::error_on_read;
   return rng->DR;
 }
 
@@ -70,7 +68,7 @@ void reset(const int polls_until_ready)
   rng_registers.DR = 0xC0FF'EE11U;
   fake::polls_until_ready = polls_until_ready;
   fake::drdy_polls = 0;
-  fake::seed_error_on_read = false;
+  fake::error_on_read = 0U;
 }
 } // namespace
 
@@ -91,7 +89,11 @@ int main()
   assert(rng::read_random<rng_on>().error() == status::io_error);
 
   reset(0);
-  fake::seed_error_on_read = true;
+  fake::error_on_read = RNG_SR_SECS;
+  assert(rng::read_random<rng_on>().error() == status::io_error);
+
+  reset(0);
+  fake::error_on_read = RNG_SR_CECS;
   assert(rng::read_random<rng_on>().error() == status::io_error);
 
   reset(-1);

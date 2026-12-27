@@ -3,8 +3,8 @@
  * @brief Register-level STM32 timer capture/compare engine shared by the HAL and LL backends.
  * @details Include after the CMSIS device header. The engine programs CCMRx, CCER, DIER, SR and CCRx directly rather
  *          than through `HAL_TIM_IC_Start_IT()`/`HAL_TIM_OC_Start_IT()`, which would also start the counter or drive
- *          an output pin. Channel state is keyed by the timer `Config`, so the backend that enables a channel and the
- *          vector that calls `handle_interrupt<Config>()` must name the same configuration.
+ *          an output pin. Compare claims are shared by timer base address. The vector that calls
+ *          `handle_interrupt<Config>()` must name the configuration that owns the callbacks.
  */
 #pragma once
 
@@ -38,6 +38,9 @@ struct irq_guard
 };
 
 using callback_t = void (*)() noexcept;
+
+// Unlike capture, compare leaves CCxE clear. Track those claims across HAL, LL and configuration aliases.
+template <std::uintptr_t Base> inline std::atomic<std::uint8_t> compare_claims{};
 
 /// @brief Capture/compare ownership, callbacks and latched captures for the four channels of one timer `Config`.
 template <typename Config> struct channel_state
@@ -198,19 +201,24 @@ status set_compare(Regs* tim, const std::uint32_t ticks) noexcept
 }
 
 /// @brief Clears a channel's ownership and callback, masks its interrupt and releases capture input.
-template <typename Config, std::uint8_t Channel, typename Regs> void release(Regs* tim) noexcept
+template <std::uintptr_t Base, typename Config, std::uint8_t Channel, typename Regs> void release(Regs* tim) noexcept
 {
   using state = channel_state<Config>;
   constexpr std::uint8_t bit = channel_bit<Channel>;
   const bool capturing = (state::capture_mask.load(std::memory_order_relaxed) & bit) != 0U;
   const bool comparing = (state::compare_mask.load(std::memory_order_relaxed) & bit) != 0U;
+  if ((tim == nullptr) || !(capturing || comparing))
+    return;
+  if (comparing)
+  {
+    const auto claims = compare_claims<Base>.load(std::memory_order_relaxed);
+    compare_claims<Base>.store(static_cast<std::uint8_t>(claims & ~bit), std::memory_order_relaxed);
+  }
   state::callbacks[Channel - 1U].store(nullptr, std::memory_order_relaxed);
   state::capture_mask.store(static_cast<std::uint8_t>(state::capture_mask.load(std::memory_order_relaxed) & ~bit),
                             std::memory_order_relaxed);
   state::compare_mask.store(static_cast<std::uint8_t>(state::compare_mask.load(std::memory_order_relaxed) & ~bit),
                             std::memory_order_relaxed);
-  if ((tim == nullptr) || !(capturing || comparing))
-    return;
   tim->DIER = tim->DIER & ~interrupt_enable<Channel>;
   if (capturing)
     tim->CCER = tim->CCER & ~(TIM_CCER_CC1E << ccer_shift<Channel>);
@@ -221,10 +229,11 @@ template <typename Config, std::uint8_t Channel, typename Regs> void release(Reg
 /// @param tim Timer registers, or `nullptr` before the backend has bound the instance.
 /// @return @ref status::invalid_argument for a channel outside 1..4 or absent on the instance;
 ///         @ref status::unsupported when the channel selects both or neither function, or compare on a timer that
-///         does not count up; @ref status::busy when the channel is already enabled here or another user such as PWM
-///         has set CCxE or CCxNE; @ref status::error before the timer is initialized; otherwise the result of
+///         does not count up; @ref status::busy when this timer channel is already claimed or another user such as
+///         PWM has set CCxE or CCxNE; @ref status::error before the timer is initialized; otherwise the result of
 ///         arming an optional `ChannelConfig::compare_ticks`.
-template <typename Config, typename ChannelConfig, auto Handler, typename Regs> status enable(Regs* tim) noexcept
+template <std::uintptr_t Base, typename Config, typename ChannelConfig, auto Handler, typename Regs>
+status enable(Regs* tim) noexcept
 {
   constexpr std::uint8_t channel = ChannelConfig::channel_index;
   if constexpr ((channel < 1U) || (channel > 4U))
@@ -255,9 +264,9 @@ template <typename Config, typename ChannelConfig, auto Handler, typename Regs> 
     constexpr std::uint32_t output_enables = ccer_enable | (ccer_complementary_enable << ccer_shift<channel>);
     {
       [[maybe_unused]] irq_guard guard{};
-      const std::uint8_t owned = static_cast<std::uint8_t>(state::capture_mask.load(std::memory_order_relaxed) |
-                                                           state::compare_mask.load(std::memory_order_relaxed));
-      if (((owned & bit) != 0U) || ((tim->CCER & output_enables) != 0U))
+      const auto claims = compare_claims<Base>.load(std::memory_order_relaxed);
+      const auto captures = state::capture_mask.load(std::memory_order_relaxed);
+      if ((((claims | captures) & bit) != 0U) || ((tim->CCER & output_enables) != 0U))
         return status::busy;
 
       tim->DIER = tim->DIER & ~interrupt_enable<channel>;
@@ -266,12 +275,11 @@ template <typename Config, typename ChannelConfig, auto Handler, typename Regs> 
       {
         // CCxS = 01 maps TIx to ICx with no input filter or prescaler.
         mode = (mode & ~ccmr_field_mask<channel>()) | (1UL << ccmr_shift<channel>);
-        tim->CCER = (tim->CCER & ~ccer_polarity_mask<channel>()) | ccer_polarity<ChannelConfig>() | ccer_enable;
         state::captured[channel - 1U].store(0U, std::memory_order_relaxed);
         state::callbacks[channel - 1U].store(&notify<Handler>, std::memory_order_relaxed);
-        state::capture_mask.store(static_cast<std::uint8_t>(state::capture_mask.load(std::memory_order_relaxed) | bit),
-                                  std::memory_order_relaxed);
+        state::capture_mask.store(static_cast<std::uint8_t>(captures | bit), std::memory_order_relaxed);
         tim->SR = ~(event_flag<channel> | overcapture_flag<channel>);
+        tim->CCER = (tim->CCER & ~ccer_polarity_mask<channel>()) | ccer_polarity<ChannelConfig>() | ccer_enable;
         tim->DIER = tim->DIER | interrupt_enable<channel>;
         return status::ok;
       }
@@ -283,6 +291,7 @@ template <typename Config, typename ChannelConfig, auto Handler, typename Regs> 
         state::callbacks[channel - 1U].store(&notify<Handler>, std::memory_order_relaxed);
         state::compare_mask.store(static_cast<std::uint8_t>(state::compare_mask.load(std::memory_order_relaxed) | bit),
                                   std::memory_order_relaxed);
+        compare_claims<Base>.store(static_cast<std::uint8_t>(claims | bit), std::memory_order_relaxed);
       }
     }
 
@@ -292,7 +301,7 @@ template <typename Config, typename ChannelConfig, auto Handler, typename Regs> 
       if (armed != status::ok)
       {
         [[maybe_unused]] irq_guard guard{};
-        release<Config, channel>(tim);
+        release<Base, Config, channel>(tim);
       }
       return armed;
     }
@@ -301,7 +310,8 @@ template <typename Config, typename ChannelConfig, auto Handler, typename Regs> 
 }
 
 /// @brief Disables capture or compare on a channel; succeeds when nothing is enabled.
-template <typename Config, typename ChannelConfig, typename Regs> status disable(Regs* tim) noexcept
+template <std::uintptr_t Base, typename Config, typename ChannelConfig, typename Regs>
+status disable(Regs* tim) noexcept
 {
   constexpr std::uint8_t channel = ChannelConfig::channel_index;
   if constexpr ((channel < 1U) || (channel > 4U))
@@ -312,17 +322,16 @@ template <typename Config, typename ChannelConfig, typename Regs> status disable
   else
   {
     [[maybe_unused]] irq_guard guard{};
-    release<Config, channel>(tim);
+    release<Base, Config, channel>(tim);
     return status::ok;
   }
 }
 
 /// @brief Cancels every armed compare without releasing the channels, so set_compare() can re-arm them.
-template <typename Config, typename Regs> void cancel_compares(Regs* tim) noexcept
+/// @pre The caller holds irq_guard across cancellation and the subsequent reload write.
+template <std::uintptr_t Base, typename Regs> void cancel_compares(Regs* tim) noexcept
 {
-  using state = channel_state<Config>;
-  [[maybe_unused]] irq_guard guard{};
-  const std::uint8_t compares = state::compare_mask.load(std::memory_order_relaxed);
+  const std::uint8_t compares = compare_claims<Base>.load(std::memory_order_relaxed);
   if ((tim == nullptr) || (compares == 0U))
     return;
   std::uint32_t enables = 0U;

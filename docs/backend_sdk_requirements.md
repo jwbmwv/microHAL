@@ -208,14 +208,18 @@ implemented or advertised.
 STM32 HAL and LL share one register-level capture/compare engine for channels 1-4.
 A channel enables either input capture or one-shot compare, not both, and compare
 requires up-counting. An optional `timer_capture_edge capture_edge` member selects
-rising (default), falling or both edges, and an optional `compare_ticks` member arms
+rising (default), falling or both edges. Capture clears stale flags before enabling
+the input so the first edge is retained. An optional `compare_ticks` member arms
 the first compare. `set_compare(ticks)` rejects ticks above ARR and returns `timeout`
 unless ticks are strictly ahead of the counter by at most half a wrap. A compare is
-disarmed before its handler runs, so the handler may re-arm it, and `set_period()`
-cancels armed compares. A channel with either CCxE or CCxNE set, for example by
-PWM, reports `busy`. The board enables the TIMx NVIC line and calls
-`timer<...>::handle_interrupt()` from the vector; flags of channels the engine does
-not own are left alone. `HAL_TIM_Base_Stop` leaves the counter running while any
+disarmed before its handler runs, so the handler may re-arm it. `set_period()`
+masks interrupts across cancellation of the timer's compares and the reload write.
+Compare claims are shared by timer base address and channel, and last until disable,
+even after a match or period change. A claimed channel or one with CCxE or CCxNE
+set, for example by PWM, reports `busy`. The board enables the TIMx NVIC line and
+calls `timer<...>::handle_interrupt()` with the owning configuration from the vector.
+The engine leaves flags of other channels alone.
+`HAL_TIM_Base_Stop` leaves the counter running while any
 CCxE bit is set. With a full 32-bit period the auto-reload is `0xFFFF'FFFE`, so derive
 the wrap from `period()`.
 
@@ -230,7 +234,7 @@ a line another port has since claimed and the binding status.
 STM32 LL `read_random()` needs a `crc_config` with `enable_rng`, whose `initialize()`
 enables the RNG; the board enables its bus and kernel clocks (HSI48 on U5) first. It
 polls `DRDY` at most `rng_ready_poll_limit` times, checking the clock and seed error
-flags before every poll and the seed error again after the read. It returns raw TRNG
+flags before every poll and again after the read. It returns raw TRNG
 output; seed a DRBG from it. The HAL backend returns `unsupported`. `examples/stm32_can_communication.cpp` and
 `examples/stm32_pwm_motor_control.cpp` show the binding pattern for an STM32F407.
 

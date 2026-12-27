@@ -31,7 +31,7 @@ caught during Zephyr builds.
 ## Zephyr operation contracts
 
 - **GPIO:** With `CONFIG_GPIO`, `configure()`, `write()`, `toggle()`,
-  `enable_interrupt()` and `disable_interrupt()` return `status::error` for a
+  `enable_interrupt()` and `disable_interrupt()` (when registered) return `status::error` for a
   null binding or a port that is not ready, and map driver errors (for example
   `-EIO` to `io_error`, `-EBUSY` to `busy`, `-ENOTSUP`/`-ENOSYS` to
   `unsupported`). `set()` and `clear()` discard that result; call `write(level)`
@@ -45,7 +45,8 @@ caught during Zephyr builds.
   `(const device*, gpio_callback*, gpio_port_pins_t)`, and runs in the
   driver's interrupt context. Enabling again replaces the handler.
   `disable_interrupt()` disables the trigger, then removes the callback; it
-  returns `ok` when nothing is registered. A `none` trigger returns
+  returns `ok` without accessing the device when this configuration has no
+  registered callback, even if another configuration uses the pin. A `none` trigger returns
   `invalid_argument`. On STM32 (Zephyr v4.5.0 `gpio_stm32`), a pin number
   already claimed on another port returns `busy` because EXTI lines are shared
   by pin number, and level triggers return `unsupported` except on STM32WB0.
@@ -58,15 +59,19 @@ caught during Zephyr builds.
   `error` until the watchdog has started. Set `binding::setup_options` (or
   `Config::setup_options`) to pass options such as
   `WDT_OPT_PAUSE_HALTED_BY_DBG`; the default is none, because some drivers
-  reject unsupported options. Use one configuration per watchdog device. The
+  reject unsupported options. Use one configuration per watchdog device; its
+  installed channel and started state are shared across translation units. The
   window minimum is `timeout_ms / 2` in window mode; IWDG ignores it.
 - **Counter:** With `CONFIG_COUNTER`, `timer::read_counter()` returns ticks
   or an error. The older `counter()` returns zero on failure. A current count
   is not an edge timestamp; use input capture for that.
 - **Compare:** `enable_capture_compare<Channel, Handler>()` on a compare
   channel registers `Handler` for the channel's counter alarm (counter channel
-  `channel_index - 1`). An optional `Channel::compare_ticks` member arms the
-  first event; otherwise `set_compare<Channel>(ticks)` arms each one. Each
+  `channel_index - 1`). Registration alone does not claim a driver alarm.
+  Only a pending alarm armed by this configuration is cancelled on replacement
+  or disable. If another user has an active alarm, arming returns `busy`.
+  An optional `Channel::compare_ticks` member arms the first event;
+  otherwise `set_compare<Channel>(ticks)` arms each one. Each
   alarm is one-shot at an absolute counter value, so re-arm it from the
   handler for a periodic slot clock. `set_compare` returns `timeout`, with no
   event delivered, when `ticks` is not strictly ahead of the counter by at
@@ -89,10 +94,12 @@ caught during Zephyr builds.
   returns `unsupported`. A second enable on the same timer configuration
   and channel index returns `busy`, even with a different channel type.
   Channels above the device's runtime channel count return `invalid_argument`.
-  `disable_capture_compare()` blocks re-arming during cancellation. If
-  cancellation, capture disable or capture rollback fails, the channel stays
-  owned and callbacks may still arrive. Keep the handler valid and retry
-  `disable_capture_compare()`.
+  If `set_compare()` and `disable_capture_compare()` overlap on the same
+  channel, the second operation returns `busy` without waiting. This also
+  applies to handler re-arming before an earlier driver call returns. Retry
+  outside the ISR. If cancellation, capture disable or capture rollback fails,
+  the channel stays owned and callbacks may still arrive. Keep the handler
+  valid and retry `disable_capture_compare()`.
 - **SPI:** Enable `CONFIG_SPI` and `CONFIG_SPI_ASYNC` for automatic-mode
   `transfer_async`. Bind `device` and a persistent `spi_config` (or `config`).
   The driver must support callbacks; otherwise submission returns `unsupported`.
@@ -177,7 +184,7 @@ present and dependable on the reference targets without extra external devices.
 
 | Platform | Runner | Peripherals exercised | Status |
 | --- | --- | --- | --- |
-| `native_sim/native/64` | Host executable | GPIO (including interrupts), UART, counter, SPI and I2S fixtures, RNG provider, watchdog fixture, plus a fake counter for compare and capture | Zephyr v4.5.0: 22/22 passed locally with the native scenario options. |
+| `native_sim/native/64` | Host executable | GPIO (including interrupts), UART, counter, SPI and I2S fixtures, RNG provider, watchdog fixture, plus a fake counter for compare and capture | Zephyr v4.5.0: 24/24 passed locally with the native scenario options. |
 | `nrf52840dk/nrf52840` | Board via `--device-testing` | GPIO, UART | Builds locally on NCS v3.4.1; not run on hardware. |
 | `stm32f4_disco` | Board via `--device-testing` | GPIO, UART | Built on Zephyr v3.7.0 and v4.5.0; not run on hardware. |
 | `frdm_k64f` | Board via `--device-testing` | GPIO, UART | Built on Zephyr v3.7.0 and v4.5.0; not run on hardware. |
@@ -215,8 +222,10 @@ The SPI fixture defers completion to exercise descriptor lifetime and errors.
 Two I2S fixtures share a real kernel slab to test ownership and recovery.
 GPIO interrupt tests drive edges through `gpio_emul` and check delivery,
 replacement and removal; fake GPIO devices check not-ready ports, driver errors
-and callback rollback. Fake watchdog devices model IWDG install-once behavior
-to check `initialize()` then `start()`, failure retries and setup options.
+and callback rollback. The fake counter checks alarm ownership, overlapping
+re-arm and disable calls, and delayed callbacks. Fake watchdog devices model
+IWDG install-once behavior to check `initialize()` then `start()`, `refresh()`
+from a second translation unit, failure retries and setup options.
 These tests do not measure physical SPI timing, audio synchronization, DMA
 behavior, entropy quality, EXTI routing or a real watchdog reset or debug
 freeze. I2C, CAN, flash, DMA, PWM and watchdog still need device-specific

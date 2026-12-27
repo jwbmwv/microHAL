@@ -263,12 +263,42 @@ template <typename Config> static auto rtc_epoch_ticks() noexcept -> std::uint32
 }
 
 /// @brief Capture/compare ownership shared by all descriptions of the same one-based channel on a timer.
-/// @details compare_callback is read by set_compare() from the compare ISR, so disable clears it before cancelling.
 template <typename Config, std::uint8_t ChannelIndex> struct timer_channel_state final
 {
   static inline std::atomic<std::uint32_t> captured_ticks{0U};
   static inline std::atomic<counter_alarm_callback_t> compare_callback{nullptr};
   static inline std::atomic<bool> capture_enabled{false};
+  static inline atomic_ptr_t pending_alarm{nullptr};
+  static inline std::uintptr_t generation{};
+
+  static bool enabled() noexcept
+  {
+    return capture_enabled.load() || compare_callback.load() != nullptr;
+  }
+
+  // Counter driver calls are not thread-safe. Never spin if an ISR preempts an update.
+  struct compare_guard final
+  {
+    static inline atomic_t active{ATOMIC_INIT(0)};
+    const bool acquired{atomic_cas(&active, 0, 1)};
+
+    ~compare_guard()
+    {
+      if (acquired)
+        atomic_clear(&active);
+    }
+  };
+
+  /// @brief Cancels only a pending microHAL alarm. The caller holds compare_guard.
+  static int cancel_alarm(const struct device* dev) noexcept
+  {
+    if (atomic_ptr_get(&pending_alarm) == nullptr)
+      return 0;
+    const int rc = counter_cancel_channel_alarm(dev, static_cast<std::uint8_t>(ChannelIndex - 1U));
+    if (rc == 0)
+      atomic_ptr_clear(&pending_alarm);
+    return rc;
+  }
 };
 
 /// @brief Forwards a timer capture/compare event to a status-taking or nullary microHAL handler.
@@ -289,10 +319,13 @@ template <auto Handler> void notify_timer_event() noexcept
   }
 }
 
-/// @brief Counter alarm callback used for one-shot compare events.
-template <auto Handler> void timer_compare_trampoline(const struct device*, std::uint8_t, std::uint32_t, void*) noexcept
+/// @brief Retires only this one-shot before the handler can re-arm the channel.
+template <typename Config, std::uint8_t ChannelIndex, auto Handler>
+void timer_compare_trampoline(const struct device*, std::uint8_t, std::uint32_t, void* alarm_id) noexcept
 {
-  notify_timer_event<Handler>();
+  using state = timer_channel_state<Config, ChannelIndex>;
+  if (alarm_id != nullptr && atomic_ptr_cas(&state::pending_alarm, alarm_id, nullptr))
+    notify_timer_event<Handler>();
 }
 
 #if defined(CONFIG_COUNTER_CAPTURE)
@@ -518,7 +551,7 @@ struct watchdog_state final
 };
 
 /// @brief Returns the watchdog state associated with the configuration.
-template <typename Config> static auto watchdog_state_for() noexcept -> watchdog_state&
+template <typename Config> inline auto watchdog_state_for() noexcept -> watchdog_state&
 {
   static watchdog_state state{};
   return state;
@@ -721,6 +754,10 @@ struct gpio_api final
   template <typename PinConfig> static status disable_interrupt() noexcept
   {
 #if defined(CONFIG_GPIO)
+    if (!gpio_interrupt_state<PinConfig>::registered)
+    {
+      return status::ok;
+    }
     const auto* spec = gpio_spec_from_config<PinConfig>();
     if ((spec == nullptr) || !device_is_ready(spec->port))
     {
@@ -1643,13 +1680,12 @@ struct timer_api final
     else
     {
       using state = timer_channel_state<Config, ChannelConfig::channel_index>;
-      if (state::capture_enabled.load() || (state::compare_callback.load() != nullptr))
-      {
-        return status::busy;
-      }
-
       if constexpr (ChannelConfig::enable_capture)
       {
+        if (state::enabled())
+        {
+          return status::busy;
+        }
 #if defined(CONFIG_COUNTER_CAPTURE)
         constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
         counter_capture_flags_t flags = COUNTER_CAPTURE_RISING_EDGE | COUNTER_CAPTURE_CONTINUOUS;
@@ -1680,10 +1716,15 @@ struct timer_api final
       }
       else
       {
-        state::compare_callback.store(&timer_compare_trampoline<Handler>);
+        const typename state::compare_guard guard{};
+        if (!guard.acquired || state::enabled())
+        {
+          return status::busy;
+        }
+        state::compare_callback.store(&timer_compare_trampoline<Config, ChannelConfig::channel_index, Handler>);
         if constexpr (requires { ChannelConfig::compare_ticks; })
         {
-          const status armed = set_compare<Config, ChannelConfig>(ChannelConfig::compare_ticks);
+          const status armed = arm_compare<Config, ChannelConfig::channel_index>(dev, ChannelConfig::compare_ticks);
           if (armed != status::ok)
           {
             state::compare_callback.store(nullptr);
@@ -1699,8 +1740,6 @@ struct timer_api final
   }
 
   /// @copybrief microhal::timers::timer::set_compare
-  /// @details Cancels any pending alarm, sets the counter guard period to half the top value so that a deadline
-  ///          that passes while arming is reported as late, and arms an absolute one-shot alarm.
   template <typename Config, typename ChannelConfig> static status set_compare(const std::uint32_t ticks) noexcept
   {
 #if defined(CONFIG_COUNTER)
@@ -1710,6 +1749,25 @@ struct timer_api final
       return status::error;
     }
     using state = timer_channel_state<Config, ChannelConfig::channel_index>;
+    const typename state::compare_guard guard{};
+    if (!guard.acquired)
+    {
+      return status::busy;
+    }
+    return arm_compare<Config, ChannelConfig::channel_index>(dev, ticks);
+#else
+    (void)ticks;
+    return status::unsupported;
+#endif
+  }
+
+#if defined(CONFIG_COUNTER)
+private:
+  /// @brief Replaces this channel's pending alarm under compare_guard, including the initial arm on enable.
+  template <typename Config, std::uint8_t ChannelIndex>
+  static status arm_compare(const struct device* dev, const std::uint32_t ticks) noexcept
+  {
+    using state = timer_channel_state<Config, ChannelIndex>;
     const counter_alarm_callback_t callback = state::compare_callback.load();
     const std::uint32_t top = counter_get_top_value(dev);
     if ((callback == nullptr) || (ticks > top))
@@ -1717,8 +1775,8 @@ struct timer_api final
       return status::invalid_argument;
     }
 
-    constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
-    int rc = counter_cancel_channel_alarm(dev, channel);
+    constexpr auto channel = static_cast<std::uint8_t>(ChannelIndex - 1U);
+    int rc = state::cancel_alarm(dev);
     if (rc != 0)
     {
       return driver_status(rc);
@@ -1738,12 +1796,12 @@ struct timer_api final
     }
 
     // Drivers can limit the accepted distance to top - guard; leave room for exactly half a wrap.
-    const std::uint32_t guard = top / 2U;
-    if (guard == 0U)
+    const std::uint32_t guard_ticks = top / 2U;
+    if (guard_ticks == 0U)
     {
       return status::unsupported;
     }
-    rc = counter_set_guard_period(dev, guard, COUNTER_GUARD_PERIOD_LATE_TO_SET);
+    rc = counter_set_guard_period(dev, guard_ticks, COUNTER_GUARD_PERIOD_LATE_TO_SET);
     if (rc != 0)
     {
       return driver_status(rc);
@@ -1754,15 +1812,20 @@ struct timer_api final
     };
     alarm.callback = callback;
     alarm.ticks = ticks;
-    alarm.user_data = nullptr;
+    // Publish before submission: a fast alarm may fire before the driver returns. Zero means unarmed.
+    if (++state::generation == 0U)
+      ++state::generation;
+    alarm.user_data = UINT_TO_POINTER(state::generation);
     alarm.flags = COUNTER_ALARM_CFG_ABSOLUTE;
+    atomic_ptr_set(&state::pending_alarm, alarm.user_data);
     rc = counter_set_channel_alarm(dev, channel, &alarm);
+    if (rc != 0)
+      atomic_ptr_clear(&state::pending_alarm);
     return (rc == -ETIME) ? status::timeout : driver_status(rc);
-#else
-    (void)ticks;
-    return status::unsupported;
-#endif
   }
+
+public:
+#endif
 
   /// @brief Returns the ticks latched by the most recent capture event, or zero before the first event.
   template <typename Config, typename ChannelConfig> static result<std::uint32_t> capture_value() noexcept
@@ -1794,20 +1857,24 @@ struct timer_api final
     }
 
     using state = timer_channel_state<Config, ChannelConfig::channel_index>;
-    constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
-    // Clear before cancelling so a compare handler running set_compare() cannot re-arm after the cancel.
-    if (const auto callback = state::compare_callback.exchange(nullptr); callback != nullptr)
+    const typename state::compare_guard guard{};
+    if (!guard.acquired)
     {
-      const int rc = counter_cancel_channel_alarm(dev, channel);
-      if (rc != 0)
+      return status::busy;
+    }
+    if (state::compare_callback.load() != nullptr)
+    {
+      const int rc = state::cancel_alarm(dev);
+      if (rc == 0)
       {
-        state::compare_callback.store(callback);
+        state::compare_callback.store(nullptr);
       }
       return driver_status(rc);
     }
 #if defined(CONFIG_COUNTER_CAPTURE)
     if (state::capture_enabled.load())
     {
+      constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
       const int rc = counter_disable_capture(dev, channel);
       if (rc == 0)
       {

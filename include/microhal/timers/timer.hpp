@@ -100,7 +100,8 @@ struct timer final
    * @brief Sets the timer period in counter ticks.
    * @param[in] period Period in ticks; must be non-zero.
    * @return @ref status::invalid_argument for zero; otherwise @ref status::ok or the backend status.
-   * @note Supported ranges and side effects on the running counter are backend-specific.
+   * @note Supported ranges and side effects on the running counter are backend-specific. STM32 HAL/LL cancel
+   *       armed compares on the physical timer and update the reload in one interrupt-masked operation.
    */
   [[nodiscard]] static inline status set_period(const std::uint32_t period) noexcept
   {
@@ -155,8 +156,8 @@ struct timer final
    *       the same channel index. If capture rollback fails, the cleanup error is returned and the channel stays
    *       owned until disable_capture_compare() succeeds. STM32 HAL/LL support channels 1-4 of an up-counting timer,
    *       select the capture edge with an optional `timer_capture_edge capture_edge` member (rising by default), return
-   *       @ref status::busy when another user such as PWM owns the channel, and need the board's TIMx vector to call
-   *       handle_interrupt(). Their set_period() cancels armed compares. While a channel is enabled, the HAL
+   *       @ref status::busy when another configuration or active PWM output owns the channel, and need the board's
+   *       TIMx vector to call handle_interrupt() with the owning configuration. While a channel is enabled, the HAL
    *       backend's stop() cannot halt the counter because HAL_TIM_Base_Stop leaves it running whenever a CCxE bit
    *       is set; the LL backend's stop() clears CEN unconditionally.
    */
@@ -193,8 +194,9 @@ struct timer final
    *         the channel, the channel index is out of range, or @p ticks exceeds the counter top value;
    *         @ref status::timeout when @p ticks is not strictly ahead of the counter by at most half a counter wrap, in
    *         which case no event is delivered; @ref status::unsupported when the backend has no runtime compare
-   *         programming or a Zephyr counter cannot provide late-alarm detection; otherwise the backend error.
-   * @note Replaces any pending compare on the channel. The Handler registered by enable_capture_compare() runs once,
+   *         programming or a Zephyr counter cannot provide late-alarm detection; @ref status::busy on Zephyr if
+   *         another alarm occupies the channel or arming and cancellation overlap; otherwise the backend error.
+   * @note Replaces this configuration's pending compare. The Handler registered by enable_capture_compare() runs once,
    *       in interrupt context, when the counter reaches @p ticks.
    */
   template <typename ChannelConfig> [[nodiscard]] static inline status set_compare(const std::uint32_t ticks) noexcept
@@ -214,8 +216,9 @@ struct timer final
   /**
    * @brief Disables capture/compare handling for a channel and releases backend-owned channel resources.
    * @tparam ChannelConfig Channel configuration previously used to enable capture/compare.
-   * @return @ref status::ok on success; otherwise the backend status.
-   * @note On Zephyr, failed cancellation retains ownership. Keep the handler valid and retry disabling the channel.
+   * @return @ref status::ok on success; @ref status::busy on Zephyr if an arm or cancellation is in progress;
+   *         otherwise the backend status.
+   * @note Zephyr cancels only this configuration's pending alarm. On failure, keep the handler valid and retry.
    */
   template <typename ChannelConfig> [[nodiscard]] static status disable_capture_compare() noexcept
   {
