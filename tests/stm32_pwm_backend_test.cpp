@@ -618,8 +618,8 @@ template <typename Backend> void one_shot_compare(const char* backend)
   expect(tim::template set_compare<compare_ch2>(200U) == status::timeout, "ticks equal to the counter time out");
   expect(tim::template set_compare<compare_ch2>(100U) == status::timeout, "ticks behind the counter time out");
   expect((TIM2->DIER & (TIM_DIER_CC1IE << 1U)) == 0U, "a timed-out compare stays disarmed");
-  expect(tim::template set_compare<compare_ch2>(700U) == status::timeout, "500 ticks ahead exceeds half a wrap");
-  expect(tim::template set_compare<compare_ch2>(699U) == status::ok, "499 ticks ahead is within half a wrap");
+  expect(tim::template set_compare<compare_ch2>(701U) == status::timeout, "501 ticks ahead exceeds half a wrap");
+  expect(tim::template set_compare<compare_ch2>(700U) == status::ok, "exactly half a wrap ahead arms");
   expect(tim::template set_compare<compare_ch2>(1'000U) == status::invalid_argument, "ticks above ARR rejected");
   TIM2->CNT = 900U;
   expect(tim::template set_compare<compare_ch2>(100U) == status::ok, "compare across the counter wrap arms");
@@ -647,6 +647,29 @@ template <typename Backend> void one_shot_compare(const char* backend)
   expect((TIM2->DIER & (TIM_DIER_CC1IE << 1U)) == 0U, "disable masks CC2IE");
   expect(tim::template set_compare<compare_ch2>(500U) == status::invalid_argument, "set_compare after disable");
   expect(tim::template disable_capture_compare<compare_ch2>() == status::ok, "disabling twice succeeds");
+}
+
+template <typename Backend> void rearm_pending_channel()
+{
+  using tim = timer<Backend, cc_tim2>;
+  reset_registers();
+  events = 0;
+  expect(tim::initialize() == status::ok, "TIM2 initialized");
+  expect(tim::template enable_capture_compare<capture_ch1, &rearming_handler<Backend>>() == status::ok,
+         "CH1 capture re-arms CH2");
+  expect(tim::template enable_capture_compare<compare_ch2, &count_event>() == status::ok, "CH2 compare enabled");
+  expect(tim::template set_compare<compare_ch2>(100U) == status::ok, "CH2 armed");
+
+  fake::advance_to(TIM2, 100U);
+  fake::capture(TIM2, 1U, 100U);
+  rearm_ticks = 200U;
+  expect(tim::handle_interrupt() == status::ok && events == 1, "CH1 replaced the pending CH2 match");
+  expect(TIM2->CCR2 == 200U && (TIM2->DIER & (TIM_DIER_CC1IE << 1U)) != 0U, "the new CH2 match stays armed");
+  fake::advance_to(TIM2, 200U);
+  expect(tim::handle_interrupt() == status::ok && events == 2, "the replacement match fires at its deadline");
+  rearm_ticks = 0U;
+  expect(tim::template disable_capture_compare<capture_ch1>() == status::ok, "CH1 freed");
+  expect(tim::template disable_capture_compare<compare_ch2>() == status::ok, "CH2 freed");
 }
 
 template <typename Backend> void input_capture(const char* backend)
@@ -711,6 +734,11 @@ template <typename Backend> void capture_compare_rejections(const char* backend)
   TIM2->CCER = TIM_CCER_CC2E;
   expect(timer<Backend, cc_tim2>::template enable_capture_compare<compare_ch2, &count_event>() == status::busy,
          "channel already driven by PWM");
+  TIM2->CCER = TIM_CCER_CC2NE;
+  TIM2->CCMR1 = 0x7800U;
+  expect(timer<Backend, cc_tim2>::template enable_capture_compare<compare_ch2, &count_event>() == status::busy,
+         "the complementary PWM output alone owns CH2");
+  expect(TIM2->CCER == TIM_CCER_CC2NE && TIM2->CCMR1 == 0x7800U, "complementary PWM is untouched");
   TIM2->CCER = 0U;
 
   expect(timer<Backend, cc_tim3>::initialize() == status::ok, "TIM3 initialized");
@@ -747,6 +775,7 @@ template <typename Backend> void run(const char* backend)
   sixteen_bit_full_duty_saturates<Backend>(backend);
   advanced_timer_outputs_and_shared_counter<Backend>(backend);
   one_shot_compare<Backend>(backend);
+  rearm_pending_channel<Backend>();
   input_capture<Backend>(backend);
   capture_compare_rejections<Backend>(backend);
 }

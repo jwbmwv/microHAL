@@ -114,7 +114,8 @@ struct pin final
    * @note Requires an ISR-capable GPIO backend. The callback executes in interrupt context and must be noexcept,
    *       bounded, and non-blocking. Board-owned interrupt routing/dispatch may also be required. On Zephyr the
    *       handler may take no arguments, a @ref status, or Zephyr's native callback arguments; enabling again replaces
-   *       the previous handler, and a `none` trigger returns @ref status::invalid_argument.
+   *       the previous handler, and a `none` trigger returns @ref status::invalid_argument. If rollback fails,
+   *       the cleanup error is returned and the callback remains registered; retry disable_interrupt().
    */
   template <auto Handler>
   [[nodiscard]] static inline status enable_interrupt() noexcept

@@ -38,8 +38,10 @@ caught during Zephyr builds.
   when the caller must know. `read()` still returns `false` on failure.
 - **GPIO interrupts:** `enable_interrupt<Handler>()` registers one
   `gpio_callback` per pin configuration, then enables the trigger. If enabling
-  fails, the callback is removed again. The handler may take `()`,
-  `(microhal::status)` (always `ok`) or Zephyr's
+  fails, the backend removes the callback. If removal fails, the cleanup
+  error is returned and the callback stays registered until removal succeeds.
+  Retry `disable_interrupt()` before releasing handler resources. The handler
+  may take `()`, `(microhal::status)` (always `ok`) or Zephyr's
   `(const device*, gpio_callback*, gpio_port_pins_t)`, and runs in the
   driver's interrupt context. Enabling again replaces the handler.
   `disable_interrupt()` disables the trigger, then removes the callback; it
@@ -68,22 +70,29 @@ caught during Zephyr builds.
   alarm is one-shot at an absolute counter value, so re-arm it from the
   handler for a periodic slot clock. `set_compare` returns `timeout`, with no
   event delivered, when `ticks` is not strictly ahead of the counter by at
-  most half a wrap; set a guard period in the driver so late alarms are
-  reported rather than delayed by a full wrap. The backend sets it to half
-  the top value and tolerates drivers without guard-period support. A late
-  `compare_ticks` leaves the channel disabled. `Handler` may take `status`
-  or nothing and runs in interrupt context.
+  most half a wrap (`(top + 1) / 2` ticks) in the device's counting direction.
+  To detect deadlines passed while arming, the backend sets the device's
+  guard period to `top / 2` ticks. Without a nonzero guard or driver support
+  for late detection, `set_compare` returns `unsupported` without arming.
+  A late `compare_ticks` leaves the channel disabled. `Handler` may take
+  `status` or nothing and runs in interrupt context.
 - **Capture:** Input capture needs `CONFIG_COUNTER_CAPTURE`, which is
   experimental in Zephyr v4.5, and a driver that implements it (STM32
   counter does). Without it, enabling a capture channel returns
   `unsupported`. The default flags are rising-edge and continuous; set
   `Channel::capture_flags` to override them. `capture_value()` returns the
-  last latched ticks, and `Handler` runs after each capture. On STM32, put
-  the timer channel's `pinctrl-0` on the `st,stm32-counter` node.
-- **Channels:** Capture and compare on the same channel return
-  `unsupported`. Channels above the device's runtime channel count return
-  `invalid_argument`. `disable_capture_compare()` clears the callback before
-  cancelling, so a handler cannot re-arm a disabled channel.
+  last latched ticks, including from a handler invoked before enabling returns.
+  If enabling fails after configuration, the backend disables capture and
+  reports any cleanup error. On STM32, put the timer channel's `pinctrl-0`
+  on the `st,stm32-counter` node.
+- **Channels:** Requesting both capture and compare in one configuration
+  returns `unsupported`. A second enable on the same timer configuration
+  and channel index returns `busy`, even with a different channel type.
+  Channels above the device's runtime channel count return `invalid_argument`.
+  `disable_capture_compare()` blocks re-arming during cancellation. If
+  cancellation, capture disable or capture rollback fails, the channel stays
+  owned and callbacks may still arrive. Keep the handler valid and retry
+  `disable_capture_compare()`.
 - **SPI:** Enable `CONFIG_SPI` and `CONFIG_SPI_ASYNC` for automatic-mode
   `transfer_async`. Bind `device` and a persistent `spi_config` (or `config`).
   The driver must support callbacks; otherwise submission returns `unsupported`.
@@ -168,10 +177,10 @@ present and dependable on the reference targets without extra external devices.
 
 | Platform | Runner | Peripherals exercised | Status |
 | --- | --- | --- | --- |
-| `native_sim/native/64` | Host executable | GPIO (including interrupts), UART, counter, SPI and I2S fixtures, RNG provider, watchdog fixture, plus an STM32-like fake counter for compare and capture | Zephyr v4.5.0: 14/14 and 5/5 passed locally with the native scenario options (4/4 without `CONFIG_COUNTER_CAPTURE`). |
+| `native_sim/native/64` | Host executable | GPIO (including interrupts), UART, counter, SPI and I2S fixtures, RNG provider, watchdog fixture, plus a fake counter for compare and capture | Zephyr v4.5.0: 22/22 passed locally with the native scenario options. |
 | `nrf52840dk/nrf52840` | Board via `--device-testing` | GPIO, UART | Builds locally on NCS v3.4.1; not run on hardware. |
-| `stm32f4_disco` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
-| `frdm_k64f` | Board via `--device-testing` | GPIO, UART | Built in CI only; not run. |
+| `stm32f4_disco` | Board via `--device-testing` | GPIO, UART | Built on Zephyr v3.7.0 and v4.5.0; not run on hardware. |
+| `frdm_k64f` | Board via `--device-testing` | GPIO, UART | Built on Zephyr v3.7.0 and v4.5.0; not run on hardware. |
 
 The smoke tests bind `led0` through `gpio_dt_spec`, toggle it through the microHAL
 GPIO facade and check the level, then bind `zephyr_console` and perform a

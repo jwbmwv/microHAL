@@ -212,8 +212,8 @@ rising (default), falling or both edges, and an optional `compare_ticks` member 
 the first compare. `set_compare(ticks)` rejects ticks above ARR and returns `timeout`
 unless ticks are strictly ahead of the counter by at most half a wrap. A compare is
 disarmed before its handler runs, so the handler may re-arm it, and `set_period()`
-cancels armed compares. A channel whose CCxE bit is already set, for example by PWM,
-reports `busy`. The board enables the TIMx NVIC line and calls
+cancels armed compares. A channel with either CCxE or CCxNE set, for example by
+PWM, reports `busy`. The board enables the TIMx NVIC line and calls
 `timer<...>::handle_interrupt()` from the vector; flags of channels the engine does
 not own are left alone. `HAL_TIM_Base_Stop` leaves the counter running while any
 CCxE bit is set. With a full 32-bit period the auto-reload is `0xFFFF'FFFE`, so derive

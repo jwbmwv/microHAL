@@ -178,6 +178,7 @@ ZTEST(microhal_zephyr, test_gpio_interrupt_reaches_handler)
 #if defined(DEVICE_API)
 static int faulty_gpio_adds;
 static int faulty_gpio_removes;
+static int faulty_gpio_remove_result;
 
 static int fail_gpio_init(const struct device*)
 {
@@ -203,7 +204,7 @@ static int faulty_pin_interrupt_configure(const struct device*, gpio_pin_t, enum
 static int faulty_manage_callback(const struct device*, struct gpio_callback*, bool set)
 {
   ++(set ? faulty_gpio_adds : faulty_gpio_removes);
-  return 0;
+  return set ? 0 : faulty_gpio_remove_result;
 }
 
 static DEVICE_API(gpio, faulty_gpio_api) = {.pin_configure = faulty_pin_configure,
@@ -248,6 +249,15 @@ ZTEST(microhal_zephyr, test_gpio_reports_device_and_driver_errors)
   zassert_equal(faulty_gpio_removes, 1, "a failed enable must unregister its callback");
   zassert_equal(faulty::disable_interrupt(), microhal::status::ok);
   zassert_equal(faulty_gpio_removes, 1, "rollback must leave no registered callback");
+
+  faulty_gpio_remove_result = -EIO;
+  zassert_equal(faulty::enable_interrupt<on_rising_edge>(), microhal::status::io_error, "rollback failed");
+  zassert_equal(faulty::enable_interrupt<on_rising_edge>(), microhal::status::io_error);
+  zassert_equal(faulty_gpio_adds, 2, "a still-linked callback must not be added twice");
+  faulty_gpio_remove_result = 0;
+  const int removes_before_retry = faulty_gpio_removes;
+  zassert_equal(faulty::disable_interrupt(), microhal::status::ok);
+  zassert_equal(faulty_gpio_removes, removes_before_retry + 1, "disable retries the failed removal");
 }
 #endif
 
@@ -426,10 +436,14 @@ struct fake_counter final
   std::uint32_t guard{0U};
   std::uint32_t advance_per_read{0U};
   int guard_result{0};
+  int cancel_result{0};
   int cancels{0};
   std::array<bool, fake_counter_slots> alarm_armed{};
   std::array<counter_alarm_cfg, fake_counter_slots> alarm{};
 #if defined(CONFIG_COUNTER_CAPTURE)
+  int enable_capture_result{0};
+  int disable_capture_result{0};
+  bool capture_on_enable{false};
   std::array<counter_capture_cb_t, fake_counter_slots> capture_cb{};
   std::array<counter_capture_flags_t, fake_counter_slots> capture_flags{};
   std::array<bool, fake_counter_slots> capture_running{};
@@ -456,7 +470,9 @@ static int fake_counter_get_value(const struct device* dev, std::uint32_t* ticks
 {
   auto* counter = static_cast<fake_counter*>(dev->data);
   *ticks = counter->now;
-  counter->now = (counter->now + counter->advance_per_read) & counter->top;
+  const std::uint64_t wrap = std::uint64_t{counter->top} + 1U;
+  const auto step = counter_is_counting_up(dev) ? counter->advance_per_read : wrap - counter->advance_per_read;
+  counter->now = static_cast<std::uint32_t>((counter->now + step) % wrap);
   return 0;
 }
 
@@ -470,7 +486,8 @@ static int fake_counter_set_alarm(const struct device* dev, std::uint8_t channel
   if (fake_counter_channel_busy(*counter, channel))
     return -EBUSY;
   const std::uint64_t wrap = std::uint64_t{counter->top} + 1U;
-  const auto diff = static_cast<std::uint32_t>((cfg->ticks + wrap - 1U - counter->now) % wrap);
+  const auto diff = counter_is_counting_up(dev) ? (cfg->ticks + wrap - 1U - counter->now) % wrap
+                                                : (counter->now + wrap - 1U - cfg->ticks) % wrap;
   if (diff > (counter->top - counter->guard))
     return -ETIME;
   counter->alarm[channel] = *cfg;
@@ -481,6 +498,8 @@ static int fake_counter_set_alarm(const struct device* dev, std::uint8_t channel
 static int fake_counter_cancel_alarm(const struct device* dev, std::uint8_t channel)
 {
   auto* counter = static_cast<fake_counter*>(dev->data);
+  if (counter->cancel_result != 0)
+    return counter->cancel_result;
   counter->alarm_armed[channel] = false;
   ++counter->cancels;
   return 0;
@@ -541,13 +560,19 @@ static int fake_counter_enable_capture(const struct device* dev, std::uint8_t ch
   auto* counter = static_cast<fake_counter*>(dev->data);
   if (counter->capture_cb[channel] == nullptr)
     return -EINVAL;
+  if (counter->enable_capture_result != 0)
+    return counter->enable_capture_result;
   counter->capture_running[channel] = true;
+  if (counter->capture_on_enable)
+    counter->capture_cb[channel](dev, channel, COUNTER_CAPTURE_RISING_EDGE, counter->now, nullptr);
   return 0;
 }
 
 static int fake_counter_disable_capture(const struct device* dev, std::uint8_t channel)
 {
   auto* counter = static_cast<fake_counter*>(dev->data);
+  if (counter->disable_capture_result != 0)
+    return counter->disable_capture_result;
   counter->capture_running[channel] = false;
   counter->capture_cb[channel] = nullptr;
   return 0;
@@ -573,7 +598,7 @@ static DEVICE_API(counter, fake_counter_api) = {.start = fake_counter_start,
 };
 
 // Three hardware channels, so channel 4 passes the facade's compile-time ceiling but fails the runtime check.
-static const struct counter_config_info fake_counter_config = {
+static struct counter_config_info fake_counter_config = {
     .freq = 1'000'000U, .max_top_value = 0xFFFFU, .flags = COUNTER_CONFIG_INFO_COUNT_UP, .channels = 3U};
 DEVICE_DEFINE(fake_counter_dev, "fake_counter", nullptr, nullptr, &fake_counter_state, &fake_counter_config,
               POST_KERNEL, 90, &fake_counter_api);
@@ -627,6 +652,7 @@ static void fire_fake_alarm(const std::uint8_t channel)
 static void reset_fake_counter(void*)
 {
   fake_counter_state = fake_counter{};
+  fake_counter_config.flags = COUNTER_CONFIG_INFO_COUNT_UP;
   compare_events = 0;
   compare_rearm_ticks = 0U;
   compare_rearm_result = microhal::status::error;
@@ -650,7 +676,7 @@ ZTEST(microhal_zephyr_timer, test_compare_arms_rearms_from_handler_and_disables)
   zassert_true(fake_counter_state.alarm_armed[channel]);
   zassert_equal(fake_counter_state.alarm[channel].ticks, 1'500U);
   zassert_equal(fake_counter_state.alarm[channel].flags, COUNTER_ALARM_CFG_ABSOLUTE);
-  zassert_equal(fake_counter_state.guard, 0x7FFFU, "the guard period is half the counter range");
+  zassert_equal(fake_counter_state.guard, 0x7FFFU, "the guard period is half the top value");
 
   const int cancels_before = fake_counter_state.cancels;
   zassert_equal(slot_timer::set_compare<compare_channel>(1'600U), status::ok, "a new compare replaces a pending one");
@@ -687,9 +713,9 @@ ZTEST(microhal_zephyr_timer, test_compare_reports_late_deadlines_without_firing)
 
   zassert_equal(slot_timer::set_compare<compare_channel>(1'000U), status::timeout, "a deadline equal to now is late");
   zassert_equal(slot_timer::set_compare<compare_channel>(900U), status::timeout, "a passed deadline is late");
-  zassert_equal(slot_timer::set_compare<compare_channel>(1'000U + 0x8000U), status::timeout,
+  zassert_equal(slot_timer::set_compare<compare_channel>(1'000U + 0x8001U), status::timeout,
                 "more than half a wrap ahead is treated as passed");
-  zassert_equal(slot_timer::set_compare<compare_channel>(1'000U + 0x7FFFU), status::ok, "half a wrap ahead is armed");
+  zassert_equal(slot_timer::set_compare<compare_channel>(1'000U + 0x8000U), status::ok, "half a wrap ahead is armed");
 
   // The counter moves past the deadline between microHAL's check and the driver's own read.
   fake_counter_state.advance_per_read = 5U;
@@ -698,11 +724,49 @@ ZTEST(microhal_zephyr_timer, test_compare_reports_late_deadlines_without_firing)
   zassert_false(fake_counter_state.alarm_armed[channel], "a late compare leaves nothing armed");
   fake_counter_state.advance_per_read = 0U;
 
-  fake_counter_state.guard_result = -ENOSYS;
-  zassert_equal(slot_timer::set_compare<compare_channel>(fake_counter_state.now + 10U), status::ok,
-                "drivers without guard-period support still arm");
+  for (const int rc : {-ENOSYS, -ENOTSUP})
+  {
+    fake_counter_state.guard_result = rc;
+    zassert_equal(slot_timer::set_compare<compare_channel>(fake_counter_state.now + 10U), status::unsupported);
+    zassert_false(fake_counter_state.alarm_armed[channel], "never arm without late detection");
+  }
+  fake_counter_state.guard_result = 0;
+  fake_counter_state.top = 1U;
+  fake_counter_state.now = 0U;
+  zassert_equal(slot_timer::set_compare<compare_channel>(1U), status::unsupported,
+                "a zero guard cannot detect late alarms");
+  zassert_false(fake_counter_state.alarm_armed[channel]);
   zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::ok);
   zassert_equal(compare_events, 0, "late or cancelled compares never call the handler");
+}
+
+ZTEST(microhal_zephyr_timer, test_compare_follows_down_counter)
+{
+  using microhal::status;
+  fake_counter_config.flags = 0U;
+  fake_counter_state.top = 99U;
+  fake_counter_state.now = 50U;
+  zassert_equal((slot_timer::enable_capture_compare<compare_channel, on_compare>()), status::ok);
+  zassert_equal(slot_timer::set_compare<compare_channel>(40U), status::ok);
+  zassert_equal(slot_timer::set_compare<compare_channel>(60U), status::timeout);
+  fake_counter_state.now = 5U;
+  zassert_equal(slot_timer::set_compare<compare_channel>(55U), status::ok, "half a wrap through zero");
+  zassert_equal(slot_timer::set_compare<compare_channel>(54U), status::timeout);
+  zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::ok);
+}
+
+ZTEST(microhal_zephyr_timer, test_compare_cancel_failure_retains_channel)
+{
+  using microhal::status;
+  using same_channel = microhal::timers::channel_config<3U, false, true>;
+  zassert_equal((slot_timer::enable_capture_compare<preset_compare_channel, on_preset_compare>()), status::ok);
+  zassert_equal((slot_timer::enable_capture_compare<same_channel, on_compare>()), status::busy);
+  fake_counter_state.cancel_result = -EIO;
+  zassert_equal(slot_timer::disable_capture_compare<preset_compare_channel>(), status::io_error);
+  zassert_equal((slot_timer::enable_capture_compare<same_channel, on_compare>()), status::busy);
+  fake_counter_state.cancel_result = 0;
+  zassert_equal(slot_timer::disable_capture_compare<preset_compare_channel>(), status::ok);
+  zassert_false(fake_counter_state.alarm_armed[2], "retry must reach the driver");
 }
 
 ZTEST(microhal_zephyr_timer, test_compare_ticks_member_and_channel_validation)
@@ -732,11 +796,18 @@ ZTEST(microhal_zephyr_timer, test_compare_ticks_member_and_channel_validation)
 }
 
 #if defined(CONFIG_COUNTER_CAPTURE)
+using capture_channel = microhal::timers::channel_config<1U, true, false>;
 static int capture_events{0};
+static std::uint32_t ticks_in_handler{0U};
 
 static void on_capture() noexcept
 {
   ++capture_events;
+}
+
+static void read_early_capture() noexcept
+{
+  ticks_in_handler = slot_timer::capture_value<capture_channel>().value_or(0U);
 }
 
 struct falling_capture_channel final
@@ -750,7 +821,6 @@ struct falling_capture_channel final
 ZTEST(microhal_zephyr_timer, test_capture_latches_ticks_and_notifies)
 {
   using microhal::status;
-  using capture_channel = microhal::timers::channel_config<1U, true, false>;
   capture_events = 0;
   zassert_equal(slot_timer::capture_value<capture_channel>().error(), status::unsupported, "capture not enabled yet");
   zassert_equal((slot_timer::enable_capture_compare<capture_channel, on_capture>()), status::ok);
@@ -774,17 +844,42 @@ ZTEST(microhal_zephyr_timer, test_capture_latches_ticks_and_notifies)
   zassert_equal(slot_timer::disable_capture_compare<falling_capture_channel>(), status::ok);
 }
 
+ZTEST(microhal_zephyr_timer, test_capture_early_edge_and_cleanup_retries)
+{
+  using microhal::status;
+  fake_counter_state.enable_capture_result = -EBUSY;
+  zassert_equal((slot_timer::enable_capture_compare<capture_channel, on_capture>()), status::busy);
+  zassert_is_null(fake_counter_state.capture_cb[0], "failed enable must undo capture configuration");
+
+  fake_counter_state.disable_capture_result = -EIO;
+  zassert_equal((slot_timer::enable_capture_compare<capture_channel, on_capture>()), status::io_error);
+  fake_counter_state.enable_capture_result = 0;
+  fake_counter_state.disable_capture_result = 0;
+  zassert_equal(slot_timer::disable_capture_compare<capture_channel>(), status::ok);
+  zassert_is_null(fake_counter_state.capture_cb[0], "failed rollback must be retryable");
+
+  fake_counter_state.now = 42U;
+  fake_counter_state.capture_on_enable = true;
+  zassert_equal((slot_timer::enable_capture_compare<capture_channel, read_early_capture>()), status::ok);
+  zassert_equal(ticks_in_handler, 42U, "capture_value must work before enable returns");
+  fake_counter_state.disable_capture_result = -EIO;
+  zassert_equal(slot_timer::disable_capture_compare<capture_channel>(), status::io_error);
+  zassert_equal(slot_timer::capture_value<capture_channel>().value_or(0U), 42U);
+  fake_counter_state.disable_capture_result = 0;
+  zassert_equal(slot_timer::disable_capture_compare<capture_channel>(), status::ok);
+  zassert_false(fake_counter_state.capture_running[0], "retry must stop capture");
+}
+
 ZTEST(microhal_zephyr_timer, test_capture_driver_rejection_leaves_channel_disabled)
 {
   using microhal::status;
   using capture_on_compare_slot = microhal::timers::channel_config<2U, true, false>;
-  zassert_equal((slot_timer::enable_capture_compare<compare_channel, on_compare>()), status::ok);
-  zassert_equal(slot_timer::set_compare<compare_channel>(10U), status::ok);
+  fake_counter_state.alarm_armed[1] = true;
   zassert_equal((slot_timer::enable_capture_compare<capture_on_compare_slot, on_capture>()), status::busy,
-                "the driver refuses capture on a channel with a pending alarm");
+                "the driver refuses capture on a channel with an external alarm");
   zassert_equal(slot_timer::capture_value<capture_on_compare_slot>().error(), status::unsupported);
-  zassert_equal(slot_timer::disable_capture_compare<compare_channel>(), status::ok);
   zassert_equal(slot_timer::disable_capture_compare<capture_on_compare_slot>(), status::ok);
+  zassert_true(fake_counter_state.alarm_armed[1], "the external alarm must not be cancelled");
 }
 #else
 ZTEST(microhal_zephyr_timer, test_capture_requires_counter_capture)

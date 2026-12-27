@@ -151,7 +151,9 @@ struct timer final
    *       and compare on one channel is rejected with @ref status::unsupported by backends that implement this call.
    *       Compare timing is backend-specific: Nordic fires once per counter period, at an optional compare_ticks
    *       member or at the period boundary, while Zephyr and STM32 HAL/LL arm a one-shot event at compare_ticks when
-   *       present and otherwise wait for set_compare(). STM32 HAL/LL support channels 1-4 of an up-counting timer,
+   *       present and otherwise wait for set_compare(). Zephyr returns @ref status::busy for a second enable of
+   *       the same channel index. If capture rollback fails, the cleanup error is returned and the channel stays
+   *       owned until disable_capture_compare() succeeds. STM32 HAL/LL support channels 1-4 of an up-counting timer,
    *       select the capture edge with an optional `timer_capture_edge capture_edge` member (rising by default), return
    *       @ref status::busy when another user such as PWM owns the channel, and need the board's TIMx vector to call
    *       handle_interrupt(). Their set_period() cancels armed compares. While a channel is enabled, the HAL
@@ -191,7 +193,7 @@ struct timer final
    *         the channel, the channel index is out of range, or @p ticks exceeds the counter top value;
    *         @ref status::timeout when @p ticks is not strictly ahead of the counter by at most half a counter wrap, in
    *         which case no event is delivered; @ref status::unsupported when the backend has no runtime compare
-   *         programming; otherwise the backend error.
+   *         programming or a Zephyr counter cannot provide late-alarm detection; otherwise the backend error.
    * @note Replaces any pending compare on the channel. The Handler registered by enable_capture_compare() runs once,
    *       in interrupt context, when the counter reaches @p ticks.
    */
@@ -213,6 +215,7 @@ struct timer final
    * @brief Disables capture/compare handling for a channel and releases backend-owned channel resources.
    * @tparam ChannelConfig Channel configuration previously used to enable capture/compare.
    * @return @ref status::ok on success; otherwise the backend status.
+   * @note On Zephyr, failed cancellation retains ownership. Keep the handler valid and retry disabling the channel.
    */
   template <typename ChannelConfig> [[nodiscard]] static status disable_capture_compare() noexcept
   {

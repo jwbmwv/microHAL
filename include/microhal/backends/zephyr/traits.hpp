@@ -184,6 +184,17 @@ template <typename PinConfig> struct gpio_interrupt_state final
 {
   static inline gpio_callback callback{};
   static inline bool registered{false};
+
+  /// @brief Retains registration on removal failure so disable_interrupt() can retry.
+  static status remove_callback(const struct device* port) noexcept
+  {
+    if (!registered)
+      return status::ok;
+    const int rc = gpio_remove_callback(port, &callback);
+    if (rc == 0)
+      registered = false;
+    return driver_status(rc);
+  }
 };
 
 /// @brief Forwards a Zephyr GPIO callback to a native, status-taking, or nullary microHAL handler.
@@ -251,9 +262,9 @@ template <typename Config> static auto rtc_epoch_ticks() noexcept -> std::uint32
   return ticks;
 }
 
-/// @brief Capture/compare ownership for one timer configuration and one-based channel configuration.
+/// @brief Capture/compare ownership shared by all descriptions of the same one-based channel on a timer.
 /// @details compare_callback is read by set_compare() from the compare ISR, so disable clears it before cancelling.
-template <typename Config, typename ChannelConfig> struct timer_channel_state final
+template <typename Config, std::uint8_t ChannelIndex> struct timer_channel_state final
 {
   static inline std::atomic<std::uint32_t> captured_ticks{0U};
   static inline std::atomic<counter_alarm_callback_t> compare_callback{nullptr};
@@ -286,11 +297,11 @@ template <auto Handler> void timer_compare_trampoline(const struct device*, std:
 
 #if defined(CONFIG_COUNTER_CAPTURE)
 /// @brief Counter capture callback that latches the captured ticks before notifying the handler.
-template <typename Config, typename ChannelConfig, auto Handler>
+template <typename Config, std::uint8_t ChannelIndex, auto Handler>
 void timer_capture_trampoline(const struct device*, std::uint8_t, counter_capture_flags_t, const std::uint32_t ticks,
                               void*) noexcept
 {
-  timer_channel_state<Config, ChannelConfig>::captured_ticks.store(ticks, std::memory_order_relaxed);
+  timer_channel_state<Config, ChannelIndex>::captured_ticks.store(ticks, std::memory_order_relaxed);
   notify_timer_event<Handler>();
 }
 #endif
@@ -695,9 +706,8 @@ struct gpio_api final
                                                        zephyr_gpio_interrupt_flags(PinConfig::interrupt_trigger));
       if (enabled != 0)
       {
-        (void)gpio_remove_callback(spec->port, &state::callback);
-        state::registered = false;
-        return driver_status(enabled);
+        const status removed = state::remove_callback(spec->port);
+        return removed == status::ok ? driver_status(enabled) : removed;
       }
       return status::ok;
     }
@@ -723,17 +733,7 @@ struct gpio_api final
       return driver_status(disabled);
     }
 
-    using state = gpio_interrupt_state<PinConfig>;
-    if (state::registered)
-    {
-      const int removed = gpio_remove_callback(spec->port, &state::callback);
-      if (removed != 0)
-      {
-        return driver_status(removed);
-      }
-      state::registered = false;
-    }
-    return status::ok;
+    return gpio_interrupt_state<PinConfig>::remove_callback(spec->port);
 #else
     (void)sizeof(PinConfig);
     return status::unsupported;
@@ -1642,7 +1642,7 @@ struct timer_api final
     }
     else
     {
-      using state = timer_channel_state<Config, ChannelConfig>;
+      using state = timer_channel_state<Config, ChannelConfig::channel_index>;
       if (state::capture_enabled.load() || (state::compare_callback.load() != nullptr))
       {
         return status::busy;
@@ -1658,17 +1658,21 @@ struct timer_api final
           flags = ChannelConfig::capture_flags;
         }
         state::captured_ticks.store(0U, std::memory_order_relaxed);
-        int rc = counter_capture_configure(dev, channel, flags,
-                                           &timer_capture_trampoline<Config, ChannelConfig, Handler>, nullptr);
-        if (rc == 0)
+        const int configured = counter_capture_configure(
+            dev, channel, flags, &timer_capture_trampoline<Config, ChannelConfig::channel_index, Handler>, nullptr);
+        if (configured != 0)
         {
-          rc = counter_enable_capture(dev, channel);
+          return driver_status(configured);
         }
-        if (rc != 0)
-        {
-          return driver_status(rc);
-        }
+
+        // The first edge can call capture_value() before counter_enable_capture() returns.
         state::capture_enabled.store(true);
+        const int enabled = counter_enable_capture(dev, channel);
+        if (enabled != 0)
+        {
+          const status disabled = disable_capture_compare<Config, ChannelConfig>();
+          return disabled == status::ok ? driver_status(enabled) : disabled;
+        }
         return status::ok;
 #else
         return status::unsupported;
@@ -1705,7 +1709,7 @@ struct timer_api final
     {
       return status::error;
     }
-    using state = timer_channel_state<Config, ChannelConfig>;
+    using state = timer_channel_state<Config, ChannelConfig::channel_index>;
     const counter_alarm_callback_t callback = state::compare_callback.load();
     const std::uint32_t top = counter_get_top_value(dev);
     if ((callback == nullptr) || (ticks > top))
@@ -1727,14 +1731,20 @@ struct timer_api final
       return driver_status(rc);
     }
     const std::uint64_t wrap = static_cast<std::uint64_t>(top) + 1U;
-    const std::uint64_t ahead = (static_cast<std::uint64_t>(ticks) + wrap - now) % wrap;
-    if ((ahead == 0U) || (ahead > (top / 2U)))
+    const std::uint64_t ahead = (counter_is_counting_up(dev) ? wrap + ticks - now : wrap + now - ticks) % wrap;
+    if ((ahead == 0U) || (ahead > (wrap / 2U)))
     {
       return status::timeout;
     }
 
-    rc = counter_set_guard_period(dev, top / 2U, COUNTER_GUARD_PERIOD_LATE_TO_SET);
-    if ((rc != 0) && (rc != -ENOTSUP) && (rc != -ENOSYS))
+    // Drivers can limit the accepted distance to top - guard; leave room for exactly half a wrap.
+    const std::uint32_t guard = top / 2U;
+    if (guard == 0U)
+    {
+      return status::unsupported;
+    }
+    rc = counter_set_guard_period(dev, guard, COUNTER_GUARD_PERIOD_LATE_TO_SET);
+    if (rc != 0)
     {
       return driver_status(rc);
     }
@@ -1758,7 +1768,7 @@ struct timer_api final
   template <typename Config, typename ChannelConfig> static result<std::uint32_t> capture_value() noexcept
   {
 #if defined(CONFIG_COUNTER_CAPTURE)
-    using state = timer_channel_state<Config, ChannelConfig>;
+    using state = timer_channel_state<Config, ChannelConfig::channel_index>;
     if (!state::capture_enabled.load())
     {
       return status::unsupported;
@@ -1783,21 +1793,30 @@ struct timer_api final
       return status::invalid_argument;
     }
 
-    using state = timer_channel_state<Config, ChannelConfig>;
+    using state = timer_channel_state<Config, ChannelConfig::channel_index>;
     constexpr auto channel = static_cast<std::uint8_t>(ChannelConfig::channel_index - 1U);
-    int rc = 0;
     // Clear before cancelling so a compare handler running set_compare() cannot re-arm after the cancel.
-    if (state::compare_callback.exchange(nullptr) != nullptr)
+    if (const auto callback = state::compare_callback.exchange(nullptr); callback != nullptr)
     {
-      rc = counter_cancel_channel_alarm(dev, channel);
+      const int rc = counter_cancel_channel_alarm(dev, channel);
+      if (rc != 0)
+      {
+        state::compare_callback.store(callback);
+      }
+      return driver_status(rc);
     }
 #if defined(CONFIG_COUNTER_CAPTURE)
-    if (state::capture_enabled.exchange(false))
+    if (state::capture_enabled.load())
     {
-      rc = counter_disable_capture(dev, channel);
+      const int rc = counter_disable_capture(dev, channel);
+      if (rc == 0)
+      {
+        state::capture_enabled.store(false);
+      }
+      return driver_status(rc);
     }
 #endif
-    return driver_status(rc);
+    return status::ok;
 #else
     return status::unsupported;
 #endif
@@ -3359,8 +3378,8 @@ template <> struct backend_traits<zephyr_tag> final
   }
 
   /// @brief Reports the backend's timer capabilities.
-  /// @details Compare uses counter alarms; input capture additionally needs CONFIG_COUNTER_CAPTURE and a driver that
-  ///          implements it. channel_count is a compile-time ceiling; the device's channel count is checked at runtime.
+  /// @details Compare needs counter alarms with guard-period support; input capture needs CONFIG_COUNTER_CAPTURE and
+  ///          driver support. The device's runtime channel count may be lower than channel_count.
   static consteval struct timer_capability timer_capability() noexcept
   {
 #if defined(__ZEPHYR__) && !defined(CONFIG_COUNTER)

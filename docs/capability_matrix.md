@@ -111,7 +111,7 @@ unsupported rather than a single blocking conversion.
 Zephyr SPI requires `CONFIG_SPI`. Automatic-mode full-duplex callbacks require
 `CONFIG_SPI_ASYNC` and driver support; explicit DMA is not advertised. Zephyr
 timers require `CONFIG_COUNTER` and support checked reads, one-shot absolute
-compare alarms through `set_compare`, and input capture when
+compare alarms through `set_compare` on drivers with guard-period support, and input capture when
 `CONFIG_COUNTER_CAPTURE` is enabled; DMA is not supported. The capability
 advertises four channels, and the device's runtime channel count is checked.
 STM32 HAL/LL implement input capture and one-shot compare on channels 1-4 of an
