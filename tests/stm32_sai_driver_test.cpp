@@ -504,7 +504,11 @@ int main()
   assert(automatic::initialize() != status::ok && tx_done == notifications);
   fake::abort_result = HAL_OK;
   fake::dma_start_result = HAL_OK;
+#if MICROHAL_ENABLE_STM32_HAL && MICROHAL_ENABLE_STM32_LL
   assert(microhal::backends::stm32::ll::i2s_api::abort<automatic_tx>() == status::ok);
+#else
+  assert(automatic::abort() == status::ok);
+#endif
   assert(automatic_handle.TxCpltCallback == board_tx_callback && tx_done == notifications);
   assert(automatic::initialize() == status::ok);
   assert(automatic::start_dma_tx<on_tx>(samples) == status::ok);
