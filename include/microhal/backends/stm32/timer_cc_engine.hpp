@@ -77,6 +77,13 @@ template <auto Handler> void notify() noexcept
 
 template <std::uint8_t Channel>
 inline constexpr std::uint8_t channel_bit = static_cast<std::uint8_t>(1U << (Channel - 1U));
+
+/// @brief Tests the shared claim while the caller holds irq_guard through the PWM register update.
+template <std::uintptr_t Base, std::uint8_t Channel> bool compare_claimed() noexcept
+{
+  return (compare_claims<Base>.load(std::memory_order_relaxed) & channel_bit<Channel>) != 0U;
+}
+
 template <std::uint8_t Channel> inline constexpr std::uint32_t interrupt_enable = TIM_DIER_CC1IE << (Channel - 1U);
 template <std::uint8_t Channel> inline constexpr std::uint32_t event_flag = TIM_SR_CC1IF << (Channel - 1U);
 template <std::uint8_t Channel> inline constexpr std::uint32_t overcapture_flag = TIM_SR_CC1OF << (Channel - 1U);

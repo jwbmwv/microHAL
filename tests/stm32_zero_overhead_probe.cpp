@@ -99,6 +99,10 @@ extern "C"
   {
     if (duty > 1'000U)
       return status::invalid_argument;
+    // A direct CCR1 update must also exclude a concurrent compare claim.
+    backends::stm32::timer_cc::irq_guard guard{};
+    if ((backends::stm32::timer_cc::compare_claims<TIM2_BASE>.load(std::memory_order_relaxed) & 1U) != 0U)
+      return status::error;
     LL_TIM_OC_SetCompareCH1(TIM2, backends::stm32::pwm_compare_value(LL_TIM_GetAutoReload(TIM2), duty));
     return status::ok;
   }
@@ -111,6 +115,10 @@ extern "C"
   {
     if (duty > 1'000U)
       return status::invalid_argument;
+    // A direct CCR1 update must also exclude a concurrent compare claim.
+    backends::stm32::timer_cc::irq_guard guard{};
+    if ((backends::stm32::timer_cc::compare_claims<TIM3_BASE>.load(std::memory_order_relaxed) & 1U) != 0U)
+      return status::error;
     const auto reload = static_cast<std::uint16_t>(LL_TIM_GetAutoReload(TIM3));
     const std::uint32_t compare = ((reload + 1U) * duty) / 1'000U;
     // TIM3 has a 16-bit CCR: full duty at ARR = 0xFFFF must saturate rather than wrap to 0.

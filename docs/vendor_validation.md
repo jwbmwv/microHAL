@@ -46,8 +46,9 @@ board.
 The F407 code-generation check uses Arm GCC at `-O2` with separate function sections, no LTO
 and no identical-function folding. `scripts/check_stm32_zero_overhead.sh` checks nonempty
 sections, facade size versus direct size, and relocation kinds and targets, allowing different
-branch layouts. Simple GPIO and timer calls must also match byte for byte. PWM must not call
-a division helper. The serial baselines preserve address checks, timeouts and status mapping;
+branch layouts. Simple GPIO and timer calls must also match byte for byte. Both PWM paths guard
+the compare register against concurrent claims. Their only external reference must be
+the timer claim byte, and neither may call a division helper. The serial baselines preserve address checks, timeouts and status mapping;
 polled UART and ADC call the same stateful backend directly. This measures entry points, not
 total firmware size or execution time.
 

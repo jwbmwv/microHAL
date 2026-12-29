@@ -43,8 +43,18 @@ for probe in gpio uart polled_uart spi i2c pwm pwm16 adc timer; do
       fi
       instruction=str
       if [[ "$probe" == timer ]]; then instruction=ldr; fi
-      if [[ -s "$work/facade.rel" ]] ||
-         ! "$objdump" -d -j ".text.${probe}_facade" "$object" | grep -E "[[:space:]]$instruction([.]w)?[[:space:]]" > /dev/null; then
+      # The PWM guard reads one shared claim byte. Require that data reference and reject helper calls.
+      if [[ "$probe" == pwm || "$probe" == pwm16 ]]; then
+        if [[ $(wc -l < "$work/facade.rel") != 1 ]] ||
+           ! grep -Eq '^R_ARM_ABS32 [^ ]*timer_cc14compare_claims' "$work/facade.rel"; then
+          echo "STM32 $probe: expected only the timer compare claim reference" >&2
+          exit 1
+        fi
+      elif [[ -s "$work/facade.rel" ]]; then
+        echo "STM32 $probe: unexpected external reference" >&2
+        exit 1
+      fi
+      if ! "$objdump" -d -j ".text.${probe}_facade" "$object" | grep -E "[[:space:]]$instruction([.]w)?[[:space:]]" > /dev/null; then
         echo "STM32 $probe: expected inline register access without external helpers" >&2
         exit 1
       fi

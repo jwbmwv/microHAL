@@ -775,8 +775,18 @@ template <typename Backend> void shared_compare_ownership()
   reset_registers();
   events = 0;
   expect(owner::initialize() == status::ok && other::initialize() == status::ok, "two bindings for TIM2");
+  using output_config = microhal::pwm::pwm_config<2U, 2U, 1000U, pwm_polarity::active_high, false, tim2_binding>;
+  using output = pwm<std::conditional_t<std::is_same_v<Backend, hal>, ll, hal>, output_config>;
+  expect(output::initialize() == status::ok && output::stop() == status::ok, "configure PWM before compare claims CH2");
   expect(owner::template enable_capture_compare<compare_ch2, &count_event>() == status::ok, "CH2 claimed");
   expect(owner::template set_compare<compare_ch2>(100U) == status::ok, "owner arms CH2");
+  const auto mode = TIM2->CCMR1;
+  const auto enables = TIM2->CCER;
+  expect(output::initialize() != status::ok && output::start() != status::ok,
+         "PWM cannot configure or start a claimed channel");
+  expect(output::set_duty_cycle(500U) != status::ok && output::stop() != status::ok,
+         "PWM cannot modify a claimed channel");
+  expect(TIM2->CCMR1 == mode && TIM2->CCER == enables && TIM2->CCR2 == 100U, "compare registers unchanged");
   expect(other::template enable_capture_compare<compare_ch2, &count_event>() == status::busy,
          "another configuration cannot claim the same compare");
   expect(other::template set_compare<compare_ch2>(200U) == status::invalid_argument, "non-owner cannot re-arm CH2");
@@ -791,6 +801,8 @@ template <typename Backend> void shared_compare_ownership()
   expect(owner::template disable_capture_compare<compare_ch2>() == status::ok, "owner releases CH2");
   expect(other::template enable_capture_compare<compare_ch2, &count_event>() == status::ok, "CH2 can be reclaimed");
   expect(other::template disable_capture_compare<compare_ch2>() == status::ok, "CH2 released");
+  expect(output::initialize() == status::ok && output::start() == status::ok && output::stop() == status::ok,
+         "PWM can reclaim released CH2");
 }
 
 template <typename Backend> void input_capture(const char* backend)

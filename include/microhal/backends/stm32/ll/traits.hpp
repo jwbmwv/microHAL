@@ -3150,6 +3150,13 @@ struct pwm_api final
   template <typename Config> static bool initialize() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     static_assert(!Config::enable_dead_time, "microHAL: STM32 PWM dead-time generation is not implemented.");
     static_assert(Config::prescaler <= 65'535U, "microHAL: STM32 PWM prescaler exceeds the hardware limit.");
     static_assert(Config::period >= 2U, "microHAL: STM32 PWM needs a valid binding timer clock and period.");
@@ -3183,9 +3190,16 @@ struct pwm_api final
   }
 
   /// @copybrief microhal::pwm::output::set_duty_cycle
-  template <typename Config> static void set_duty_cycle(const std::uint16_t duty_permille) noexcept
+  template <typename Config> static bool set_duty_cycle(const std::uint16_t duty_permille) noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     std::uint32_t reload = LL_TIM_GetAutoReload(instance);
     std::uint32_t compare_max = UINT32_MAX;
@@ -3219,8 +3233,10 @@ struct pwm_api final
     {
       LL_TIM_OC_SetCompareCH4(instance, compare_value);
     }
+    return true;
 #else
     (void)duty_permille;
+    return false;
 #endif
   }
 
@@ -3228,6 +3244,13 @@ struct pwm_api final
   template <typename Config> static bool start() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     LL_TIM_CC_EnableChannel(instance, channel<Config>());
 #if defined(IS_TIM_BREAK_INSTANCE)
@@ -3248,6 +3271,13 @@ struct pwm_api final
   template <typename Config> static bool stop() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     LL_TIM_CC_DisableChannel(instance, channel<Config>());
     // Other channels of this timer may still be generating PWM; stop the shared counter only for the last one.
@@ -3366,6 +3396,25 @@ template <typename Config> consteval bool i2s_uses_sai() noexcept
 
 struct i2s_api final
 {
+  /// @brief Retry SAI DMA cleanup, including a failed start that still owns the block.
+  template <typename Config> static status abort() noexcept
+  {
+#if MICROHAL_ENABLE_STM32_HAL
+    if constexpr (i2s_uses_sai<Config>())
+    {
+      return backends::stm32::hal::i2s_api::template abort<Config>();
+    }
+#endif
+    return status::unsupported;
+  }
+
+  template <typename Config>
+    requires(configured_transfer_mode<Config>() == transfer_mode::automatic)
+  static status stop() noexcept
+  {
+    return abort<Config>();
+  }
+
   /// @copybrief microhal::i2s::interface::initialize
   template <typename Config> static bool initialize() noexcept
   {

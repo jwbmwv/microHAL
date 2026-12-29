@@ -2950,7 +2950,7 @@ struct watchdog_api final
 struct i2s_api final
 {
 #if defined(CONFIG_I2S)
-  enum class phase
+  enum class phase : std::uint8_t
   {
     idle,
     running,
@@ -2966,48 +2966,72 @@ struct i2s_api final
     static const struct device* port() noexcept
     {
       if constexpr (Direction == I2S_DIR_TX && requires { Config::binding::tx_device; })
+      {
         return Config::binding::tx_device;
+      }
       else if constexpr (Direction == I2S_DIR_RX && requires { Config::binding::rx_device; })
+      {
         return Config::binding::rx_device;
+      }
       else
+      {
         return device_from_config<Config>();
+      }
     }
 
     static status configure(const struct i2s_config* cfg) noexcept
     {
-      if (!cfg || !cfg->mem_slab || !cfg->block_size || cfg->block_size > cfg->mem_slab->info.block_size ||
-          cfg->word_size != 16U || !cfg->frame_clk_freq)
+      if (cfg == nullptr || cfg->mem_slab == nullptr || cfg->block_size == 0U ||
+          cfg->block_size > cfg->mem_slab->info.block_size || cfg->word_size != 16U || cfg->frame_clk_freq == 0U)
+      {
         return status::invalid_argument;
-      if (!port() || !device_is_ready(port()))
+      }
+      if (port() == nullptr || !device_is_ready(port()))
+      {
         return status::error;
+      }
       return driver_status(i2s_configure(port(), Direction, cfg));
     }
 
-    static status start() noexcept
+    static status queue(std::span<const std::uint16_t> samples) noexcept
+    {
+      // Zephyr copies into the TX slab and releases the block if queueing fails.
+      // Its API accepts a mutable pointer even though it copies from the source.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+      return driver_status(i2s_buf_write(port(), const_cast<std::uint16_t*>(samples.data()), samples.size_bytes()));
+    }
+
+    static status start(i2s_dir direction = Direction) noexcept
     {
       if (state == phase::running)
+      {
         return status::ok;
+      }
       if (state == phase::drop_pending)
+      {
         return status::busy;
-      const int rc = i2s_trigger(port(), Direction, I2S_TRIGGER_START);
-      if (rc != 0)
+      }
+      const int result_code = i2s_trigger(port(), direction, I2S_TRIGGER_START);
+      if (result_code != 0)
       {
         // A queued TX block belongs to the driver even when START fails.
         state = phase::drop_pending;
-        const auto dropped = drop();
-        return dropped != status::ok ? dropped : driver_status(rc);
+        const auto dropped = drop(direction);
+        return dropped != status::ok ? dropped : driver_status(result_code);
       }
       state = phase::running;
       return status::ok;
     }
 
-    static status drop() noexcept
+    static status drop(i2s_dir direction = Direction) noexcept
     {
       if (state == phase::idle)
+      {
         return status::ok;
-      const int rc = i2s_trigger(port(), Direction, I2S_TRIGGER_DROP);
-      state = rc == 0 ? phase::idle : phase::drop_pending;
-      return driver_status(rc);
+      }
+      const int result_code = i2s_trigger(port(), direction, I2S_TRIGGER_DROP);
+      state = result_code == 0 ? phase::idle : phase::drop_pending;
+      return driver_status(result_code);
     }
   };
 #endif
@@ -3019,17 +3043,23 @@ struct i2s_api final
     using tx = stream<Config, I2S_DIR_TX>;
     using rx = stream<Config, I2S_DIR_RX>;
     if (tx::state != phase::idle || rx::state != phase::idle)
+    {
       return status::busy;
+    }
     initialized<Config> = false;
     const auto* tx_cfg = i2s_tx_config_from_config<Config>();
     const auto* rx_cfg = i2s_rx_config_from_config<Config>();
     if (!tx_cfg && !rx_cfg)
+    {
       return status::invalid_argument;
-    auto rc = tx_cfg ? tx::configure(tx_cfg) : status::ok;
-    if (rc == status::ok && rx_cfg)
-      rc = rx::configure(rx_cfg);
-    initialized<Config> = rc == status::ok;
-    return rc;
+    }
+    auto result_code = tx_cfg ? tx::configure(tx_cfg) : status::ok;
+    if (result_code == status::ok && rx_cfg)
+    {
+      result_code = rx::configure(rx_cfg);
+    }
+    initialized<Config> = result_code == status::ok;
+    return result_code;
 #else
     return status::unsupported;
 #endif
@@ -3041,14 +3071,24 @@ struct i2s_api final
 #if defined(CONFIG_I2S)
     using tx = stream<Config, I2S_DIR_TX>;
     if (!i2s_tx_config_from_config<Config>())
+    {
       return status::unsupported;
+    }
     if (!initialized<Config>)
+    {
       return status::error;
+    }
     if (tx::state == phase::drop_pending)
+    {
       return status::busy;
-    // Zephyr copies into a TX slab and releases that block if queueing fails.
-    const int rc = i2s_buf_write(tx::port(), const_cast<std::uint16_t*>(samples.data()), samples.size_bytes());
-    return rc == 0 ? tx::start() : driver_status(rc);
+    }
+    using rx = stream<Config, I2S_DIR_RX>;
+    if (tx::state == phase::idle && rx::state != phase::idle && tx::port() == rx::port())
+    {
+      return status::busy;
+    }
+    const auto queued = tx::queue(samples);
+    return queued == status::ok ? tx::start() : queued;
 #else
     (void)samples;
     return status::unsupported;
@@ -3062,22 +3102,39 @@ struct i2s_api final
     using rx = stream<Config, I2S_DIR_RX>;
     const auto* cfg = i2s_rx_config_from_config<Config>();
     if (!cfg)
+    {
       return status::unsupported;
+    }
     if (!initialized<Config>)
+    {
       return status::error;
+    }
     if (!cfg->mem_slab || samples.size_bytes() != cfg->block_size)
+    {
       return status::invalid_argument;
+    }
+    using tx = stream<Config, I2S_DIR_TX>;
+    if (rx::state == phase::idle && tx::state != phase::idle && rx::port() == tx::port())
+    {
+      return status::busy;
+    }
     const auto started = rx::start();
     if (started != status::ok)
+    {
       return started;
+    }
 
     void* block = nullptr;
     std::size_t bytes_read = 0U;
-    const int rc = i2s_read(rx::port(), &block, &bytes_read);
-    if (rc != 0)
-      return driver_status(rc);
+    const int result_code = i2s_read(rx::port(), &block, &bytes_read);
+    if (result_code != 0)
+    {
+      return driver_status(result_code);
+    }
     if (bytes_read == samples.size_bytes())
+    {
       std::memcpy(samples.data(), block, bytes_read);
+    }
     k_mem_slab_free(cfg->mem_slab, block);
     return bytes_read == samples.size_bytes() ? status::ok : status::io_error;
 #else
@@ -3094,11 +3151,58 @@ struct i2s_api final
 #if defined(CONFIG_I2S)
     const auto* cfg = i2s_rx_config_from_config<Config>();
     if (!cfg)
+    {
       return status::unsupported;
+    }
     if (receive_buffer.size_bytes() != cfg->block_size)
+    {
       return status::invalid_argument;
-    if (stream<Config, I2S_DIR_RX>::state == phase::drop_pending)
+    }
+    using tx = stream<Config, I2S_DIR_TX>;
+    using rx = stream<Config, I2S_DIR_RX>;
+    if (rx::state == phase::drop_pending)
+    {
       return status::busy;
+    }
+    if (tx::port() == rx::port())
+    {
+      // A shared controller has one READY state. Queue before the single duplex START.
+      const auto* tx_cfg = i2s_tx_config_from_config<Config>();
+      if (!tx_cfg)
+      {
+        return status::unsupported;
+      }
+      if (tx_cfg->block_size != cfg->block_size || transmit_buffer.size_bytes() != tx_cfg->block_size)
+      {
+        return status::invalid_argument;
+      }
+      if (!initialized<Config>)
+      {
+        return status::error;
+      }
+      if (tx::state != rx::state)
+      {
+        return status::busy;
+      }
+      const auto queued = tx::queue(transmit_buffer);
+      if (queued != status::ok)
+      {
+        return queued;
+      }
+      const auto started = tx::start(I2S_DIR_BOTH);
+      rx::state = tx::state;
+      if (started != status::ok)
+      {
+        return started;
+      }
+      const auto received = receive_blocking<Config>(receive_buffer);
+      if (received == status::ok)
+      {
+        return received;
+      }
+      const auto dropped = stop<Config>();
+      return dropped == status::ok ? received : dropped;
+    }
     const auto sent = transmit_blocking<Config>(transmit_buffer);
     return sent == status::ok ? receive_blocking<Config>(receive_buffer) : sent;
 #else
@@ -3112,9 +3216,19 @@ struct i2s_api final
   template <typename Config> static status stop() noexcept
   {
 #if defined(CONFIG_I2S)
-    const auto rx = stream<Config, I2S_DIR_RX>::drop();
-    const auto tx = stream<Config, I2S_DIR_TX>::drop();
-    return rx != status::ok ? rx : tx;
+    using tx = stream<Config, I2S_DIR_TX>;
+    using rx = stream<Config, I2S_DIR_RX>;
+    if (tx::state != phase::idle && rx::state != phase::idle && tx::port() == rx::port())
+    {
+      const auto dropped = tx::drop(I2S_DIR_BOTH);
+      rx::state = tx::state;
+      {
+        return dropped;
+      }
+    }
+    const auto received = rx::drop();
+    const auto sent = tx::drop();
+    return received != status::ok ? received : sent;
 #else
     return status::unsupported;
 #endif

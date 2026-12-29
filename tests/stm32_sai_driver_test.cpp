@@ -120,7 +120,7 @@ namespace fake
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
 // state.
 SAI_Block_TypeDef block_a{}, block_b{};
-HAL_StatusTypeDef abort_result = HAL_OK;
+HAL_StatusTypeDef abort_result = HAL_OK, dma_start_result = HAL_OK;
 std::uint32_t polled_error{}, sr_after_abort{}, protocol{}, data_size{}, slots{}, timeout{};
 int aborts{}, deinits{}, tx_polled{}, rx_polled{}, tx_it{}, tx_dma{}, rx_dma{};
 const std::uint8_t* tx_data{};
@@ -273,7 +273,7 @@ HAL_StatusTypeDef HAL_SAI_Transmit_DMA(SAI_HandleTypeDef* device_handle, const s
   device_handle->State = HAL_SAI_STATE_BUSY_TX;
   device_handle->hdmatx->State = HAL_DMA_STATE_BUSY;
   fake::queued(device_handle, data, size);
-  return HAL_OK;
+  return fake::dma_start_result;
 }
 HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef* device_handle, std::uint8_t* /*unused*/,
                                       std::uint16_t /*unused*/)
@@ -490,6 +490,27 @@ int main()
   assert(fake::aborts == aborts_before + 1 && dma_rx.State == HAL_DMA_STATE_READY);
   assert(receiver::start_dma_rx<on_rx>(received) == status::unsupported && fake::rx_dma == 1);
   assert(receiver::initialize() == status::ok);
+
+  // A start error may leave DMA active. Neither a late IRQ nor a failed retry can release ownership.
+  assert(automatic::initialize() == status::ok);
+  automatic_handle.TxCpltCallback = board_tx_callback;
+  const auto notifications = tx_done;
+  fake::dma_start_result = HAL_ERROR;
+  fake::abort_result = HAL_BUSY;
+  assert(automatic::start_dma_tx<on_tx>(samples) == status::error);
+  assert(automatic::stop() != status::ok);
+  assert(automatic_handle.TxCpltCallback != board_tx_callback);
+  automatic_handle.TxCpltCallback(&automatic_handle);
+  assert(automatic::initialize() != status::ok && tx_done == notifications);
+  fake::abort_result = HAL_OK;
+  fake::dma_start_result = HAL_OK;
+  assert(microhal::backends::stm32::ll::i2s_api::abort<automatic_tx>() == status::ok);
+  assert(automatic_handle.TxCpltCallback == board_tx_callback && tx_done == notifications);
+  assert(automatic::initialize() == status::ok);
+  assert(automatic::start_dma_tx<on_tx>(samples) == status::ok);
+  assert(automatic::stop() == status::ok);
+  assert(automatic::abort() == status::ok);
+  assert(i2s<spi_automatic>::stop() == status::unsupported);
 
   // A non-SAI address never reaches the SAI engine; this build has no SPI/I2S engine to serve it.
   assert(i2s<spi_polled>::initialize() == status::unsupported);

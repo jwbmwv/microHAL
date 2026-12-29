@@ -4432,6 +4432,13 @@ struct pwm_api final
   template <typename Config> static bool initialize() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     static_assert(!Config::enable_dead_time, "microHAL: STM32 PWM dead-time generation is not implemented.");
     static_assert(Config::prescaler <= 65'535U, "microHAL: STM32 PWM prescaler exceeds the hardware limit.");
     static_assert(Config::period >= 2U, "microHAL: STM32 PWM needs a valid binding timer clock and period.");
@@ -4462,9 +4469,16 @@ struct pwm_api final
   }
 
   /// @copybrief microhal::pwm::output::set_duty_cycle
-  template <typename Config> static void set_duty_cycle(const std::uint16_t duty_permille) noexcept
+  template <typename Config> static bool set_duty_cycle(const std::uint16_t duty_permille) noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     auto& handle_storage = handle<Config>();
     std::uint32_t compare_value =
         ::microhal::backends::stm32::pwm_compare_value(handle_storage.Init.Period, duty_permille);
@@ -4477,8 +4491,10 @@ struct pwm_api final
     }
 #endif
     __HAL_TIM_SET_COMPARE(&handle_storage, channel<Config>(), compare_value);
+    return true;
 #else
     (void)duty_permille;
+    return false;
 #endif
   }
 
@@ -4486,6 +4502,13 @@ struct pwm_api final
   template <typename Config> static bool start() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     auto& handle_storage = handle<Config>();
     if (HAL_TIM_PWM_Start(&handle_storage, channel<Config>()) == HAL_OK) [[likely]]
     {
@@ -4501,6 +4524,13 @@ struct pwm_api final
   template <typename Config> static bool stop() noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_TIM
+#if defined(TIM_CCER_CC1E)
+    [[maybe_unused]] timer_cc::irq_guard guard{};
+    if (timer_cc::compare_claimed<peripheral_base_address<Config>(), Config::channel>())
+    {
+      return false;
+    }
+#endif
     auto& handle_storage = handle<Config>();
     if (HAL_TIM_PWM_Stop(&handle_storage, channel<Config>()) == HAL_OK) [[likely]]
     {
@@ -4596,6 +4626,25 @@ struct watchdog_api final
 
 struct i2s_api final
 {
+  /// @brief Retry SAI DMA cleanup, including a failed start that still owns the block.
+  template <typename Config> static status abort() noexcept
+  {
+#if MICROHAL_STM32_HAL_HAS_SAI && defined(USE_HAL_SAI_REGISTER_CALLBACKS) && USE_HAL_SAI_REGISTER_CALLBACKS == 1
+    if constexpr (sai_block_config<Config>())
+    {
+      return sai_automatic_api<Config>::abort();
+    }
+#endif
+    return status::unsupported;
+  }
+
+  template <typename Config>
+    requires(configured_transfer_mode<Config>() == transfer_mode::automatic)
+  static status stop() noexcept
+  {
+    return abort<Config>();
+  }
+
 #if MICROHAL_STM32_HAL_HAS_SAI
   /**
    * @brief Returns the SAI audio-block handle owned by an I2S configuration that selects an SAI block.

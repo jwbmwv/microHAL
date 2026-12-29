@@ -2074,6 +2074,10 @@ template <typename Config> struct sai_automatic_api
     return polled({}, samples);
   }
 #if defined(USE_HAL_SAI_REGISTER_CALLBACKS) && USE_HAL_SAI_REGISTER_CALLBACKS == 1
+  static status abort() noexcept
+  {
+    return engine::abort<Config>();
+  }
   /// @brief Starts a finite DMA transmit that reports completion to @p Handler.
   template <auto Handler> static status start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
   {

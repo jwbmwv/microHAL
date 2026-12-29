@@ -160,8 +160,11 @@ the next transfer.
 
 Explicit polled mode reports `timeout` directly. The legacy `automatic` functions
 return `bool`, so the facade reports `status::error`. `transfer_status()` then holds
-the detailed result, such as `busy`, `timeout` or `unsupported`. Automatic `abort()`
-reports `unsupported`, as for SPI-I2S.
+the detailed result, such as `busy`, `timeout` or `unsupported`. For automatic SAI DMA with
+registered callbacks, both STM32 tags support `stop()` and `abort()`. If a failed
+start also fails to stop DMA, retain the buffer and retry cancellation. The block
+stays claimed until cleanup succeeds. Reinitialize it before the next transfer.
+Automatic SPI-I2S cancellation remains unsupported.
 
 STM32 CAN, timer and PWM configs require a typed binding with `base_address`;
 `can_config`, `timer_config` and `pwm_config` accept that binding as a trailing
@@ -219,6 +222,9 @@ even after a match or period change. A claimed channel or one with CCxE or CCxNE
 set, for example by PWM, reports `busy`. The board enables the TIMx NVIC line and
 calls `timer<...>::handle_interrupt()` with the owning configuration from the vector.
 The engine leaves flags of other channels alone.
+While a compare owns the channel, PWM initialization, start, duty updates and stop
+return `status::error` without modifying the timer, including through the other STM32
+backend. Disable the compare and reinitialize PWM before starting that output.
 `HAL_TIM_Base_Stop` leaves the counter running while any
 CCxE bit is set. With a full 32-bit period the auto-reload is `0xFFFF'FFFE`, so derive
 the wrap from `period()`.

@@ -125,8 +125,13 @@ caught during Zephyr builds.
   Success means queued, not played. `receive_blocking()` requires a full
   block, releases it even on a size mismatch and never copies a partial block.
   The Zephyr configuration timeout applies to driver waits, not the whole
-  duplex call. `transfer_blocking()` submits TX, then reads the next RX block;
-  it cannot guarantee sample alignment or roll back TX on RX failure.
+  duplex call. For a shared device, use compatible TX and RX settings with
+  equal block sizes. `transfer_blocking()` queues TX and issues one
+  `I2S_DIR_BOTH` START, then reads RX. Subsequent transfers reuse the running
+  stream. Stop a single active direction before switching to duplex.
+  A failed duplex START or read triggers a joint DROP. If DROP fails, retry
+  `stop()` before reusing either direction. Separate devices still start
+  independently. RX failure cannot undo samples already transmitted.
   After an xrun use `stop()` (DROP, not drain) and re-prime the stream.
   Retry a failed DROP before reusing that direction. Verify in-flight DMA
   reclamation and clock synchronization with the actual driver and board.

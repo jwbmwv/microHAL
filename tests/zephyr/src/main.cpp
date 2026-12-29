@@ -1040,7 +1040,8 @@ static bool fail_rx_config;
 
 static int configure_audio(const struct device* dev, i2s_dir dir, const i2s_config* cfg)
 {
-  if (dir != *static_cast<const i2s_dir*>(dev->config))
+  const auto supported = *static_cast<const i2s_dir*>(dev->config);
+  if (dir == I2S_DIR_BOTH || (supported != I2S_DIR_BOTH && dir != supported))
     return -EINVAL;
   if (dir == I2S_DIR_RX && fail_rx_config)
     return -EIO;
@@ -1053,21 +1054,39 @@ static const i2s_config* get_audio_config(const struct device*, i2s_dir dir)
   return audio_config[dir];
 }
 
-static int trigger_audio(const struct device*, i2s_dir dir, i2s_trigger_cmd cmd)
+static unsigned duplex_starts;
+static unsigned duplex_drops;
+static int trigger_audio(const struct device* dev, i2s_dir dir, i2s_trigger_cmd cmd)
 {
+  const bool shared = *static_cast<const i2s_dir*>(dev->config) == I2S_DIR_BOTH;
+  if (dir == I2S_DIR_BOTH && !shared)
+    return -EINVAL;
+  const bool tx = dir != I2S_DIR_RX;
+  const bool rx = dir != I2S_DIR_TX;
   if (cmd == I2S_TRIGGER_START)
   {
-    if (fail_start || audio_running[dir] || (dir == I2S_DIR_TX && !queued_tx))
+    if (dir == I2S_DIR_BOTH)
+      ++duplex_starts;
+    if (fail_start || ((shared || tx) && audio_running[I2S_DIR_TX]) || ((shared || rx) && audio_running[I2S_DIR_RX]) ||
+        (tx && !queued_tx))
       return -EIO;
-    audio_running[dir] = true;
+    if (tx)
+      audio_running[I2S_DIR_TX] = true;
+    if (rx)
+      audio_running[I2S_DIR_RX] = true;
     return 0;
   }
   if (cmd != I2S_TRIGGER_DROP)
     return -ENOTSUP;
   if (fail_drop)
     return -EBUSY;
-  audio_running[dir] = false;
-  if (dir == I2S_DIR_TX && queued_tx)
+  if (dir == I2S_DIR_BOTH)
+    ++duplex_drops;
+  if (rx)
+    audio_running[I2S_DIR_RX] = false;
+  if (tx)
+    audio_running[I2S_DIR_TX] = false;
+  if (tx && queued_tx)
   {
     k_mem_slab_free(&audio_slab, queued_tx);
     queued_tx = nullptr;
@@ -1103,6 +1122,9 @@ static constexpr i2s_dir rx_dir = I2S_DIR_RX;
 DEVICE_DEFINE(test_tx, "test_tx", nullptr, nullptr, nullptr, &tx_dir, POST_KERNEL, 90, &test_audio_api);
 DEVICE_DEFINE(test_rx, "test_rx", nullptr, nullptr, nullptr, &rx_dir, POST_KERNEL, 90, &test_audio_api);
 
+static constexpr i2s_dir both_dir = I2S_DIR_BOTH;
+DEVICE_DEFINE(test_both, "test_both", nullptr, nullptr, nullptr, &both_dir, POST_KERNEL, 90, &test_audio_api);
+
 struct audio_binding
 {
   static constexpr const struct device* tx_device{DEVICE_GET(test_tx)};
@@ -1115,6 +1137,51 @@ using audio =
     microhal::i2s::interface<zephyr_backend,
                              microhal::i2s::bound_i2s_config<audio_binding, microhal::i2s_mode::master_tx,
                                                              microhal::i2s_standard::philips, 16000, false, false>>;
+
+struct duplex_binding : audio_binding
+{
+  static constexpr const struct device* tx_device{DEVICE_GET(test_both)};
+  static constexpr const struct device* rx_device{DEVICE_GET(test_both)};
+};
+using duplex_audio =
+    microhal::i2s::interface<zephyr_backend,
+                             microhal::i2s::bound_i2s_config<duplex_binding, microhal::i2s_mode::master_tx,
+                                                             microhal::i2s_standard::philips, 16000, false, false>>;
+
+ZTEST(microhal_zephyr, test_shared_i2s_start_and_cleanup)
+{
+  std::array<std::uint16_t, 4> tx{1, 2, 3, 4}, rx{};
+  duplex_starts = duplex_drops = 0;
+  zassert_equal(duplex_audio::initialize(), microhal::status::ok);
+  for (int i = 0; i < 3; ++i)
+  {
+    ++tx[0];
+    zassert_equal(duplex_audio::transfer_blocking(tx, rx), microhal::status::ok);
+    zassert_mem_equal(rx.data(), tx.data(), sizeof(tx));
+  }
+  zassert_equal(duplex_starts, 1U);
+  zassert_equal(duplex_audio::stop(), microhal::status::ok);
+  zassert_equal(duplex_drops, 1U);
+  zassert_equal(duplex_audio::transmit_blocking(tx), microhal::status::ok);
+  zassert_equal(duplex_audio::transfer_blocking(tx, rx), microhal::status::busy);
+  zassert_equal(duplex_audio::stop(), microhal::status::ok);
+  zassert_equal(k_mem_slab_num_used_get(&audio_slab), 0U);
+  fail_start = fail_drop = true;
+  zassert_equal(duplex_audio::transfer_blocking(tx, rx), microhal::status::busy);
+  fail_start = fail_drop = false;
+  zassert_equal(duplex_audio::transfer_blocking(tx, rx), microhal::status::busy);
+  zassert_equal(k_mem_slab_num_used_get(&audio_slab), 1U);
+  zassert_equal(duplex_audio::stop(), microhal::status::ok);
+  zassert_equal(duplex_drops, 2U);
+  zassert_equal(k_mem_slab_num_used_get(&audio_slab), 0U);
+  short_read = true;
+  zassert_equal(duplex_audio::transfer_blocking(tx, rx), microhal::status::io_error);
+  short_read = false;
+  zassert_equal(duplex_drops, 3U);
+  zassert_equal(duplex_audio::transfer_blocking(tx, rx), microhal::status::ok);
+  zassert_equal(duplex_audio::stop(), microhal::status::ok);
+  zassert_equal(k_mem_slab_num_used_get(&audio_slab), 0U);
+}
 
 ZTEST(microhal_zephyr, test_i2s_retry_failed_cleanup)
 {
