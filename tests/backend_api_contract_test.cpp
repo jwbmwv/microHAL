@@ -224,10 +224,9 @@ template <typename Backend, microhal::peripheral_kind Peripheral> consteval bool
   return microhal::capability_for<Backend, Peripheral>().supported;
 }
 
-template <typename Backend> consteval bool backend_contract_holds() noexcept
+template <typename Backend> consteval bool gpio_backend_contract_holds() noexcept
 {
   using namespace microhal;
-
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::gpio>())
   {
     if constexpr (!(requires {
@@ -240,7 +239,12 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool i2c_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::i2c>())
   {
     if constexpr (!(requires {
@@ -262,7 +266,12 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool spi_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::spi>())
   {
     if constexpr (!(requires {
@@ -281,13 +290,19 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::qspi>() &&
-                !(requires { qspi_api_t<Backend>::template initialize<qspi_cfg>(); }))
-  {
-    return false;
-  }
+template <typename Backend> consteval bool qspi_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::qspi>() ||
+         requires { qspi_api_t<Backend>::template initialize<qspi_cfg>(); };
+}
 
+template <typename Backend> consteval bool uart_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::uart>())
   {
     if constexpr (!(requires {
@@ -320,7 +335,12 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       }
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool rtc_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::rtc>())
   {
     if constexpr (!(requires {
@@ -340,16 +360,22 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::flash>() && !(requires {
-                  flash_api_t<Backend>::template erase<flash_cfg>(0U, 0U);
-                  flash_api_t<Backend>::template program<flash_cfg>(0U, std::span<const std::uint8_t>{});
-                  flash_api_t<Backend>::template read<flash_cfg>(0U, std::span<std::uint8_t>{});
-                }))
-  {
-    return false;
-  }
+template <typename Backend> consteval bool flash_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::flash>() || requires {
+    flash_api_t<Backend>::template erase<flash_cfg>(0U, 0U);
+    flash_api_t<Backend>::template program<flash_cfg>(0U, std::span<const std::uint8_t>{});
+    flash_api_t<Backend>::template read<flash_cfg>(0U, std::span<std::uint8_t>{});
+  };
+}
 
+template <typename Backend> consteval bool timer_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::timer>())
   {
     if constexpr (!(requires {
@@ -360,7 +386,12 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool adc_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::adc>())
   {
     if constexpr (!(requires {
@@ -384,7 +415,12 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool dac_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::dac>())
   {
     if constexpr (!(requires {
@@ -407,7 +443,12 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool can_backend_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::can>())
   {
     if constexpr (!(requires { can_api_t<Backend>::template initialize<can_cfg>(); }))
@@ -442,106 +483,127 @@ template <typename Backend> consteval bool backend_contract_holds() noexcept
       return false;
     }
   }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::usb>() && !(requires {
-                  usb_api_t<Backend>::template initialize<usb_cfg>();
-                  usb_api_t<Backend>::template connect<usb_cfg>();
-                  usb_api_t<Backend>::template disconnect<usb_cfg>();
-                  usb_api_t<Backend>::template endpoint_transmit<usb_cfg>(0U, std::span<const std::uint8_t>{});
-                  usb_api_t<Backend>::template endpoint_receive<usb_cfg>(0U, std::span<std::uint8_t>{});
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::ethernet>() && !(requires {
-                  ethernet_api_t<Backend>::template initialize<ethernet_cfg>();
-                  ethernet_api_t<Backend>::template start<ethernet_cfg>();
-                  ethernet_api_t<Backend>::template stop<ethernet_cfg>();
-                  ethernet_api_t<Backend>::template transmit_frame<ethernet_cfg>(std::span<const std::uint8_t>{});
-                  ethernet_api_t<Backend>::template receive_frame<ethernet_cfg>(std::span<std::uint8_t>{});
-                  ethernet_api_t<Backend>::template set_mac_address<ethernet_cfg>(std::array<std::uint8_t, 6U>{});
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::sd>() && !(requires {
-                  sd_api_t<Backend>::template initialize<sd_cfg>();
-                  sd_api_t<Backend>::template read_blocks<sd_cfg>(0U, std::span<std::uint8_t>{});
-                  sd_api_t<Backend>::template write_blocks<sd_cfg>(0U, std::span<const std::uint8_t>{});
-                  sd_api_t<Backend>::template erase_blocks<sd_cfg>(0U, 0U);
-                  sd_api_t<Backend>::template capacity_blocks<sd_cfg>();
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::dma>() && !(requires {
-                  dma_api_t<Backend>::template initialize<dma_cfg>();
-                  dma_api_t<Backend>::template start_transfer<dma_cfg, null_handler>(0U, 0U, 0U);
-                  dma_api_t<Backend>::template abort<dma_cfg>();
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::pwm>() && !(requires {
-                  pwm_api_t<Backend>::template initialize<pwm_cfg>();
-                  pwm_api_t<Backend>::template set_duty_cycle<pwm_cfg>(0U);
-                  pwm_api_t<Backend>::template start<pwm_cfg>();
-                  pwm_api_t<Backend>::template stop<pwm_cfg>();
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::watchdog>() && !(requires {
-                  watchdog_api_t<Backend>::template initialize<watchdog_cfg>();
-                  watchdog_api_t<Backend>::template start<watchdog_cfg>();
-                  watchdog_api_t<Backend>::template refresh<watchdog_cfg>();
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::i2s>() && !(requires {
-                  i2s_api_t<Backend>::template initialize<i2s_cfg>();
-                  i2s_api_t<Backend>::template transmit_blocking<i2s_cfg>(std::span<const std::uint16_t>{});
-                  i2s_api_t<Backend>::template receive_blocking<i2s_cfg>(std::span<std::uint16_t>{});
-                  i2s_api_t<Backend>::template start_dma_tx<i2s_cfg, null_handler>(std::span<const std::uint16_t>{});
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::rcc>() && !(requires {
-                  rcc_api_t<Backend>::template configure<rcc_cfg>();
-                  rcc_api_t<Backend>::template get_system_clock_hz<rcc_cfg>();
-                  rcc_api_t<Backend>::template enable_peripheral_clock<rcc_cfg>(microhal::peripheral_kind::uart, 0U);
-                  rcc_api_t<Backend>::template disable_peripheral_clock<rcc_cfg>(microhal::peripheral_kind::uart, 0U);
-                }))
-  {
-    return false;
-  }
-
-  if constexpr (peripheral_is_supported<Backend, peripheral_kind::crc>() && !(requires {
-                  crc_api_t<Backend>::template initialize<crc_cfg>();
-                  crc_api_t<Backend>::template calculate<crc_cfg>(std::span<const std::uint8_t>{});
-                  crc_api_t<Backend>::template reset<crc_cfg>();
-                  crc_api_t<Backend>::template get_random<crc_cfg>();
-                }))
-  {
-    return false;
-  }
-
   return true;
 }
 
-template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
+template <typename Backend> consteval bool usb_backend_contract_holds() noexcept
 {
   using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::usb>() || requires {
+    usb_api_t<Backend>::template initialize<usb_cfg>();
+    usb_api_t<Backend>::template connect<usb_cfg>();
+    usb_api_t<Backend>::template disconnect<usb_cfg>();
+    usb_api_t<Backend>::template endpoint_transmit<usb_cfg>(0U, std::span<const std::uint8_t>{});
+    usb_api_t<Backend>::template endpoint_receive<usb_cfg>(0U, std::span<std::uint8_t>{});
+  };
+}
 
+template <typename Backend> consteval bool ethernet_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::ethernet>() || requires {
+    ethernet_api_t<Backend>::template initialize<ethernet_cfg>();
+    ethernet_api_t<Backend>::template start<ethernet_cfg>();
+    ethernet_api_t<Backend>::template stop<ethernet_cfg>();
+    ethernet_api_t<Backend>::template transmit_frame<ethernet_cfg>(std::span<const std::uint8_t>{});
+    ethernet_api_t<Backend>::template receive_frame<ethernet_cfg>(std::span<std::uint8_t>{});
+    ethernet_api_t<Backend>::template set_mac_address<ethernet_cfg>(std::array<std::uint8_t, 6U>{});
+  };
+}
+
+template <typename Backend> consteval bool sd_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::sd>() || requires {
+    sd_api_t<Backend>::template initialize<sd_cfg>();
+    sd_api_t<Backend>::template read_blocks<sd_cfg>(0U, std::span<std::uint8_t>{});
+    sd_api_t<Backend>::template write_blocks<sd_cfg>(0U, std::span<const std::uint8_t>{});
+    sd_api_t<Backend>::template erase_blocks<sd_cfg>(0U, 0U);
+    sd_api_t<Backend>::template capacity_blocks<sd_cfg>();
+  };
+}
+
+template <typename Backend> consteval bool dma_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::dma>() || requires {
+    dma_api_t<Backend>::template initialize<dma_cfg>();
+    dma_api_t<Backend>::template start_transfer<dma_cfg, null_handler>(0U, 0U, 0U);
+    dma_api_t<Backend>::template abort<dma_cfg>();
+  };
+}
+
+template <typename Backend> consteval bool pwm_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::pwm>() || requires {
+    pwm_api_t<Backend>::template initialize<pwm_cfg>();
+    pwm_api_t<Backend>::template set_duty_cycle<pwm_cfg>(0U);
+    pwm_api_t<Backend>::template start<pwm_cfg>();
+    pwm_api_t<Backend>::template stop<pwm_cfg>();
+  };
+}
+
+template <typename Backend> consteval bool watchdog_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::watchdog>() || requires {
+    watchdog_api_t<Backend>::template initialize<watchdog_cfg>();
+    watchdog_api_t<Backend>::template start<watchdog_cfg>();
+    watchdog_api_t<Backend>::template refresh<watchdog_cfg>();
+  };
+}
+
+template <typename Backend> consteval bool i2s_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::i2s>() || requires {
+    i2s_api_t<Backend>::template initialize<i2s_cfg>();
+    i2s_api_t<Backend>::template transmit_blocking<i2s_cfg>(std::span<const std::uint16_t>{});
+    i2s_api_t<Backend>::template receive_blocking<i2s_cfg>(std::span<std::uint16_t>{});
+    i2s_api_t<Backend>::template start_dma_tx<i2s_cfg, null_handler>(std::span<const std::uint16_t>{});
+  };
+}
+
+template <typename Backend> consteval bool rcc_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::rcc>() || requires {
+    rcc_api_t<Backend>::template configure<rcc_cfg>();
+    rcc_api_t<Backend>::template get_system_clock_hz<rcc_cfg>();
+    rcc_api_t<Backend>::template enable_peripheral_clock<rcc_cfg>(microhal::peripheral_kind::uart, 0U);
+    rcc_api_t<Backend>::template disable_peripheral_clock<rcc_cfg>(microhal::peripheral_kind::uart, 0U);
+  };
+}
+
+template <typename Backend> consteval bool crc_backend_contract_holds() noexcept
+{
+  using namespace microhal;
+  return !peripheral_is_supported<Backend, peripheral_kind::crc>() || requires {
+    crc_api_t<Backend>::template initialize<crc_cfg>();
+    crc_api_t<Backend>::template calculate<crc_cfg>(std::span<const std::uint8_t>{});
+    crc_api_t<Backend>::template reset<crc_cfg>();
+    crc_api_t<Backend>::template get_random<crc_cfg>();
+  };
+}
+
+template <typename Backend> consteval bool backend_contract_holds() noexcept
+{
+  return gpio_backend_contract_holds<Backend>() && i2c_backend_contract_holds<Backend>() &&
+         spi_backend_contract_holds<Backend>() && qspi_backend_contract_holds<Backend>() &&
+         uart_backend_contract_holds<Backend>() && rtc_backend_contract_holds<Backend>() &&
+         flash_backend_contract_holds<Backend>() && timer_backend_contract_holds<Backend>() &&
+         adc_backend_contract_holds<Backend>() && dac_backend_contract_holds<Backend>() &&
+         can_backend_contract_holds<Backend>() && usb_backend_contract_holds<Backend>() &&
+         ethernet_backend_contract_holds<Backend>() && sd_backend_contract_holds<Backend>() &&
+         dma_backend_contract_holds<Backend>() && pwm_backend_contract_holds<Backend>() &&
+         watchdog_backend_contract_holds<Backend>() && i2s_backend_contract_holds<Backend>() &&
+         rcc_backend_contract_holds<Backend>() && crc_backend_contract_holds<Backend>();
+}
+
+template <typename Backend> consteval bool gpio_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::gpio>())
   {
     using raw_gpio = typename backend_traits<Backend>::gpio_api;
@@ -555,7 +617,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool i2c_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::i2c>())
   {
     using raw_i2c = typename backend_traits<Backend>::i2c_api;
@@ -569,7 +636,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool spi_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::spi>())
   {
     using raw_spi = typename backend_traits<Backend>::spi_api;
@@ -583,7 +655,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool qspi_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::qspi>())
   {
     using raw_qspi = typename backend_traits<Backend>::qspi_api;
@@ -592,7 +669,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool uart_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::uart>())
   {
     using raw_uart = typename backend_traits<Backend>::uart_api;
@@ -609,7 +691,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool rtc_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::rtc>())
   {
     using raw_rtc = typename backend_traits<Backend>::rtc_api;
@@ -625,7 +712,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool flash_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::flash>())
   {
     using raw_flash = typename backend_traits<Backend>::flash_api;
@@ -638,7 +730,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool timer_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::timer>())
   {
     using raw_timer = typename backend_traits<Backend>::timer_api;
@@ -650,7 +747,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool adc_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::adc>())
   {
     using raw_adc = typename backend_traits<Backend>::adc_api;
@@ -666,7 +768,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool dac_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::dac>())
   {
     using raw_dac = typename backend_traits<Backend>::dac_api;
@@ -680,7 +787,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool can_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::can>())
   {
     using raw_can = typename backend_traits<Backend>::can_api;
@@ -711,7 +823,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool usb_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::usb>())
   {
     using raw_usb = typename backend_traits<Backend>::usb_api;
@@ -726,7 +843,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool ethernet_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::ethernet>())
   {
     using raw_ethernet = typename backend_traits<Backend>::ethernet_api;
@@ -742,7 +864,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool sd_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::sd>())
   {
     using raw_sd = typename backend_traits<Backend>::sd_api;
@@ -757,7 +884,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool dma_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::dma>())
   {
     using raw_dma = typename backend_traits<Backend>::dma_api;
@@ -770,7 +902,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool pwm_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::pwm>())
   {
     using raw_pwm = typename backend_traits<Backend>::pwm_api;
@@ -784,7 +921,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool watchdog_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::watchdog>())
   {
     using raw_watchdog = typename backend_traits<Backend>::watchdog_api;
@@ -797,7 +939,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool i2s_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::i2s>())
   {
     using raw_i2s = typename backend_traits<Backend>::i2s_api;
@@ -811,7 +958,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool rcc_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::rcc>())
   {
     using raw_rcc = typename backend_traits<Backend>::rcc_api;
@@ -825,7 +977,12 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool crc_backend_raw_contract_holds() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::crc>())
   {
     using raw_crc = typename backend_traits<Backend>::crc_api;
@@ -839,8 +996,21 @@ template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
       return false;
     }
   }
-
   return true;
+}
+
+template <typename Backend> consteval bool backend_raw_contract_holds() noexcept
+{
+  return gpio_backend_raw_contract_holds<Backend>() && i2c_backend_raw_contract_holds<Backend>() &&
+         spi_backend_raw_contract_holds<Backend>() && qspi_backend_raw_contract_holds<Backend>() &&
+         uart_backend_raw_contract_holds<Backend>() && rtc_backend_raw_contract_holds<Backend>() &&
+         flash_backend_raw_contract_holds<Backend>() && timer_backend_raw_contract_holds<Backend>() &&
+         adc_backend_raw_contract_holds<Backend>() && dac_backend_raw_contract_holds<Backend>() &&
+         can_backend_raw_contract_holds<Backend>() && usb_backend_raw_contract_holds<Backend>() &&
+         ethernet_backend_raw_contract_holds<Backend>() && sd_backend_raw_contract_holds<Backend>() &&
+         dma_backend_raw_contract_holds<Backend>() && pwm_backend_raw_contract_holds<Backend>() &&
+         watchdog_backend_raw_contract_holds<Backend>() && i2s_backend_raw_contract_holds<Backend>() &&
+         rcc_backend_raw_contract_holds<Backend>() && crc_backend_raw_contract_holds<Backend>();
 }
 
 template <typename Capability> consteval bool capability_flags_are_sane(const Capability& capability) noexcept
@@ -852,10 +1022,9 @@ template <typename Capability> consteval bool capability_flags_are_sane(const Ca
   return capability.blocking || capability.non_blocking;
 }
 
-template <typename Backend> consteval bool backend_capability_claims_hold() noexcept
+template <typename Backend> consteval bool gpio_backend_capability_claims_hold() noexcept
 {
   using namespace microhal;
-
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::gpio>())
   {
     using raw_gpio = typename backend_traits<Backend>::gpio_api;
@@ -877,7 +1046,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool i2c_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::i2c>())
   {
     using raw_i2c = typename backend_traits<Backend>::i2c_api;
@@ -900,7 +1074,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool spi_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::spi>())
   {
     using raw_spi = typename backend_traits<Backend>::spi_api;
@@ -923,7 +1102,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool uart_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::uart>())
   {
     using raw_uart = typename backend_traits<Backend>::uart_api;
@@ -947,7 +1131,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool adc_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::adc>())
   {
     using raw_adc = typename backend_traits<Backend>::adc_api;
@@ -973,7 +1162,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool dac_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::dac>())
   {
     using raw_dac = typename backend_traits<Backend>::dac_api;
@@ -993,7 +1187,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool can_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::can>())
   {
     using raw_can = typename backend_traits<Backend>::can_api;
@@ -1020,7 +1219,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool dma_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::dma>())
   {
     using raw_dma = typename backend_traits<Backend>::dma_api;
@@ -1035,7 +1239,12 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
+  return true;
+}
 
+template <typename Backend> consteval bool i2s_backend_capability_claims_hold() noexcept
+{
+  using namespace microhal;
   if constexpr (peripheral_is_supported<Backend, peripheral_kind::i2s>())
   {
     using raw_i2s = typename backend_traits<Backend>::i2s_api;
@@ -1058,8 +1267,16 @@ template <typename Backend> consteval bool backend_capability_claims_hold() noex
       return false;
     }
   }
-
   return true;
+}
+
+template <typename Backend> consteval bool backend_capability_claims_hold() noexcept
+{
+  return gpio_backend_capability_claims_hold<Backend>() && i2c_backend_capability_claims_hold<Backend>() &&
+         spi_backend_capability_claims_hold<Backend>() && uart_backend_capability_claims_hold<Backend>() &&
+         adc_backend_capability_claims_hold<Backend>() && dac_backend_capability_claims_hold<Backend>() &&
+         can_backend_capability_claims_hold<Backend>() && dma_backend_capability_claims_hold<Backend>() &&
+         i2s_backend_capability_claims_hold<Backend>();
 }
 
 #if MICROHAL_ENABLE_STM32_HAL

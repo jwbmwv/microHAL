@@ -10,13 +10,14 @@
 #ifndef NRF_QSPI_HAS_XIPEN
 #define NRF_QSPI_HAS_XIPEN 0
 #endif
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_QSPI 1
 #define MICROHAL_NORDIC_QSPI_HAS_CACHE NRF_QSPI_HAS_XIPEN
-#define QSPI_WRITE_CNT_CNT_Msk 0xFFFFFFU
-#define QSPI_WRITE_CNT_CNT_Pos 0U
-#define QSPI_READ_CNT_CNT_Msk 0xFFFFFFU
-#define QSPI_READ_CNT_CNT_Pos 0U
-enum
+inline constexpr auto QSPI_WRITE_CNT_CNT_Msk = 0xFFFFFFU;
+inline constexpr auto QSPI_WRITE_CNT_CNT_Pos = 0U;
+inline constexpr auto QSPI_READ_CNT_CNT_Msk = 0xFFFFFFU;
+inline constexpr auto QSPI_READ_CNT_CNT_Pos = 0U;
+enum : std::uint8_t
 {
   NRF_QSPI_ADDRMODE_24BIT,
   NRF_QSPI_ADDRMODE_32BIT,
@@ -55,18 +56,24 @@ struct qspi_registers
   std::uint32_t offset{};
   bool xip{true};
 };
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static qspi_registers hardware{};
 #define NRF_QSPI (&hardware)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 static bool initialized{}, activated{};
 static int activation_error{}, readiness_error{}, deactivation_error{}, transfer_error{};
 static unsigned reads{}, writes{}, instructions{}, deactivations{}, barriers{};
 static void (*during_transfer)(){};
 static void (*during_activation)(){};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 static bool nrfx_qspi_init_check()
 {
   return initialized;
 }
-static int nrfx_qspi_init(nrfx_qspi_config_t const*, void*, void*)
+static int nrfx_qspi_init(nrfx_qspi_config_t const* /*unused*/, void* /*unused*/, void* /*unused*/)
 {
   initialized = true;
   return 0;
@@ -79,12 +86,18 @@ static void nrfx_qspi_uninit()
 static int nrfx_qspi_activate(bool wait)
 {
   assert(wait);
-  if (during_activation)
+  if (during_activation != nullptr)
+  {
     during_activation();
+  }
   if (activated)
+  {
     return -EALREADY;
-  if (activation_error)
+  }
+  if (activation_error != 0)
+  {
     return activation_error;
+  }
   activated = true;
   return 0;
 }
@@ -95,8 +108,10 @@ static int nrfx_qspi_mem_busy_check()
 static int nrfx_qspi_deactivate()
 {
   ++deactivations;
-  if (deactivation_error)
+  if (deactivation_error != 0)
+  {
     return deactivation_error;
+  }
   activated = false;
   return 0;
 }
@@ -105,64 +120,84 @@ static void nrf_qspi_xip_offset_set(qspi_registers* reg, std::uint32_t offset)
   reg->offset = offset;
 }
 #if NRF_QSPI_HAS_XIPEN
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static bool ignore_xip_write{};
 static void nrf_qspi_xip_set(qspi_registers* reg, bool enabled)
 {
   if (!ignore_xip_write)
+  {
     reg->xip = enabled;
+  }
 }
 static bool nrf_qspi_xip_check(qspi_registers const* reg)
 {
   return reg->xip;
 }
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 static bool cache_enabled{true};
 static unsigned invalidations{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #define NRF_CACHE (&cache_enabled)
 static bool nrf_cache_enable_check(bool const* enabled)
 {
   return *enabled;
 }
-static void nrf_cache_invalidate(bool*)
+static void nrf_cache_invalidate(bool* /*unused*/)
 {
   ++invalidations;
 }
 #endif
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static void __DSB()
 {
   ++barriers;
 }
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static void __ISB()
 {
   ++barriers;
 }
-static int nrfx_qspi_read(void*, std::size_t, std::uint32_t)
+static int nrfx_qspi_read(void* /*unused*/, std::size_t /*unused*/, std::uint32_t /*unused*/)
 {
   ++reads;
-  if (during_transfer)
+  if (during_transfer != nullptr)
+  {
     during_transfer();
+  }
   activated = true;
   return transfer_error;
 }
-static int nrfx_qspi_write(void const*, std::size_t, std::uint32_t)
+static int nrfx_qspi_write(void const* /*unused*/, std::size_t /*unused*/, std::uint32_t /*unused*/)
 {
   ++writes;
-  if (during_transfer)
+  if (during_transfer != nullptr)
+  {
     during_transfer();
+  }
   activated = true;
   return transfer_error;
 }
-static int nrfx_qspi_cinstr_xfer(nrf_qspi_cinstr_conf_t const*, void const*, void*)
+static int nrfx_qspi_cinstr_xfer(nrf_qspi_cinstr_conf_t const* /*unused*/, void const* /*unused*/, void* /*unused*/)
 {
   ++instructions;
-  if (during_transfer)
+  if (during_transfer != nullptr)
+  {
     during_transfer();
+  }
   return transfer_error;
 }
-static int nrfx_qspi_lfm_start(nrf_qspi_cinstr_conf_t const*)
+static int nrfx_qspi_lfm_start(nrf_qspi_cinstr_conf_t const* /*unused*/)
 {
   return 0;
 }
-static int nrfx_qspi_lfm_xfer(void const*, void*, std::size_t, bool)
+static int nrfx_qspi_lfm_xfer(void const* /*unused*/, void* /*unused*/, std::size_t /*unused*/, bool /*unused*/)
 {
   return transfer_error;
 }
@@ -226,6 +261,9 @@ constexpr microhal::qspi_command write_command{.instruction = 0x02U,
                                                .address_size_bytes = 3U,
                                                .address_mode = microhal::qspi_io_mode::single,
                                                .data_mode = microhal::qspi_io_mode::single};
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static std::array<std::uint8_t, 4U> bytes{};
 static void nested_transfer()
 {
@@ -238,6 +276,8 @@ static void nested_activation()
   assert(api::command_read<config>(read_command, bytes) == microhal::status::busy);
   assert(api::command_write<config>(write_command, bytes) == microhal::status::busy);
 }
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int main()
 {
   using microhal::status;

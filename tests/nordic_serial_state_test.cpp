@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nordic_serial_driver_fake.hpp"
 #include <cassert>
+#include <span>
 
 namespace
 {
 using namespace microhal;
 using namespace microhal::backends::nordic::nrfx;
 namespace detail = microhal::backends::nordic::nrfx::detail;
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 inline nrfx_timer_t timeout_timer{};
 inline nrfx_gppi_t gppi{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 struct pins
 {
   static constexpr auto sck_pin = 1U, mosi_pin = 2U, miso_pin = 3U, ss_pin = 4U, scl_pin = 5U, sda_pin = 6U;
@@ -31,12 +35,15 @@ struct slave_config : config
 {
   static constexpr bool is_slave = true;
 };
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 unsigned completions{}, receives{};
 status last_result{};
 std::span<std::uint8_t> last_bytes{};
 std::array<std::uint8_t, 16> rearm_buffer{};
 unsigned tx_rearms{}, rx_rearms{};
 status rx_rearm_result{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 void completed(status value) noexcept
 {
   ++completions;
@@ -59,7 +66,7 @@ void rearm_tx(status value) noexcept
     state.tx_cancelled = false;
   }
 }
-void rearm_rx(status value, std::span<std::uint8_t>) noexcept
+void rearm_rx(status value, std::span<std::uint8_t> /*unused*/) noexcept
 {
   if (value == status::error)
   {
@@ -71,12 +78,12 @@ void trigger_tx_done()
 {
   nrfx_uarte_event_t event{NRFX_UARTE_EVT_TX_DONE, {}};
   event.data.tx.flags = NRFX_UARTE_TX_DONE_ABORTED;
-  detail::uarte_handler(&event, &detail::uarte_states[0]);
+  detail::uarte_handler(&event, detail::uarte_states.data());
 }
 void trigger_rx_disabled()
 {
   nrfx_uarte_event_t event{NRFX_UARTE_EVT_RX_DISABLED, {}};
-  detail::uarte_handler(&event, &detail::uarte_states[0]);
+  detail::uarte_handler(&event, detail::uarte_states.data());
 }
 
 struct flow_control_pins
@@ -148,6 +155,8 @@ template <typename Pins> struct flow_config
   using binding = Pins;
 };
 
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 template <typename Pins> void check_flow_configuration(status expected, bool enabled = false)
 {
   register_block block{};
@@ -206,11 +215,13 @@ void uart_flow_control()
   fake::uart_init_error = 0;
 }
 
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void uart_lifecycle()
 {
   std::array<std::uint8_t, 16> bytes{};
   auto& state = detail::uarte_states[0];
-  state.instance = &detail::uarte_instances[0];
+  state.instance = detail::uarte_instances.data();
   assert(state.tx.begin(completed));
   state.tx_size = 4U;
   assert(state.rx.begin(completed));
@@ -305,6 +316,8 @@ void uart_lifecycle()
   assert(fake::release_calls == releases_before_abort + 2U);
 }
 
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void slaves()
 {
   std::array<std::uint8_t, 8> bytes{};
@@ -312,10 +325,10 @@ void slaves()
   assert((spi_api::slave_transfer<slave_config, completed>(bytes, bytes) == status::ok));
   assert((spi_api::slave_transfer<slave_config, completed>(bytes, bytes) == status::busy));
   nrfx_spis_event_t event{NRFX_SPIS_BUFFERS_SET_DONE, 0U, 0U};
-  detail::spis_handler(&event, &detail::spis_states[0]);
+  detail::spis_handler(&event, detail::spis_states.data());
   assert(spi_api::transfer_status<slave_config>() == status::busy);
   event = {NRFX_SPIS_XFER_DONE, 8U, 7U};
-  detail::spis_handler(&event, &detail::spis_states[0]);
+  detail::spis_handler(&event, detail::spis_states.data());
   assert(last_result == status::io_error);
   assert((spi_api::slave_transfer<slave_config, completed>(bytes, {}) == status::ok));
   assert(spi_api::abort<slave_config>() == status::ok);
@@ -325,7 +338,7 @@ void slaves()
   assert((spi_api::slave_transfer<slave_config, completed>(bytes, bytes) == status::ok));
   spis_errors = NRF_SPIS_STATUS_OVERFLOW;
   event = {NRFX_SPIS_XFER_DONE, 8U, 8U};
-  detail::spis_handler(&event, &detail::spis_states[0]);
+  detail::spis_handler(&event, detail::spis_states.data());
   assert(last_result == status::io_error);
   spis_errors = 0U;
 
@@ -390,11 +403,15 @@ void check_driver_uninitialized_and_claimed_for_recovery()
   assert(!nrfx_twim_init_check(instance));
   assert(detail::serial_claim(instance->p_twim, 2U) == status::busy);
 }
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void i2c_recovery()
 {
   // Earlier fixtures leave claims on the shared fake register block.
   for (auto& resource : detail::serial_resources)
+  {
     resource.store(0U);
+  }
   auto* instance = detail::twim_instance(0U);
   instance->cb.initialized = false;
   assert(detail::initialize_twim<config>() == status::ok);
@@ -425,7 +442,8 @@ void i2c_recovery()
   fake::twim_init_error = 0;
 
   // An uninitialized instance is recovered without being initialized by the call.
-  const auto uninits = fake::twim_uninits, inits = fake::twim_inits;
+  const auto uninits = fake::twim_uninits;
+  const auto inits = fake::twim_inits;
   assert(i2c_api::recover_bus<config>() == status::ok);
   assert(fake::twim_uninits == uninits && fake::twim_inits == inits && !nrfx_twim_init_check(instance));
   fake::recover_hook = nullptr;

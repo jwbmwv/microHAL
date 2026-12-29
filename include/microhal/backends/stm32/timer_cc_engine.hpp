@@ -10,6 +10,7 @@
 
 #include "microhal/core/status.hpp"
 #include "microhal/core/traits.hpp"
+#include <array>
 #include <atomic>
 #include <cstdint>
 
@@ -40,13 +41,16 @@ struct irq_guard
 using callback_t = void (*)() noexcept;
 
 // Unlike capture, compare leaves CCxE clear. Track those claims across HAL, LL and configuration aliases.
+// The SDK callbacks share this peripheral state with
+// the foreground driver.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 template <std::uintptr_t Base> inline std::atomic<std::uint8_t> compare_claims{};
 
 /// @brief Capture/compare ownership, callbacks and latched captures for the four channels of one timer `Config`.
 template <typename Config> struct channel_state
 {
-  static inline std::atomic<callback_t> callbacks[4]{};
-  static inline std::atomic<std::uint32_t> captured[4]{};
+  static inline std::array<std::atomic<callback_t>, 4> callbacks{};
+  static inline std::array<std::atomic<std::uint32_t>, 4> captured{};
   /// @brief Bit `n - 1` is set while channel `n` is enabled for input capture.
   static inline std::atomic<std::uint8_t> capture_mask{};
   /// @brief Bit `n - 1` is set while channel `n` is enabled for one-shot compare.
@@ -57,12 +61,18 @@ template <typename Config> struct channel_state
 template <auto Handler> void notify() noexcept
 {
   if constexpr (requires { Handler(status::ok); })
+  {
     Handler(status::ok);
+  }
   else if constexpr (requires { Handler(); })
+  {
     Handler();
+  }
   else
+  {
     static_assert(dependent_false_v<decltype(Handler)>,
                   "microHAL: STM32 timer capture/compare handlers must accept () or (microhal::status).");
+  }
 }
 
 template <std::uint8_t Channel>
@@ -108,7 +118,9 @@ template <typename ChannelConfig> consteval std::uint32_t ccer_polarity() noexce
   if constexpr (requires { ChannelConfig::capture_edge; })
   {
     if constexpr (ChannelConfig::capture_edge == timer_capture_edge::falling)
+    {
       return TIM_CCER_CC1P << ccer_shift<channel>;
+    }
     else if constexpr (ChannelConfig::capture_edge == timer_capture_edge::both)
     {
       static_assert(ccer_complementary_polarity != 0U,
@@ -116,30 +128,46 @@ template <typename ChannelConfig> consteval std::uint32_t ccer_polarity() noexce
       return (TIM_CCER_CC1P | ccer_complementary_polarity) << ccer_shift<channel>;
     }
     else
+    {
       return 0U;
+    }
   }
   else
+  {
     return 0U;
+  }
 }
 
 template <std::uint8_t Channel, typename Regs> auto& ccmr(Regs* tim) noexcept
 {
   if constexpr (Channel <= 2U)
+  {
     return tim->CCMR1;
+  }
   else
+  {
     return tim->CCMR2;
+  }
 }
 
 template <std::uint8_t Channel, typename Regs> auto& ccr(Regs* tim) noexcept
 {
   if constexpr (Channel == 1U)
+  {
     return tim->CCR1;
+  }
   else if constexpr (Channel == 2U)
+  {
     return tim->CCR2;
+  }
   else if constexpr (Channel == 3U)
+  {
     return tim->CCR3;
+  }
   else
+  {
     return tim->CCR4;
+  }
 }
 
 /// @brief Reports whether the timer instance implements the channel, when the device header can tell.
@@ -148,13 +176,23 @@ template <std::uint8_t Channel, typename Regs> bool channel_present(Regs* tim) n
 #if defined(IS_TIM_CC1_INSTANCE) && defined(IS_TIM_CC2_INSTANCE) && defined(IS_TIM_CC3_INSTANCE) &&                    \
     defined(IS_TIM_CC4_INSTANCE)
   if constexpr (Channel == 1U)
+  // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
+  {
     return IS_TIM_CC1_INSTANCE(tim);
+  }
   else if constexpr (Channel == 2U)
+  {
     return IS_TIM_CC2_INSTANCE(tim);
+  }
   else if constexpr (Channel == 3U)
+  // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
+  {
     return IS_TIM_CC3_INSTANCE(tim);
+  }
   else
+  {
     return IS_TIM_CC4_INSTANCE(tim);
+  }
 #else
   (void)tim;
   return true;
@@ -180,11 +218,15 @@ status set_compare(Regs* tim, const std::uint32_t ticks) noexcept
     using state = channel_state<Config>;
     [[maybe_unused]] irq_guard guard{};
     if ((tim == nullptr) || ((state::compare_mask.load(std::memory_order_relaxed) & channel_bit<channel>) == 0U))
+    {
       return status::invalid_argument;
+    }
 
     const std::uint32_t top = tim->ARR;
     if (ticks > top)
+    {
       return status::invalid_argument;
+    }
 
     tim->DIER = tim->DIER & ~interrupt_enable<channel>;
     ccr<channel>(tim) = ticks;
@@ -193,7 +235,9 @@ status set_compare(Regs* tim, const std::uint32_t ticks) noexcept
     const std::uint64_t wrap = static_cast<std::uint64_t>(top) + 1U;
     const std::uint64_t ahead = (static_cast<std::uint64_t>(ticks) + wrap - now) % wrap;
     if ((ahead == 0U) || (ahead > (wrap / 2U)))
+    {
       return status::timeout;
+    }
 
     tim->DIER = tim->DIER | interrupt_enable<channel>;
     return status::ok;
@@ -208,7 +252,9 @@ template <std::uintptr_t Base, typename Config, std::uint8_t Channel, typename R
   const bool capturing = (state::capture_mask.load(std::memory_order_relaxed) & bit) != 0U;
   const bool comparing = (state::compare_mask.load(std::memory_order_relaxed) & bit) != 0U;
   if ((tim == nullptr) || !(capturing || comparing))
+  {
     return;
+  }
   if (comparing)
   {
     const auto claims = compare_claims<Base>.load(std::memory_order_relaxed);
@@ -221,7 +267,9 @@ template <std::uintptr_t Base, typename Config, std::uint8_t Channel, typename R
                             std::memory_order_relaxed);
   tim->DIER = tim->DIER & ~interrupt_enable<Channel>;
   if (capturing)
+  {
     tim->CCER = tim->CCER & ~(TIM_CCER_CC1E << ccer_shift<Channel>);
+  }
   tim->SR = ~(event_flag<Channel> | overcapture_flag<Channel>);
 }
 
@@ -241,12 +289,8 @@ status enable(Regs* tim) noexcept
     (void)tim;
     return status::invalid_argument;
   }
-  else if constexpr (ChannelConfig::enable_capture == ChannelConfig::enable_compare)
-  {
-    (void)tim;
-    return status::unsupported;
-  }
-  else if constexpr (ChannelConfig::enable_compare && (Config::counter_mode != timer_counter_mode::up))
+  else if constexpr ((ChannelConfig::enable_capture == ChannelConfig::enable_compare) ||
+                     (ChannelConfig::enable_compare && (Config::counter_mode != timer_counter_mode::up)))
   {
     (void)tim;
     return status::unsupported;
@@ -254,9 +298,13 @@ status enable(Regs* tim) noexcept
   else
   {
     if (tim == nullptr)
+    {
       return status::error;
+    }
     if (!channel_present<channel>(tim))
+    {
       return status::invalid_argument;
+    }
 
     using state = channel_state<Config>;
     constexpr std::uint8_t bit = channel_bit<channel>;
@@ -267,7 +315,9 @@ status enable(Regs* tim) noexcept
       const auto claims = compare_claims<Base>.load(std::memory_order_relaxed);
       const auto captures = state::capture_mask.load(std::memory_order_relaxed);
       if ((((claims | captures) & bit) != 0U) || ((tim->CCER & output_enables) != 0U))
+      {
         return status::busy;
+      }
 
       tim->DIER = tim->DIER & ~interrupt_enable<channel>;
       auto& mode = ccmr<channel>(tim);
@@ -333,12 +383,16 @@ template <std::uintptr_t Base, typename Regs> void cancel_compares(Regs* tim) no
 {
   const std::uint8_t compares = compare_claims<Base>.load(std::memory_order_relaxed);
   if ((tim == nullptr) || (compares == 0U))
+  {
     return;
+  }
   std::uint32_t enables = 0U;
   for (std::uint32_t index = 0U; index < 4U; ++index)
   {
     if ((compares & (1U << index)) != 0U)
+    {
       enables |= TIM_DIER_CC1IE << index;
+    }
   }
   tim->DIER = tim->DIER & ~enables;
 }
@@ -355,7 +409,9 @@ template <typename Config, std::uint8_t Channel> bool latched_capture(std::uint3
   else
   {
     if ((state::capture_mask.load(std::memory_order_acquire) & channel_bit<Channel>) == 0U)
+    {
       return false;
+    }
     ticks = state::captured[Channel - 1U].load(std::memory_order_relaxed);
     return true;
   }
@@ -367,14 +423,18 @@ void dispatch(Regs* tim, const std::uint32_t pending) noexcept
   using state = channel_state<Config>;
   constexpr std::uint8_t bit = channel_bit<Channel>;
   if ((pending & event_flag<Channel>) == 0U)
+  {
     return;
+  }
 
   callback_t callback{};
   {
     [[maybe_unused]] irq_guard guard{};
     // An earlier channel's callback may have cancelled, re-armed or released this channel.
     if (((tim->SR & event_flag<Channel>) == 0U) || ((tim->DIER & interrupt_enable<Channel>) == 0U))
+    {
       return;
+    }
     if ((state::capture_mask.load(std::memory_order_relaxed) & bit) != 0U)
     {
       // Reading CCRx clears CCxIF; a capture after this read raises a fresh interrupt.
@@ -387,11 +447,15 @@ void dispatch(Regs* tim, const std::uint32_t pending) noexcept
       tim->SR = ~event_flag<Channel>;
     }
     else
+    {
       return;
+    }
     callback = state::callbacks[Channel - 1U].load(std::memory_order_relaxed);
   }
   if (callback != nullptr)
+  {
     callback();
+  }
 }
 
 /// @brief Services the capture/compare events of channels enabled through this engine.
@@ -400,7 +464,9 @@ void dispatch(Regs* tim, const std::uint32_t pending) noexcept
 template <typename Config, typename Regs> status handle_interrupt(Regs* tim) noexcept
 {
   if (tim == nullptr)
+  {
     return status::error;
+  }
   const std::uint32_t pending = tim->SR & tim->DIER;
   dispatch<Config, 1U>(tim, pending);
   dispatch<Config, 2U>(tim, pending);

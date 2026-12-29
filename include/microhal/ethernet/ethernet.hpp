@@ -84,7 +84,7 @@ struct mac final
    * @brief Initializes the configured Ethernet MAC.
    * @return Backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return ethernet_api_t<Backend>::template initialize<Config>(); });
   }
@@ -93,7 +93,7 @@ struct mac final
    * @brief Starts the configured Ethernet MAC.
    * @return Backend start status.
    */
-  [[nodiscard]] static inline status start() noexcept
+  [[nodiscard]] static status start() noexcept
   {
     return detail::as_status([] { return ethernet_api_t<Backend>::template start<Config>(); });
   }
@@ -102,7 +102,7 @@ struct mac final
    * @brief Stops the configured Ethernet MAC.
    * @return Backend stop status.
    */
-  [[nodiscard]] static inline status stop() noexcept
+  [[nodiscard]] static status stop() noexcept
   {
     return detail::as_status([] { return ethernet_api_t<Backend>::template stop<Config>(); });
   }
@@ -112,7 +112,7 @@ struct mac final
    * @param[in] frame Frame bytes; caller-owned storage is used for the duration of this call.
    * @return Backend transmit status.
    */
-  [[nodiscard]] static inline status transmit_frame(const std::span<const std::uint8_t> frame) noexcept
+  [[nodiscard]] static status transmit_frame(const std::span<const std::uint8_t> frame) noexcept
   {
     return detail::as_status([frame] { return ethernet_api_t<Backend>::template transmit_frame<Config>(frame); });
   }
@@ -122,7 +122,7 @@ struct mac final
    * @param[out] buffer Storage for received frame bytes; it must remain valid for this call.
    * @return Number of bytes received; zero means no frame was available. A backend error is reported in the result.
    */
-  [[nodiscard]] static inline result<std::uint32_t> receive_frame(const std::span<std::uint8_t> buffer) noexcept
+  [[nodiscard]] static result<std::uint32_t> receive_frame(const std::span<std::uint8_t> buffer) noexcept
   {
     return detail::as_result<std::uint32_t>(
         [buffer] { return ethernet_api_t<Backend>::template receive_frame<Config>(buffer); });
@@ -133,7 +133,7 @@ struct mac final
    * @param[in] address Six-byte MAC address.
    * @return Backend address-configuration status.
    */
-  [[nodiscard]] static inline status set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
+  [[nodiscard]] static status set_mac_address(const std::array<std::uint8_t, 6>& address) noexcept
   {
     return detail::as_status([&address] { return ethernet_api_t<Backend>::template set_mac_address<Config>(address); });
   }
@@ -146,7 +146,7 @@ struct mac final
    *       blocking facade operations from it.
    */
   template <auto RxHandler>
-  [[nodiscard]] static inline status enable_rx_interrupt() noexcept
+  [[nodiscard]] static status enable_rx_interrupt() noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::ethernet>
   {
     if constexpr (requires { ethernet_api_t<Backend>::template enable_rx_interrupt<Config, RxHandler>(); })

@@ -26,7 +26,9 @@ namespace microhal::backends::stm32
   if (auto_reload >= UINT32_MAX / 1'000U) [[unlikely]]
   {
     if (auto_reload == UINT32_MAX && duty_permille == 1'000U)
+    {
       return UINT32_MAX;
+    }
     whole_ticks = (auto_reload / 1'000U) * duty_permille;
     remainder = auto_reload % 1'000U;
   }

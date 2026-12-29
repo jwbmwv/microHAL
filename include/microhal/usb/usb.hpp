@@ -64,9 +64,9 @@ private:
   /// @brief Checks whether the backend exposes a USB control-transfer operation.
   static consteval bool backend_has_control_transfer()
   {
-    return requires(const usb_setup_packet& setup, const std::span<const std::uint8_t> tx,
-                    const std::span<std::uint8_t> rx) {
-      usb_api_t<Backend>::template control_transfer<Config>(setup, tx, rx);
+    return requires(const usb_setup_packet& setup, const std::span<const std::uint8_t> transmit_buffer,
+                    const std::span<std::uint8_t> receive_buffer) {
+      usb_api_t<Backend>::template control_transfer<Config>(setup, transmit_buffer, receive_buffer);
     };
   }
 
@@ -95,7 +95,7 @@ public:
    * @brief Initializes the configured USB controller.
    * @return Backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return usb_api_t<Backend>::template initialize<Config>(); });
   }
@@ -104,7 +104,7 @@ public:
    * @brief Connects the USB interface.
    * @return Backend connection status.
    */
-  [[nodiscard]] static inline status connect() noexcept
+  [[nodiscard]] static status connect() noexcept
   {
     return detail::as_status([] { return usb_api_t<Backend>::template connect<Config>(); });
   }
@@ -113,7 +113,7 @@ public:
    * @brief Disconnects the USB interface.
    * @return Backend disconnection status.
    */
-  [[nodiscard]] static inline status disconnect() noexcept
+  [[nodiscard]] static status disconnect() noexcept
   {
     return detail::as_status([] { return usb_api_t<Backend>::template disconnect<Config>(); });
   }
@@ -131,10 +131,8 @@ public:
                                                const std::span<std::uint8_t> rx_data = {}) noexcept
   {
     const bool device_to_host = (setup.request_type & 0x80U) != 0U;
-    const bool spans_match = (setup.length == 0U)
-                                 ? (tx_data.empty() && rx_data.empty())
-                                 : (device_to_host ? (tx_data.empty() && (rx_data.size() == setup.length))
-                                                   : (rx_data.empty() && (tx_data.size() == setup.length)));
+    const bool spans_match = device_to_host ? (tx_data.empty() && (rx_data.size() == setup.length))
+                                            : (rx_data.empty() && (tx_data.size() == setup.length));
     if (!spans_match)
     {
       return status::invalid_argument;
@@ -195,8 +193,8 @@ public:
    * @return @ref microhal::status::invalid_argument for an invalid endpoint or oversized transfer, or the backend
    *         transmit status.
    */
-  [[nodiscard]] static inline status endpoint_transmit(const std::uint8_t endpoint,
-                                                       const std::span<const std::uint8_t> data) noexcept
+  [[nodiscard]] static status endpoint_transmit(const std::uint8_t endpoint,
+                                                const std::span<const std::uint8_t> data) noexcept
   {
     if (!is_valid_endpoint(endpoint) || (data.size() > std::numeric_limits<std::uint16_t>::max()))
     {
@@ -213,8 +211,8 @@ public:
    * @param[out] buffer   Destination storage; it must remain valid for this call.
    * @return Number of bytes read from the endpoint FIFO, or an error status for invalid arguments/backend failure.
    */
-  [[nodiscard]] static inline result<std::uint32_t> endpoint_receive(const std::uint8_t endpoint,
-                                                                     const std::span<std::uint8_t> buffer) noexcept
+  [[nodiscard]] static result<std::uint32_t> endpoint_receive(const std::uint8_t endpoint,
+                                                              const std::span<std::uint8_t> buffer) noexcept
   {
     if (!is_valid_endpoint(endpoint) || (buffer.size() > std::numeric_limits<std::uint16_t>::max()))
     {
@@ -234,11 +232,17 @@ public:
   [[nodiscard]] static status endpoint_status(const std::uint8_t endpoint) noexcept
   {
     if (!is_valid_endpoint(endpoint))
+    {
       return status::invalid_argument;
+    }
     if constexpr (requires { usb_api_t<Backend>::template endpoint_status<Config>(endpoint); })
+    {
       return detail::as_status([endpoint] { return usb_api_t<Backend>::template endpoint_status<Config>(endpoint); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**
@@ -250,11 +254,17 @@ public:
   [[nodiscard]] static status endpoint_abort(const std::uint8_t endpoint) noexcept
   {
     if (!is_valid_endpoint(endpoint))
+    {
       return status::invalid_argument;
+    }
     if constexpr (requires { usb_api_t<Backend>::template endpoint_abort<Config>(endpoint); })
+    {
       return detail::as_status([endpoint] { return usb_api_t<Backend>::template endpoint_abort<Config>(endpoint); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**
@@ -267,12 +277,18 @@ public:
   [[nodiscard]] static status endpoint_stall(const std::uint8_t endpoint, const bool enabled = true) noexcept
   {
     if (!is_valid_endpoint(endpoint))
+    {
       return status::invalid_argument;
+    }
     if constexpr (requires { usb_api_t<Backend>::template endpoint_stall<Config>(endpoint, enabled); })
+    {
       return detail::as_status([endpoint, enabled]
                                { return usb_api_t<Backend>::template endpoint_stall<Config>(endpoint, enabled); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**
@@ -284,11 +300,17 @@ public:
   [[nodiscard]] static status handle_interrupt() noexcept
   {
     if constexpr (requires { usb_api_t<Backend>::template handle_interrupt<Config>(); })
+    {
       return detail::as_status([] { return usb_api_t<Backend>::template handle_interrupt<Config>(); });
+    }
     else if constexpr (requires { usb_api_t<Backend>::handle_interrupt(); })
+    {
       return detail::as_status([] { return usb_api_t<Backend>::handle_interrupt(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**

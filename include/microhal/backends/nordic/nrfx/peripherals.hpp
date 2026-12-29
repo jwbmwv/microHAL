@@ -17,34 +17,41 @@
 
 #if MICROHAL_NORDIC_NRFX_PRESENT &&                                                                                    \
     (defined(NRF52840_XXAA) || defined(NRF5340_XXAA_APPLICATION) || defined(NRF54L15_XXAA) || defined(NRF54H20_XXAA))
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_NATIVE_TARGET 1
 #else
 #define MICROHAL_NORDIC_NATIVE_TARGET 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_SPIM_ENABLED) && NRFX_SPIM_ENABLED
 #include <nrfx_spim.h>
 #define MICROHAL_NORDIC_HAS_SPIM 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_SPIM 0
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_SPIS_ENABLED) && NRFX_SPIS_ENABLED
 #include <nrfx_spis.h>
 #define MICROHAL_NORDIC_HAS_SPIS 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_SPIS 0
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_UARTE_ENABLED) && NRFX_UARTE_ENABLED
 #include <nrfx_uarte.h>
 #define MICROHAL_NORDIC_HAS_UARTE 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_UARTE 0
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_TIMER_ENABLED) && NRFX_TIMER_ENABLED
 #include <nrfx_timer.h>
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_TIMER 1
 #else
 #define MICROHAL_NORDIC_HAS_TIMER 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 #if MICROHAL_NORDIC_HAS_UARTE && MICROHAL_NORDIC_HAS_TIMER && __has_include(<helpers/nrfx_gppi.h>)
 #include <helpers/nrfx_gppi.h>
@@ -53,32 +60,39 @@
 #endif
 #define MICROHAL_NORDIC_HAS_SERIAL_TIMEOUT 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_SERIAL_TIMEOUT 0
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_PWM_ENABLED) && NRFX_PWM_ENABLED
 #include <hal/nrf_gpio.h>
 #include <nrfx_pwm.h>
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_PWM 1
 #else
 #define MICROHAL_NORDIC_HAS_PWM 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_WDT_ENABLED) && NRFX_WDT_ENABLED
 #include <nrfx_wdt.h>
 #define MICROHAL_NORDIC_HAS_WDT 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_WDT 0
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_SAADC_ENABLED) && NRFX_SAADC_ENABLED
 #include "microhal/core/adc_types.hpp"
 #include <nrfx_saadc.h>
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_SAADC 1
 #else
 #define MICROHAL_NORDIC_HAS_SAADC 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRFX_GPIOTE_ENABLED) && NRFX_GPIOTE_ENABLED
 #include <nrfx_gpiote.h>
 #define MICROHAL_NORDIC_HAS_GPIOTE 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_GPIOTE 0
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRF_QSPI) && defined(NRFX_QSPI_ENABLED) && NRFX_QSPI_ENABLED
@@ -91,14 +105,18 @@
 #define MICROHAL_NORDIC_QSPI_HAS_CACHE 0
 #endif
 #else
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_QSPI 0
 #define MICROHAL_NORDIC_QSPI_HAS_CACHE 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && !defined(NRF54H20_XXAA) && defined(NRFX_I2S_ENABLED) && NRFX_I2S_ENABLED
 #include <nrfx_i2s.h>
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_I2S 1
 #else
 #define MICROHAL_NORDIC_HAS_I2S 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 #if MICROHAL_NORDIC_NATIVE_TARGET && defined(NRF_RTC0) && defined(NRFX_RTC_ENABLED) && NRFX_RTC_ENABLED
 #if NRFX_API_VER_AT_LEAST(4, 1, 0)
@@ -107,6 +125,7 @@
 #endif
 #endif
 #ifndef MICROHAL_NORDIC_HAS_RTC
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_RTC 0
 #endif
 
@@ -115,6 +134,7 @@
 #include <nrfx_grtc.h>
 #define MICROHAL_NORDIC_HAS_GRTC 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_GRTC 0
 #endif
 
@@ -157,7 +177,9 @@ constexpr status driver_result(const int error) noexcept
 template <typename Config> constexpr std::uint32_t timeout_ms() noexcept
 {
   if constexpr (requires { Config::timeout_ms; })
+  {
     return Config::timeout_ms;
+  }
   return 1000U;
 }
 
@@ -169,9 +191,13 @@ template <typename Config> constexpr std::uint32_t timeout_ms() noexcept
 template <auto Handler> void notify(const status value) noexcept
 {
   if constexpr (requires { Handler(value); })
+  {
     Handler(value);
+  }
   else if constexpr (requires { Handler(); })
+  {
     Handler();
+  }
 }
 
 struct pwm_timing
@@ -188,7 +214,9 @@ struct pwm_timing
 constexpr result<pwm_timing> pwm_clock(const std::uint32_t frequency) noexcept
 {
   if (frequency == 0U)
+  {
     return status::invalid_argument;
+  }
   std::uint32_t clock = 16'000'000U;
   std::uint32_t prescaler = 0U;
   while (prescaler < 7U && clock / frequency > 32767U)
@@ -197,7 +225,9 @@ constexpr result<pwm_timing> pwm_clock(const std::uint32_t frequency) noexcept
     ++prescaler;
   }
   if (clock % frequency != 0U || clock / frequency < 1U || clock / frequency > 32767U)
+  {
     return status::invalid_argument;
+  }
   return pwm_timing{prescaler, static_cast<std::uint16_t>(clock / frequency)};
 }
 
@@ -209,12 +239,16 @@ constexpr result<pwm_timing> pwm_clock(const std::uint32_t frequency) noexcept
 constexpr result<std::uint32_t> saadc_channel_mask(const std::span<const std::uint8_t> channels) noexcept
 {
   if (channels.empty() || channels.size() > 8U)
+  {
     return status::invalid_argument;
+  }
   std::uint32_t mask = 0U;
   for (std::size_t i = 0U; i < channels.size(); ++i)
   {
     if (channels[i] >= 8U || (i > 0U && channels[i] <= channels[i - 1U]))
+    {
       return status::invalid_argument;
+    }
     mask |= 1U << channels[i];
   }
   return mask;
@@ -257,12 +291,16 @@ template <typename Config, typename Predicate> bool wait_until(Predicate ready) 
 {
 #if MICROHAL_NORDIC_SYSTEM_CORE_CLOCK
   if (SystemCoreClock == 0U)
+  {
     return false;
+  }
   std::uint64_t remaining = static_cast<std::uint64_t>(timeout_ms<Config>()) * 1000U;
   while (!ready())
   {
     if (remaining == 0U)
+    {
       return false;
+    }
     --remaining;
     nrfx_coredep_delay_us(1U);
   }
@@ -383,6 +421,8 @@ constexpr nrf_uarte_baudrate_t uarte_baudrate(const std::uint32_t baud) noexcept
 #endif
 
 #if MICROHAL_NORDIC_HAS_TIMER
+// SDK callbacks address this shared native instance table.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,modernize-avoid-c-arrays)
 inline nrfx_timer_t timer_instances[]{
 #if defined(NRF54H20_XXAA)
     {NRF_TIMER120, {}}, {NRF_TIMER121, {}}, {NRF_TIMER130, {}}, {NRF_TIMER131, {}},
@@ -411,6 +451,9 @@ struct timer_state
   std::uint8_t periodic{};
   std::uint8_t one_shot{};
 };
+// The SDK callbacks share this peripheral state with
+// the foreground driver.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline std::array<timer_state, std::size(timer_instances)> timer_states{};
 /// @brief Returns the number of capture/compare channels for a timer instance.
 constexpr std::uint8_t timer_cc_count(const std::size_t index) noexcept
@@ -430,15 +473,24 @@ inline void timer_handler(const nrf_timer_event_t event, void* context) noexcept
   auto& state = *static_cast<timer_state*>(context);
   const auto channel = (static_cast<std::uint32_t>(event) - NRF_TIMER_EVENT_COMPARE0) / 4U;
   if (channel == 0U || channel > state.callbacks.size() || (state.captures & (1U << (channel - 1U))) != 0U)
+  {
     return;
+  }
   if ((state.one_shot & (1U << (channel - 1U))) != 0U)
-    nrfx_timer_compare_int_disable(&timer_instances[static_cast<std::size_t>(&state - timer_states.data())], channel);
-  if (const auto callback = state.callbacks[channel - 1U]; callback != nullptr)
+  {
+    nrfx_timer_compare_int_disable(&std::span{timer_instances}[static_cast<std::size_t>(&state - timer_states.data())],
+                                   channel);
+  }
+  if (const auto callback = std::span{state.callbacks}[channel - 1U]; callback != nullptr)
+  {
     callback();
+  }
 }
 #endif
 
 #if MICROHAL_NORDIC_HAS_PWM
+// SDK callbacks address this shared native instance table.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,modernize-avoid-c-arrays)
 inline nrfx_pwm_t pwm_instances[]{
 #if defined(NRF54H20_XXAA)
     {NRF_PWM120, {}}, {NRF_PWM130, {}}, {NRF_PWM131, {}}, {NRF_PWM132, {}}, {NRF_PWM133, {}}
@@ -461,6 +513,9 @@ struct pwm_state
   bool initialized{};
   bool running{};
 };
+// The SDK callbacks share this peripheral state with
+// the foreground driver.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline std::array<pwm_state, std::size(pwm_instances)> pwm_states{};
 #endif
 
@@ -500,6 +555,8 @@ inline std::array<bool, std::size(wdt_instances)> wdt_started{};
 #endif
 
 #if MICROHAL_NORDIC_HAS_SAADC
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The SDK callbacks share this peripheral state with
+// the foreground driver.
 inline std::atomic<bool> saadc_active{false};
 inline std::atomic<bool> saadc_complete{false};
 inline nrf_saadc_value_t saadc_sample{};
@@ -526,20 +583,27 @@ inline std::array<std::uint8_t, 8U> saadc_continuous_channels{};
 inline std::uint8_t saadc_continuous_count{};
 inline std::array<std::atomic<std::uint16_t>, 8U> saadc_latest{};
 inline std::atomic<std::uint32_t> saadc_latest_valid{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 /// @brief Converts a signed SAADC sample to an unsigned sample.
 inline std::uint16_t saadc_unsigned(const nrf_saadc_value_t sample) noexcept
 {
   if (saadc_differential)
+  {
     return static_cast<std::uint16_t>(static_cast<std::int32_t>(sample) + (1L << (saadc_bits - 1U)));
+  }
   return static_cast<std::uint16_t>(sample < 0 ? 0 : sample);
 }
 /// @brief Releases resources used by the SAADC trigger.
 inline void saadc_release_trigger() noexcept
 {
   if (saadc_trigger_stop != nullptr)
+  {
     saadc_trigger_stop();
+  }
   if (saadc_trigger_disconnect != nullptr)
+  {
     saadc_trigger_disconnect();
+  }
   saadc_trigger_start = nullptr;
   saadc_trigger_stop = nullptr;
   saadc_trigger_disconnect = nullptr;
@@ -558,20 +622,50 @@ inline void saadc_finish(const status result) noexcept
   saadc_complete.store(true, std::memory_order_release);
   saadc_active.store(false, std::memory_order_release);
   if (completion != nullptr)
+  {
     completion(result);
+  }
+}
+inline void saadc_report_block(const nrfx_saadc_evt_t* event) noexcept
+{
+  const auto half = saadc_storage.size() / 2U;
+  const auto completed = saadc_storage.subspan((saadc_blocks % 2U) * half, half);
+  // nrfx exposes the application's 16-bit samples as signed ADC values.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  auto* const expected = reinterpret_cast<nrf_saadc_value_t*>(completed.data());
+  if (event->data.done.p_buffer == expected && event->data.done.size == half)
+  {
+    const std::span signed_samples{expected, half};
+    for (std::size_t sample = 0U; sample < half; ++sample)
+    {
+      completed[sample] = saadc_unsigned(signed_samples[sample]);
+    }
+    ++saadc_blocks;
+    if (saadc_block_completion != nullptr)
+    {
+      saadc_block_completion(status::ok, completed);
+    }
+  }
 }
 /// @brief Handles an SAADC streaming event.
 inline void saadc_stream_handler(const nrfx_saadc_evt_t* event) noexcept
 {
   if (!saadc_active.load(std::memory_order_acquire) || !saadc_streaming)
+  {
     return;
+  }
   saadc_in_callback = true;
   if (event->type == NRFX_SAADC_EVT_READY && saadc_trigger_start != nullptr)
+  {
     saadc_trigger_start();
+  }
   else if (event->type == NRFX_SAADC_EVT_BUF_REQ && saadc_circular)
   {
     const auto half = saadc_storage.size() / 2U;
     const auto error =
+        // The SDK and application use different element
+        // types for the same buffer.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         nrfx_saadc_buffer_set(reinterpret_cast<nrf_saadc_value_t*>(saadc_storage.data() + saadc_next * half),
                               static_cast<std::uint16_t>(half));
     saadc_next ^= 1U;
@@ -583,21 +677,14 @@ inline void saadc_stream_handler(const nrfx_saadc_evt_t* event) noexcept
       const auto callback = saadc_block_completion;
       saadc_finish(driver_result(error));
       if (callback != nullptr)
+      {
         callback(driver_result(error), {});
+      }
     }
   }
   else if (event->type == NRFX_SAADC_EVT_DONE)
   {
-    const auto half = saadc_storage.size() / 2U;
-    auto* const expected = reinterpret_cast<nrf_saadc_value_t*>(saadc_storage.data() + (saadc_blocks % 2U) * half);
-    if (event->data.done.p_buffer == expected && event->data.done.size == half)
-    {
-      for (std::size_t sample = 0U; sample < half; ++sample)
-        reinterpret_cast<std::uint16_t*>(expected)[sample] = saadc_unsigned(expected[sample]);
-      ++saadc_blocks;
-      if (saadc_block_completion != nullptr)
-        saadc_block_completion(status::ok, {reinterpret_cast<std::uint16_t*>(expected), half});
-    }
+    saadc_report_block(event);
   }
   else if (event->type == NRFX_SAADC_EVT_FINISHED)
   {
@@ -605,7 +692,9 @@ inline void saadc_stream_handler(const nrfx_saadc_evt_t* event) noexcept
     const auto callback = saadc_block_completion;
     saadc_finish(result);
     if (result != status::ok && callback != nullptr)
+    {
       callback(result, {});
+    }
   }
   saadc_in_callback = false;
 }
@@ -647,6 +736,9 @@ inline nrfx_gpiote_t gpiote_instance = []
 #endif
 
 #if MICROHAL_NORDIC_HAS_I2S
+// The SDK callbacks share this peripheral state with
+// the foreground driver.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline nrfx_i2s_t i2s_instance{
 #if defined(NRF54L15_XXAA)
     NRF_I2S20,
@@ -656,6 +748,8 @@ inline nrfx_i2s_t i2s_instance{
     NRF_I2S,
 #endif
     {}};
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The SDK callbacks share this peripheral state with
+// the foreground driver.
 inline transfer_state i2s_transfer{};
 inline const std::uint32_t* i2s_tx_buffer{};
 inline std::uint32_t* i2s_rx_buffer{};
@@ -672,102 +766,118 @@ inline std::uint8_t i2s_next{};
 inline std::uint8_t i2s_blocks{};
 inline std::size_t i2s_half_samples{};
 inline void (*i2s_block_completion)(status, std::span<const std::uint16_t>, std::span<std::uint16_t>) noexcept {};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-/// @brief Handles an nrfx I2S buffer or transfer event.
-inline void i2s_handler(nrfx_i2s_buffers_t const* released, const std::uint32_t flags) noexcept
+/// @brief Reports a completed half before the application can stop or restart the stream.
+inline void i2s_report_block(const nrfx_i2s_buffers_t& released) noexcept
 {
-  if (!i2s_transfer.active.load())
-    return;
-  if ((flags & NRFX_I2S_STATUS_TRANSFER_STOPPED) != 0U)
+  ++i2s_blocks;
+  i2s_in_callback = true;
+  if (i2s_block_completion != nullptr)
   {
-    if (!i2s_stopping)
-      return;
-    const auto callback = i2s_block_completion;
-    i2s_block_completion = nullptr;
-    const auto result = i2s_result;
-    i2s_transfer.finish(result);
-    if (callback != nullptr && result != status::ok)
-      callback(result, {}, {});
+    i2s_block_completion(
+        status::ok,
+        i2s_tx_buffer != nullptr
+            // The SDK and application use different element
+            // types for the same buffer.
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+            ? std::span<const std::uint16_t>{reinterpret_cast<const std::uint16_t*>(released.p_tx_buffer),
+                                             i2s_half_samples}
+            : std::span<const std::uint16_t>{},
+        i2s_rx_buffer != nullptr
+            // The SDK and application use different element
+            // types for the same buffer.
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+            ? std::span<std::uint16_t>{reinterpret_cast<std::uint16_t*>(released.p_rx_buffer), i2s_half_samples}
+            : std::span<std::uint16_t>{});
+  }
+  i2s_in_callback = false;
+}
+
+inline void i2s_queue_next() noexcept
+{
+  nrfx_i2s_buffers_t next{};
+  if (!i2s_circular && i2s_next == 0U)
+  {
+    next.p_tx_buffer = i2s_tx_buffer != nullptr ? i2s_silence.data() : nullptr;
+    next.p_rx_buffer = i2s_rx_buffer != nullptr ? i2s_discard.data() : nullptr;
+    next.buffer_size = i2s_silence.size();
+  }
+  else
+  {
+    const auto next_offset = i2s_next * (i2s_half_samples / 2U);
+    next.p_tx_buffer =
+        i2s_tx_buffer != nullptr ? std::span{i2s_tx_buffer, i2s_half_samples}.subspan(next_offset).data() : nullptr;
+    next.p_rx_buffer =
+        i2s_rx_buffer != nullptr ? std::span{i2s_rx_buffer, i2s_half_samples}.subspan(next_offset).data() : nullptr;
+    next.buffer_size = static_cast<std::uint16_t>(i2s_half_samples / 2U);
+    i2s_next ^= 1U;
+  }
+  const auto error = nrfx_i2s_next_buffers_set(&i2s_instance, &next);
+  if (error != 0)
+  {
+    i2s_result = driver_result(error);
+    i2s_stopping = true;
+    nrfx_i2s_stop(&i2s_instance);
+  }
+}
+
+inline void i2s_stream_event(nrfx_i2s_buffers_t const* released, const std::uint32_t flags) noexcept
+{
+  if (released == nullptr)
+  {
+    i2s_result = status::io_error;
+    i2s_stopping = true;
+    nrfx_i2s_stop(&i2s_instance);
     return;
   }
-  if (i2s_stopping)
-    return;
-  if (i2s_streaming)
+  const auto offset = (i2s_blocks % 2U) * (i2s_half_samples / 2U);
+  const bool populated = released->p_tx_buffer != nullptr || released->p_rx_buffer != nullptr;
+  const bool user_buffer =
+      populated &&
+      (i2s_tx_buffer == nullptr ||
+       released->p_tx_buffer == std::span{i2s_tx_buffer, i2s_half_samples}.subspan(offset).data()) &&
+      (i2s_rx_buffer == nullptr ||
+       released->p_rx_buffer == std::span{i2s_rx_buffer, i2s_half_samples}.subspan(offset).data());
+  if (populated && !user_buffer)
   {
-    if (released == nullptr)
+    return;
+  }
+  if (user_buffer)
+  {
+    i2s_report_block(*released);
+    if (!i2s_transfer.active.load() || i2s_stopping)
     {
-      i2s_result = status::io_error;
+      return;
+    }
+    if (!i2s_circular && i2s_blocks == 2U)
+    {
       i2s_stopping = true;
       nrfx_i2s_stop(&i2s_instance);
       return;
     }
-    const auto offset = (i2s_blocks % 2U) * (i2s_half_samples / 2U);
-    const bool populated = released->p_tx_buffer != nullptr || released->p_rx_buffer != nullptr;
-    const bool user_buffer = populated &&
-                             (i2s_tx_buffer == nullptr || released->p_tx_buffer == i2s_tx_buffer + offset) &&
-                             (i2s_rx_buffer == nullptr || released->p_rx_buffer == i2s_rx_buffer + offset);
-    if (populated && !user_buffer)
-      return;
-    if (user_buffer)
-    {
-      ++i2s_blocks;
-      i2s_in_callback = true;
-      if (i2s_block_completion != nullptr)
-        i2s_block_completion(
-            status::ok,
-            i2s_tx_buffer != nullptr
-                ? std::span<const std::uint16_t>{reinterpret_cast<const std::uint16_t*>(released->p_tx_buffer),
-                                                 i2s_half_samples}
-                : std::span<const std::uint16_t>{},
-            i2s_rx_buffer != nullptr
-                ? std::span<std::uint16_t>{reinterpret_cast<std::uint16_t*>(released->p_rx_buffer), i2s_half_samples}
-                : std::span<std::uint16_t>{});
-      i2s_in_callback = false;
-      if (!i2s_transfer.active.load() || i2s_stopping)
-        return;
-      if (!i2s_circular && i2s_blocks == 2U)
-      {
-        i2s_stopping = true;
-        nrfx_i2s_stop(&i2s_instance);
-        return;
-      }
-    }
-    if ((flags & NRFX_I2S_STATUS_NEXT_BUFFERS_NEEDED) != 0U)
-    {
-      nrfx_i2s_buffers_t next{};
-      if (!i2s_circular && i2s_next == 0U)
-      {
-        next.p_tx_buffer = i2s_tx_buffer != nullptr ? i2s_silence.data() : nullptr;
-        next.p_rx_buffer = i2s_rx_buffer != nullptr ? i2s_discard.data() : nullptr;
-        next.buffer_size = i2s_silence.size();
-      }
-      else
-      {
-        const auto next_offset = i2s_next * (i2s_half_samples / 2U);
-        next.p_tx_buffer = i2s_tx_buffer != nullptr ? i2s_tx_buffer + next_offset : nullptr;
-        next.p_rx_buffer = i2s_rx_buffer != nullptr ? i2s_rx_buffer + next_offset : nullptr;
-        next.buffer_size = static_cast<std::uint16_t>(i2s_half_samples / 2U);
-        i2s_next ^= 1U;
-      }
-      const auto error = nrfx_i2s_next_buffers_set(&i2s_instance, &next);
-      if (error != 0)
-      {
-        i2s_result = driver_result(error);
-        i2s_stopping = true;
-        nrfx_i2s_stop(&i2s_instance);
-      }
-    }
-    return;
   }
+  if ((flags & NRFX_I2S_STATUS_NEXT_BUFFERS_NEEDED) != 0U)
+  {
+    i2s_queue_next();
+  }
+}
+
+inline void i2s_single_event(nrfx_i2s_buffers_t const* released, const std::uint32_t flags) noexcept
+{
   if (released != nullptr && (released->p_tx_buffer != nullptr || released->p_rx_buffer != nullptr) &&
       ((i2s_tx_buffer != nullptr && released->p_tx_buffer != i2s_tx_buffer) ||
        (i2s_rx_buffer != nullptr && released->p_rx_buffer != i2s_rx_buffer)))
+  {
     return;
+  }
   if (released == nullptr || (released->p_tx_buffer != nullptr && released->p_tx_buffer == i2s_tx_buffer) ||
       (released->p_rx_buffer != nullptr && released->p_rx_buffer == i2s_rx_buffer))
   {
     if (released == nullptr)
+    {
       i2s_result = status::io_error;
+    }
     i2s_stopping = true;
     nrfx_i2s_stop(&i2s_instance);
   }
@@ -786,6 +896,41 @@ inline void i2s_handler(nrfx_i2s_buffers_t const* released, const std::uint32_t 
       nrfx_i2s_stop(&i2s_instance);
     }
   }
+}
+
+/// @brief Handles an nrfx I2S buffer or transfer event.
+inline void i2s_handler(nrfx_i2s_buffers_t const* released, const std::uint32_t flags) noexcept
+{
+  if (!i2s_transfer.active.load())
+  {
+    return;
+  }
+  if ((flags & NRFX_I2S_STATUS_TRANSFER_STOPPED) != 0U)
+  {
+    if (!i2s_stopping)
+    {
+      return;
+    }
+    const auto callback = i2s_block_completion;
+    i2s_block_completion = nullptr;
+    const auto result = i2s_result;
+    i2s_transfer.finish(result);
+    if (callback != nullptr && result != status::ok)
+    {
+      callback(result, {}, {});
+    }
+    return;
+  }
+  if (i2s_stopping)
+  {
+    return;
+  }
+  if (i2s_streaming)
+  {
+    i2s_stream_event(released, flags);
+    return;
+  }
+  i2s_single_event(released, flags);
 }
 #endif
 
@@ -863,11 +1008,13 @@ struct spi_api final
 
   /// @brief Starts an asynchronous transfer using the configured peripheral.
   template <typename Config, auto Handler>
-  static status transfer_async(const std::span<const std::uint8_t> tx, const std::span<std::uint8_t> rx) noexcept
+  static status transfer_async(const std::span<const std::uint8_t> transmit_buffer,
+                               const std::span<std::uint8_t> receive_buffer) noexcept
   {
 #if MICROHAL_NORDIC_HAS_SPIM
-    if (Config::instance_index >= std::size(detail::spim_instances) || (tx.empty() && rx.empty()) ||
-        !detail::serial_count_valid(tx.size()) || !detail::serial_count_valid(rx.size()))
+    if (Config::instance_index >= std::size(detail::spim_instances) ||
+        (transmit_buffer.empty() && receive_buffer.empty()) || !detail::serial_count_valid(transmit_buffer.size()) ||
+        !detail::serial_count_valid(receive_buffer.size()))
       return status::invalid_argument;
     auto& instance = detail::spim_instances[Config::instance_index];
     if (!nrfx_spim_init_check(&instance))
@@ -878,9 +1025,9 @@ struct spi_api final
     if constexpr (Config::duplex_mode == spi_duplex_mode::simplex_tx ||
                   Config::duplex_mode == spi_duplex_mode::simplex_rx || Config::duplex_mode == spi_duplex_mode::half)
     {
-      if ((Config::duplex_mode == spi_duplex_mode::simplex_tx && !rx.empty()) ||
-          (Config::duplex_mode == spi_duplex_mode::simplex_rx && !tx.empty()) ||
-          (Config::duplex_mode == spi_duplex_mode::half && !tx.empty() && !rx.empty()))
+      if ((Config::duplex_mode == spi_duplex_mode::simplex_tx && !receive_buffer.empty()) ||
+          (Config::duplex_mode == spi_duplex_mode::simplex_rx && !transmit_buffer.empty()) ||
+          (Config::duplex_mode == spi_duplex_mode::half && !transmit_buffer.empty() && !receive_buffer.empty()))
       {
         state.completion = nullptr;
         state.finish(status::unsupported);
@@ -889,19 +1036,20 @@ struct spi_api final
       if constexpr (Config::duplex_mode == spi_duplex_mode::half && requires { Config::binding::mosi_pin; })
       {
         const auto pin = Config::binding::mosi_pin;
-        if (tx.empty())
+        if (transmit_buffer.empty())
           nrf_gpio_cfg_input(pin, NRF_GPIO_PIN_NOPULL);
         else
           nrf_gpio_cfg_output(pin);
-        nrf_spim_pins_set(instance.p_reg, Config::binding::sck_pin, tx.empty() ? NRF_SPIM_PIN_NOT_CONNECTED : pin,
-                          rx.empty() ? NRF_SPIM_PIN_NOT_CONNECTED : pin);
+        nrf_spim_pins_set(instance.p_reg, Config::binding::sck_pin,
+                          transmit_buffer.empty() ? NRF_SPIM_PIN_NOT_CONNECTED : pin,
+                          receive_buffer.empty() ? NRF_SPIM_PIN_NOT_CONNECTED : pin);
       }
     }
     nrfx_spim_xfer_desc_t descriptor{};
-    descriptor.p_tx_buffer = tx.data();
-    descriptor.tx_length = tx.size();
-    descriptor.p_rx_buffer = rx.data();
-    descriptor.rx_length = rx.size();
+    descriptor.p_tx_buffer = transmit_buffer.data();
+    descriptor.tx_length = transmit_buffer.size();
+    descriptor.p_rx_buffer = receive_buffer.data();
+    descriptor.rx_length = receive_buffer.size();
     const auto result = detail::driver_result(nrfx_spim_xfer(&instance, &descriptor, 0U));
     if (result != status::ok)
     {
@@ -910,20 +1058,21 @@ struct spi_api final
     }
     return result;
 #else
-    (void)tx;
-    (void)rx;
+    (void)transmit_buffer;
+    (void)receive_buffer;
     return status::unsupported;
 #endif
   }
 
   /// @brief Transfers data using the configured peripheral.
   template <typename Config>
-  static status transfer(const std::span<const std::uint8_t> tx, const std::span<std::uint8_t> rx) noexcept
+  static status transfer(const std::span<const std::uint8_t> transmit_buffer,
+                         const std::span<std::uint8_t> receive_buffer) noexcept
   {
 #if MICROHAL_NORDIC_HAS_SPIM && MICROHAL_NORDIC_SYSTEM_CORE_CLOCK
     if (SystemCoreClock == 0U)
       return status::error;
-    const auto started = transfer_async<Config, nullptr>(tx, rx);
+    const auto started = transfer_async<Config, nullptr>(transmit_buffer, receive_buffer);
     if (started != status::ok)
       return started;
     auto& state = detail::spim_states[Config::instance_index];
@@ -941,8 +1090,8 @@ struct spi_api final
     }
     return state.result;
 #else
-    (void)tx;
-    (void)rx;
+    (void)transmit_buffer;
+    (void)receive_buffer;
     return status::unsupported;
 #endif
   }
@@ -1170,7 +1319,7 @@ struct uart_api final
     return status::unsupported;
   }
   /// @brief Reports that this operation is unsupported by the backend.
-  template <typename Config> static status apply_autobaud(std::uint32_t) noexcept
+  template <typename Config> static status apply_autobaud(std::uint32_t /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -1194,17 +1343,25 @@ struct timer_api final
   {
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances) || Config::period == 0U || Config::clock_hz == 0U)
+    {
       return status::invalid_argument;
+    }
     if (Config::counter_mode != timer_counter_mode::up || Config::clock_source != timer_clock_source::internal ||
         Config::enable_dma)
+    {
       return status::unsupported;
+    }
     auto& instance = detail::timer_instances[Config::instance_index];
     if (nrfx_timer_init_check(&instance))
+    {
       return status::busy;
+    }
     detail::timer_states[Config::instance_index] = {};
     const std::uint64_t divisor = static_cast<std::uint64_t>(Config::prescaler) + 1U;
     if (Config::clock_hz % divisor != 0U)
+    {
       return status::invalid_argument;
+    }
     nrfx_timer_config_t config{};
     config.frequency = static_cast<std::uint32_t>(Config::clock_hz / divisor);
     config.mode = NRF_TIMER_MODE_TIMER;
@@ -1213,7 +1370,9 @@ struct timer_api final
     config.p_context = &detail::timer_states[Config::instance_index];
     const auto result = detail::driver_result(nrfx_timer_init(&instance, &config, detail::timer_handler));
     if (result != status::ok)
+    {
       return result;
+    }
     return set_period<Config>(Config::period);
 #else
     return status::unsupported;
@@ -1224,12 +1383,18 @@ struct timer_api final
   {
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances))
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::timer_instances[Config::instance_index];
     if (!nrfx_timer_init_check(&instance))
+    {
       return status::unsupported;
+    }
     if (nrfx_timer_is_enabled(&instance))
+    {
       return status::busy;
+    }
     nrfx_timer_enable(&instance);
     return status::ok;
 #else
@@ -1241,10 +1406,14 @@ struct timer_api final
   {
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances))
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::timer_instances[Config::instance_index];
     if (!nrfx_timer_init_check(&instance))
+    {
       return status::unsupported;
+    }
     nrfx_timer_disable(&instance);
     return status::ok;
 #else
@@ -1256,10 +1425,14 @@ struct timer_api final
   {
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances))
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::timer_instances[Config::instance_index];
     if (!nrfx_timer_init_check(&instance))
+    {
       return status::unsupported;
+    }
     nrfx_timer_clear(&instance);
     return status::ok;
 #else
@@ -1271,30 +1444,46 @@ struct timer_api final
   {
 #if MICROHAL_NORDIC_HAS_TIMER
     if (ticks == 0U || Config::instance_index >= std::size(detail::timer_instances))
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::timer_instances[Config::instance_index];
     if (!nrfx_timer_init_check(&instance))
+    {
       return status::unsupported;
+    }
     const bool running = nrfx_timer_is_enabled(&instance);
     auto& state = detail::timer_states[Config::instance_index];
     for (std::size_t channel = 0U; channel < state.callbacks.size(); ++channel)
-      if (state.callbacks[channel] != nullptr &&
+    {
+      if (std::span{state.callbacks}[channel] != nullptr &&
           ((state.captures | state.periodic | state.one_shot) & (1U << channel)) == 0U &&
-          state.compare_ticks[channel] > ticks)
+          std::span{state.compare_ticks}[channel] > ticks)
+      {
         return status::invalid_argument;
+      }
+    }
     if (running)
+    {
       nrfx_timer_pause(&instance);
+    }
     nrfx_timer_clear(&instance);
     nrfx_timer_extended_compare(&instance, NRF_TIMER_CC_CHANNEL0, ticks, NRF_TIMER_SHORT_COMPARE0_CLEAR_MASK, false);
     state.period = ticks;
     // Clearing the counter invalidates absolute one-shot deadlines, so they are cancelled.
     for (std::size_t channel = 0U; channel < state.callbacks.size(); ++channel)
-      if (state.callbacks[channel] != nullptr && (state.captures & (1U << channel)) == 0U)
+    {
+      if (std::span{state.callbacks}[channel] != nullptr && (state.captures & (1U << channel)) == 0U)
+      {
         nrfx_timer_compare(&instance, static_cast<nrf_timer_cc_channel_t>(channel + 1U),
-                           (state.periodic & (1U << channel)) != 0U ? ticks : state.compare_ticks[channel],
+                           (state.periodic & (1U << channel)) != 0U ? ticks : std::span{state.compare_ticks}[channel],
                            (state.one_shot & (1U << channel)) == 0U);
+      }
+    }
     if (running)
+    {
       nrfx_timer_resume(&instance);
+    }
     return status::ok;
 #else
     (void)ticks;
@@ -1306,9 +1495,13 @@ struct timer_api final
   {
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances))
+    {
       return status::invalid_argument;
+    }
     if (!nrfx_timer_init_check(&detail::timer_instances[Config::instance_index]))
+    {
       return status::unsupported;
+    }
     return detail::timer_states[Config::instance_index].period;
 #else
     return status::unsupported;
@@ -1320,9 +1513,11 @@ struct timer_api final
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index < std::size(detail::timer_instances) &&
         nrfx_timer_init_check(&detail::timer_instances[Config::instance_index]))
+    {
       return nrfx_timer_capture(
           &detail::timer_instances[Config::instance_index],
           static_cast<nrf_timer_cc_channel_t>(detail::timer_cc_count(Config::instance_index) - 1U));
+    }
 #endif
     return 0U;
   }
@@ -1333,7 +1528,9 @@ struct timer_api final
 #if MICROHAL_NORDIC_HAS_TIMER
     if ((Config::instance_index >= std::size(detail::timer_instances)) ||
         !nrfx_timer_init_check(&detail::timer_instances[Config::instance_index]))
+    {
       return status::error;
+    }
     return counter<Config>();
 #else
     (void)sizeof(Config);
@@ -1346,16 +1543,24 @@ struct timer_api final
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances) || Channel::channel_index < 1U ||
         Channel::channel_index > detail::timer_cc_count(Config::instance_index) - 2U)
+    {
       return status::invalid_argument;
+    }
     if (Channel::enable_capture == Channel::enable_compare)
+    {
       return status::unsupported;
+    }
     auto& instance = detail::timer_instances[Config::instance_index];
     if (!nrfx_timer_init_check(&instance))
+    {
       return status::unsupported;
+    }
     auto& state = detail::timer_states[Config::instance_index];
     constexpr auto slot = Channel::channel_index - 1U;
-    if (state.callbacks[slot] != nullptr)
+    if (std::span{state.callbacks}[slot] != nullptr)
+    {
       return status::busy;
+    }
     const auto callback = +[]() noexcept { detail::notify<Handler>(status::ok); };
     if constexpr (Channel::enable_capture)
     {
@@ -1368,22 +1573,30 @@ struct timer_api final
             nrfx_timer_capture_task_address_get(&instance, static_cast<nrf_timer_cc_channel_t>(Channel::channel_index));
         const auto connected = Config::binding::capture_connect(Channel::channel_index, task, callback);
         if (connected != status::ok)
+        {
           return connected;
+        }
         state.captures |= 1U << slot;
-        state.callbacks[slot] = callback;
+        std::span{state.callbacks}[slot] = callback;
         return status::ok;
       }
       return status::unsupported;
     }
     std::uint32_t ticks = 0U;
     if constexpr (requires { Channel::compare_ticks; })
+    {
       ticks = Channel::compare_ticks;
+    }
     else
+    {
       state.periodic |= 1U << slot;
+    }
     if (ticks > state.period)
+    {
       return status::invalid_argument;
-    state.callbacks[slot] = callback;
-    state.compare_ticks[slot] = ticks;
+    }
+    std::span{state.callbacks}[slot] = callback;
+    std::span{state.compare_ticks}[slot] = ticks;
     nrfx_timer_compare(&instance, static_cast<nrf_timer_cc_channel_t>(Channel::channel_index),
                        (state.periodic & (1U << slot)) != 0U ? state.period : ticks, true);
     return status::ok;
@@ -1397,10 +1610,14 @@ struct timer_api final
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances) || Channel::channel_index < 1U ||
         Channel::channel_index > detail::timer_cc_count(Config::instance_index) - 2U)
+    {
       return status::invalid_argument;
+    }
     if (!nrfx_timer_init_check(&detail::timer_instances[Config::instance_index]) ||
         (detail::timer_states[Config::instance_index].captures & (1U << (Channel::channel_index - 1U))) == 0U)
+    {
       return status::unsupported;
+    }
     return nrfx_timer_capture_get(&detail::timer_instances[Config::instance_index],
                                   static_cast<nrf_timer_cc_channel_t>(Channel::channel_index));
 #endif
@@ -1414,15 +1631,21 @@ struct timer_api final
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances) || Channel::channel_index < 1U ||
         Channel::channel_index > detail::timer_cc_count(Config::instance_index) - 2U)
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::timer_instances[Config::instance_index];
     if (!nrfx_timer_init_check(&instance))
+    {
       return status::unsupported;
+    }
     auto& state = detail::timer_states[Config::instance_index];
     constexpr auto slot = Channel::channel_index - 1U;
     constexpr auto channel = static_cast<nrf_timer_cc_channel_t>(Channel::channel_index);
-    if (state.callbacks[slot] == nullptr || (state.captures & (1U << slot)) != 0U || ticks > state.period)
+    if (std::span{state.callbacks}[slot] == nullptr || (state.captures & (1U << slot)) != 0U || ticks > state.period)
+    {
       return status::invalid_argument;
+    }
     nrfx_timer_compare(&instance, channel, ticks, false);
     state.periodic &= ~(1U << slot);
     state.one_shot |= 1U << slot;
@@ -1431,7 +1654,9 @@ struct timer_api final
     const std::uint64_t wrap = state.period;
     const std::uint64_t ahead = (static_cast<std::uint64_t>(ticks) + wrap - counter<Config>()) % wrap;
     if (ahead == 0U || ahead > wrap / 2U)
+    {
       return status::timeout;
+    }
     nrf_timer_int_enable(instance.p_reg, nrf_timer_compare_int_get(Channel::channel_index));
     return status::ok;
 #else
@@ -1445,14 +1670,20 @@ struct timer_api final
 #if MICROHAL_NORDIC_HAS_TIMER
     if (Config::instance_index >= std::size(detail::timer_instances) || Channel::channel_index < 1U ||
         Channel::channel_index > detail::timer_cc_count(Config::instance_index) - 2U)
+    {
       return status::invalid_argument;
+    }
     auto& state = detail::timer_states[Config::instance_index];
     if (!nrfx_timer_init_check(&detail::timer_instances[Config::instance_index]))
+    {
       return status::unsupported;
+    }
     if ((state.captures & (1U << (Channel::channel_index - 1U))) != 0U)
     {
       if constexpr (requires { Config::binding::capture_disconnect(Channel::channel_index); })
+      {
         Config::binding::capture_disconnect(Channel::channel_index);
+      }
     }
     nrfx_timer_compare_int_disable(&detail::timer_instances[Config::instance_index], Channel::channel_index);
     state.captures &= ~(1U << (Channel::channel_index - 1U));
@@ -1469,7 +1700,9 @@ struct timer_api final
   {
 #if MICROHAL_NORDIC_HAS_TIMER
     if (index < std::size(detail::timer_instances))
-      nrfx_timer_irq_handler(&detail::timer_instances[index]);
+    {
+      nrfx_timer_irq_handler(&std::span{detail::timer_instances}[index]);
+    }
 #else
     (void)index;
 #endif
@@ -1478,6 +1711,42 @@ struct timer_api final
 
 struct pwm_api final
 {
+#if MICROHAL_NORDIC_HAS_PWM
+private:
+  template <typename Config> static status attach_channel(const auto& timing) noexcept
+  {
+    auto& instance = detail::pwm_instances[Config::timer_index];
+    auto& state = detail::pwm_states[Config::timer_index];
+    constexpr auto bit = 1U << (Config::channel - 1U);
+    if (!state.initialized || (state.owned & bit) != 0U)
+    {
+      return status::busy;
+    }
+    if (state.top != timing.value().top || state.clock != timing.value().prescaler)
+    {
+      return status::invalid_argument;
+    }
+    for (std::size_t channel = 0U; channel < state.pins.size(); ++channel)
+    {
+      if ((state.owned & (1U << channel)) != 0U && std::span{state.pins}[channel] == Config::binding::output_pin)
+      {
+        return status::invalid_argument;
+      }
+    }
+    nrf_gpio_pin_write(Config::binding::output_pin, Config::polarity == pwm_polarity::active_low);
+    nrf_gpio_cfg_output(Config::binding::output_pin);
+    nrf_pwm_pin_set(instance.p_reg, Config::channel - 1U, Config::binding::output_pin);
+    state.owned |= bit;
+    state.pins[Config::channel - 1U] = Config::binding::output_pin;
+    if (Config::polarity == pwm_polarity::active_low)
+    {
+      state.inverted |= bit;
+    }
+    return set_duty_cycle<Config>(0U);
+  }
+
+public:
+#endif
   /// @copybrief microhal::pwm::output::initialize
   template <typename Config> static status initialize() noexcept
   {
@@ -1486,36 +1755,30 @@ struct pwm_api final
     {
       if (Config::timer_index >= std::size(detail::pwm_instances) || Config::channel < 1U || Config::channel > 4U ||
           Config::frequency_hz == 0U)
+      {
         return status::invalid_argument;
+      }
       if (Config::enable_dead_time)
+      {
         return status::unsupported;
+      }
       auto& instance = detail::pwm_instances[Config::timer_index];
       const auto timing = detail::pwm_clock(Config::frequency_hz);
       if (!timing)
+      {
         return timing.error();
+      }
       auto& state = detail::pwm_states[Config::timer_index];
       constexpr auto bit = 1U << (Config::channel - 1U);
       if (nrfx_pwm_init_check(&instance))
       {
-        if (!state.initialized || (state.owned & bit) != 0U)
-          return status::busy;
-        if (state.top != timing.value().top || state.clock != timing.value().prescaler)
-          return status::invalid_argument;
-        for (std::size_t channel = 0U; channel < state.pins.size(); ++channel)
-          if ((state.owned & (1U << channel)) != 0U && state.pins[channel] == Config::binding::output_pin)
-            return status::invalid_argument;
-        nrf_gpio_pin_write(Config::binding::output_pin, Config::polarity == pwm_polarity::active_low);
-        nrf_gpio_cfg_output(Config::binding::output_pin);
-        nrf_pwm_pin_set(instance.p_reg, Config::channel - 1U, Config::binding::output_pin);
-        state.owned |= bit;
-        state.pins[Config::channel - 1U] = Config::binding::output_pin;
-        if (Config::polarity == pwm_polarity::active_low)
-          state.inverted |= bit;
-        return set_duty_cycle<Config>(0U);
+        return attach_channel<Config>(timing);
       }
       nrfx_pwm_config_t config{};
       for (auto& pin : config.output_pins)
+      {
         pin = NRF_PWM_PIN_NOT_CONNECTED;
+      }
       config.output_pins[Config::channel - 1U] = Config::binding::output_pin;
       config.irq_priority = 7U;
       config.base_clock = static_cast<nrf_pwm_clk_t>(timing.value().prescaler);
@@ -1525,7 +1788,9 @@ struct pwm_api final
       config.step_mode = NRF_PWM_STEP_AUTO;
       const auto result = detail::driver_result(nrfx_pwm_init(&instance, &config, nullptr, nullptr));
       if (result != status::ok)
+      {
         return result;
+      }
       state = {};
       state.values = {0x8000U, 0x8000U, 0x8000U, 0x8000U};
       state.top = config.top_value;
@@ -1545,10 +1810,14 @@ struct pwm_api final
 #if MICROHAL_NORDIC_HAS_PWM
     if (permille > 1000U || Config::timer_index >= std::size(detail::pwm_instances) || Config::channel < 1U ||
         Config::channel > 4U)
+    {
       return status::invalid_argument;
+    }
     auto& state = detail::pwm_states[Config::timer_index];
     if (!state.initialized || (state.owned & (1U << (Config::channel - 1U))) == 0U)
+    {
       return status::unsupported;
+    }
     state.duty[Config::channel - 1U] = permille;
     const auto duty = (state.enabled & (1U << (Config::channel - 1U))) != 0U ? permille : 0U;
     const auto value =
@@ -1583,17 +1852,25 @@ struct pwm_api final
   {
 #if MICROHAL_NORDIC_HAS_PWM
     if (Config::timer_index >= std::size(detail::pwm_instances) || Config::channel < 1U || Config::channel > 4U)
+    {
       return status::invalid_argument;
+    }
     auto& state = detail::pwm_states[Config::timer_index];
     constexpr auto bit = 1U << (Config::channel - 1U);
     if (!state.initialized || (state.owned & bit) == 0U)
+    {
       return status::unsupported;
+    }
     if ((state.enabled & bit) != 0U)
+    {
       return status::busy;
+    }
     state.enabled |= bit;
     (void)set_duty_cycle<Config>(state.duty[Config::channel - 1U]);
     if (state.running)
+    {
       return status::ok;
+    }
     nrf_pwm_sequence_t sequence{};
     sequence.values.p_individual = &state.values;
     sequence.length = NRF_PWM_CHANNEL_COUNT;
@@ -1609,13 +1886,19 @@ struct pwm_api final
   {
 #if MICROHAL_NORDIC_HAS_PWM && MICROHAL_NORDIC_SYSTEM_CORE_CLOCK
     if (Config::timer_index >= std::size(detail::pwm_instances) || Config::channel < 1U || Config::channel > 4U)
+    {
       return status::invalid_argument;
+    }
     auto& state = detail::pwm_states[Config::timer_index];
     constexpr auto bit = 1U << (Config::channel - 1U);
     if (!state.initialized || (state.owned & bit) == 0U)
+    {
       return status::unsupported;
+    }
     if ((state.enabled & bit) == 0U)
+    {
       return status::ok;
+    }
     if ((state.enabled & ~bit) != 0U)
     {
       state.enabled &= ~bit;
@@ -1624,7 +1907,9 @@ struct pwm_api final
     auto* const instance = &detail::pwm_instances[Config::timer_index];
     if (!nrfx_pwm_stop(instance, false) &&
         !detail::wait_until<Config>([instance] { return nrfx_pwm_stopped_check(instance); }))
+    {
       return status::timeout;
+    }
     state.running = false;
     state.enabled = 0U;
     return status::ok;
@@ -1637,15 +1922,23 @@ struct pwm_api final
   {
 #if MICROHAL_NORDIC_HAS_PWM
     if (Config::timer_index >= std::size(detail::pwm_instances))
+    {
       return status::invalid_argument;
+    }
     auto& state = detail::pwm_states[Config::timer_index];
     if (!state.initialized)
+    {
       return status::unsupported;
+    }
     if (state.running)
+    {
       return status::busy;
+    }
     const auto timing = detail::pwm_clock(frequency);
     if (!timing)
+    {
       return timing.error();
+    }
     state.top = timing.value().top;
     state.clock = timing.value().prescaler;
     nrf_pwm_configure(detail::pwm_instances[Config::timer_index].p_reg, static_cast<nrf_pwm_clk_t>(state.clock),
@@ -1653,7 +1946,9 @@ struct pwm_api final
     std::array<std::uint16_t*, 4U> values{&state.values.channel_0, &state.values.channel_1, &state.values.channel_2,
                                           &state.values.channel_3};
     for (std::size_t channel = 0U; channel < state.duty.size(); ++channel)
-      *values[channel] = (state.inverted & (1U << channel)) != 0U ? 0U : 0x8000U;
+    {
+      *std::span{values}[channel] = (state.inverted & (1U << channel)) != 0U ? 0U : 0x8000U;
+    }
     return status::ok;
 #else
     (void)frequency;
@@ -1730,42 +2025,143 @@ struct watchdog_api final
 
 struct adc_api final
 {
+#if MICROHAL_NORDIC_HAS_SAADC
+private:
+  template <typename Config> static status prepare_saadc() noexcept
+  {
+    if (detail::saadc_in_callback)
+    {
+      return status::busy;
+    }
+    if (detail::saadc_reinitialize)
+    {
+      if (nrfx_saadc_init_check())
+      {
+        nrfx_saadc_uninit();
+      }
+      const auto initialized = initialize<Config>();
+      if (initialized != status::ok)
+      {
+        return initialized;
+      }
+    }
+    return status::ok;
+  }
+  template <typename Config>
+  static status configure_trigger([[maybe_unused]] std::span<const std::uint8_t> channels,
+                                  [[maybe_unused]] nrfx_saadc_adv_config_t& config) noexcept
+  {
+    if constexpr (requires { Config::binding::saadc_internal_timer_cc; })
+    {
+      const auto compare_channel = Config::binding::saadc_internal_timer_cc;
+      if (channels.size() != 1U || compare_channel < NRF_SAADC_SAMPLERATE_CC_MIN ||
+          compare_channel > NRF_SAADC_SAMPLERATE_CC_MAX)
+      {
+
+        return status::invalid_argument;
+      }
+      config.internal_timer_cc = compare_channel;
+      if constexpr (requires { Config::trigger_edge; })
+      {
+        if (Config::trigger_edge != adc_trigger_edge::software)
+        {
+
+          return status::unsupported;
+        }
+      }
+    }
+    else if constexpr (requires {
+                         Config::binding::saadc_trigger_connect(std::uintptr_t{}, std::uint32_t{}, adc_trigger_edge{});
+                         Config::binding::saadc_trigger_start();
+                         Config::binding::saadc_trigger_stop();
+                         Config::binding::saadc_trigger_disconnect();
+                       })
+    {
+      constexpr auto trigger = []
+      {
+        if constexpr (requires { Config::external_trigger; })
+        {
+          return Config::external_trigger;
+        }
+        return std::uint32_t{};
+      }();
+      constexpr auto edge = []
+      {
+        if constexpr (requires { Config::trigger_edge; })
+        {
+          return Config::trigger_edge;
+        }
+        return adc_trigger_edge::software;
+      }();
+      const auto connected = Config::binding::saadc_trigger_connect(
+          nrf_saadc_task_address_get(NRF_SAADC, NRF_SAADC_TASK_SAMPLE), trigger, edge);
+      if (connected != status::ok)
+      {
+
+        return connected;
+      }
+      detail::saadc_trigger_start = Config::binding::saadc_trigger_start;
+      detail::saadc_trigger_stop = Config::binding::saadc_trigger_stop;
+      detail::saadc_trigger_disconnect = Config::binding::saadc_trigger_disconnect;
+    }
+    else
+    {
+
+      return status::unsupported;
+    }
+    return status::ok;
+  }
+
+public:
+#endif
+
   /// @copybrief microhal::adc::converter::initialize
   template <typename Config> static status initialize() noexcept
   {
 #if MICROHAL_NORDIC_HAS_SAADC
     if (Config::instance_index != 0U ||
         static_cast<std::uint32_t>(detail::saadc_resolution(Config::resolution)) == UINT32_MAX)
+    {
       return status::invalid_argument;
+    }
     if (detail::saadc_in_callback)
+    {
       return status::busy;
+    }
     if constexpr (requires { Config::binding::channels; })
     {
       if (Config::binding::channels.empty() || Config::binding::channels.size() > 8U)
+      {
         return status::invalid_argument;
+      }
       std::uint32_t configured_mask = 0U;
       for (const auto& channel : Config::binding::channels)
       {
-        if (channel.channel_index >= 8U || (configured_mask & (1U << channel.channel_index)) != 0U)
+        if (channel.channel_index >= 8U || (configured_mask & (1U << channel.channel_index)) != 0U ||
+            (channel.channel_config.mode == NRF_SAADC_MODE_DIFFERENTIAL) != Config::differential_mode)
+        {
           return status::invalid_argument;
-        if ((channel.channel_config.mode == NRF_SAADC_MODE_DIFFERENTIAL) != Config::differential_mode)
-          return status::invalid_argument;
+        }
         configured_mask |= 1U << channel.channel_index;
       }
       if (nrfx_saadc_init_check())
+      {
         return status::busy;
+      }
       const auto result = detail::driver_result(nrfx_saadc_init(7U));
       if (result != status::ok)
+      {
         return result;
+      }
       const auto configured = detail::driver_result(
           nrfx_saadc_channels_config(Config::binding::channels.data(), Config::binding::channels.size()));
       if (configured != status::ok)
+      {
         nrfx_saadc_uninit();
+      }
       else
       {
-        detail::saadc_configured = 0U;
-        for (const auto& channel : Config::binding::channels)
-          detail::saadc_configured |= 1U << channel.channel_index;
+        detail::saadc_configured = configured_mask;
         detail::saadc_differential = Config::differential_mode;
         detail::saadc_bits = static_cast<std::uint8_t>(Config::resolution);
         detail::saadc_reinitialize = false;
@@ -1781,18 +2177,28 @@ struct adc_api final
   {
 #if MICROHAL_NORDIC_HAS_SAADC && MICROHAL_NORDIC_SYSTEM_CORE_CLOCK
     if (Config::instance_index != 0U || channel >= 8U)
+    {
       return status::invalid_argument;
+    }
     if (SystemCoreClock == 0U)
+    {
       return status::error;
+    }
     if (detail::saadc_active.load(std::memory_order_acquire) && detail::saadc_continuous)
     {
       if (channel >= 8U)
+      {
         return status::invalid_argument;
+      }
       bool selected = false;
       for (std::size_t index = 0U; index < detail::saadc_continuous_count; ++index)
-        selected |= detail::saadc_continuous_channels[index] == channel;
+      {
+        selected |= std::span{detail::saadc_continuous_channels}[index] == channel;
+      }
       if (!selected)
+      {
         return status::invalid_argument;
+      }
       if (!detail::wait_until<Config>(
               [channel]
               {
@@ -1804,19 +2210,25 @@ struct adc_api final
         return status::timeout;
       }
       if ((detail::saadc_latest_valid.load(std::memory_order_acquire) & (1U << channel)) == 0U)
+      {
         return detail::saadc_result == status::ok ? status::error : detail::saadc_result;
-      return detail::saadc_latest[channel].load(std::memory_order_acquire);
+      }
+      return std::span{detail::saadc_latest}[channel].load(std::memory_order_acquire);
     }
     const auto started = start_async<Config, nullptr>(channel);
     if (started != status::ok)
+    {
       return started;
+    }
     if (!detail::wait_until<Config>([] { return detail::saadc_complete.load(std::memory_order_acquire); }))
     {
       (void)cancel<Config>(status::timeout, false);
       return status::timeout;
     }
     if (detail::saadc_result != status::ok)
+    {
       return detail::saadc_result;
+    }
     return detail::saadc_unsigned(detail::saadc_sample);
 #else
     (void)channel;
@@ -1828,12 +2240,16 @@ struct adc_api final
   {
     constexpr auto bits = static_cast<std::uint32_t>(Config::resolution);
     if constexpr (!Config::differential_mode || (bits != 8U && bits != 10U && bits != 12U && bits != 14U))
+    {
       return status::unsupported;
+    }
     else
     {
       const auto sample = read_blocking<Config>(channel);
       if (!sample)
+      {
         return sample.error();
+      }
       return static_cast<std::int16_t>(static_cast<std::int32_t>(sample.value()) -
                                        static_cast<std::int32_t>(1U << (bits - 1U)));
     }
@@ -1844,22 +2260,30 @@ struct adc_api final
 #if MICROHAL_NORDIC_HAS_SAADC
     const auto mask = detail::saadc_channel_mask(channels);
     if (!mask)
+    {
       return mask.error();
+    }
     if (detail::saadc_active.load() || detail::saadc_in_callback)
+    {
       return status::busy;
+    }
     detail::saadc_latest_valid.store(0U);
     detail::saadc_continuous_count = static_cast<std::uint8_t>(channels.size());
     for (std::size_t index = 0U; index < channels.size(); ++index)
-      detail::saadc_continuous_channels[index] = channels[index];
+    {
+      std::span{detail::saadc_continuous_channels}[index] = channels[index];
+    }
     constexpr auto callback = [](const status value, const std::span<std::uint16_t> block) noexcept
     {
       if (value != status::ok)
+      {
         return;
+      }
       std::uint32_t valid = 0U;
       for (std::size_t index = 0U; index < detail::saadc_continuous_count; ++index)
       {
-        const auto channel = detail::saadc_continuous_channels[index];
-        detail::saadc_latest[channel].store(block[index], std::memory_order_relaxed);
+        const auto channel = std::span{detail::saadc_continuous_channels}[index];
+        std::span{detail::saadc_latest}[channel].store(block[index], std::memory_order_relaxed);
         valid |= 1U << channel;
       }
       detail::saadc_latest_valid.store(valid, std::memory_order_release);
@@ -1867,7 +2291,9 @@ struct adc_api final
     const auto result = start_dma_stream<Config, callback>(
         channels, std::span<std::uint16_t>{detail::saadc_continuous_storage}.first(channels.size() * 2U), true);
     if (result == status::ok)
+    {
       detail::saadc_continuous = true;
+    }
     return result;
 #else
     (void)channels;
@@ -1879,58 +2305,82 @@ struct adc_api final
   {
 #if MICROHAL_NORDIC_HAS_SAADC
     if (channel >= 8U || Config::instance_index != 0U)
-      return status::invalid_argument;
-    if constexpr (requires { Config::trigger_edge; })
-      if (Config::trigger_edge != adc_trigger_edge::software)
-        return status::unsupported;
-    if (detail::saadc_in_callback)
-      return status::busy;
-    if (detail::saadc_reinitialize)
     {
-      if (nrfx_saadc_init_check())
-        nrfx_saadc_uninit();
-      const auto initialized = initialize<Config>();
-      if (initialized != status::ok)
-        return initialized;
+      return status::invalid_argument;
+    }
+    if constexpr (requires { Config::trigger_edge; })
+    {
+      if (Config::trigger_edge != adc_trigger_edge::software)
+      {
+        return status::unsupported;
+      }
+    }
+    if (const auto ready = prepare_saadc<Config>(); ready != status::ok)
+    {
+      return ready;
     }
     if ((detail::saadc_configured & (1U << channel)) == 0U)
+    {
       return status::invalid_argument;
+    }
     if (!nrfx_saadc_init_check())
+    {
       return status::unsupported;
+    }
     if (detail::saadc_active.exchange(true))
+    {
       return status::busy;
+    }
     detail::saadc_complete.store(false);
     detail::saadc_result = status::ok;
     detail::saadc_streaming = false;
     detail::saadc_completion = +[](const status value) noexcept
     {
       if constexpr (requires { Handler(value, std::uint16_t{}); })
+      {
         Handler(value, std::uint16_t{});
+      }
       else
+      {
         detail::notify<Handler>(value);
+      }
     };
     const auto callback = +[](nrfx_saadc_evt_t const* event)
     {
       if (event->type != NRFX_SAADC_EVT_DONE || !detail::saadc_active.load())
+      {
         return;
+      }
       if (event->data.done.p_buffer != &detail::saadc_sample || event->data.done.size != 1U)
+      {
         return;
+      }
       detail::saadc_completion = nullptr;
       detail::saadc_finish(status::ok);
       const auto sample = detail::saadc_unsigned(detail::saadc_sample);
       if constexpr (requires { Handler(status::ok, sample); })
+      {
         Handler(status::ok, sample);
+      }
       else if constexpr (requires { Handler(sample); })
+      {
         Handler(sample);
+      }
       else
+      {
         detail::notify<Handler>(status::ok);
+      }
     };
     int error = nrfx_saadc_simple_mode_set(1UL << channel, detail::saadc_resolution(Config::resolution),
                                            NRF_SAADC_OVERSAMPLE_DISABLED, callback);
     if (error == 0)
+    {
       error = nrfx_saadc_buffer_set(&detail::saadc_sample, 1U);
+    }
     if (error == 0)
+    {
       error = nrfx_saadc_mode_trigger();
+    }
     if (error != 0)
     {
       (void)cancel<Config>(detail::driver_result(error), false);
@@ -1948,29 +2398,37 @@ struct adc_api final
   {
 #if MICROHAL_NORDIC_HAS_SAADC
     if (Config::instance_index != 0U || channels.empty() || channels.size() > 8U || samples.size() != channels.size())
+    {
       return status::invalid_argument;
+    }
     const auto mask = detail::saadc_channel_mask(channels);
     if (!mask)
-      return mask.error();
-    if constexpr (requires { Config::trigger_edge; })
-      if (Config::trigger_edge != adc_trigger_edge::software)
-        return status::unsupported;
-    if (detail::saadc_in_callback)
-      return status::busy;
-    if (detail::saadc_reinitialize)
     {
-      if (nrfx_saadc_init_check())
-        nrfx_saadc_uninit();
-      const auto initialized = initialize<Config>();
-      if (initialized != status::ok)
-        return initialized;
+      return mask.error();
+    }
+    if constexpr (requires { Config::trigger_edge; })
+    {
+      if (Config::trigger_edge != adc_trigger_edge::software)
+      {
+        return status::unsupported;
+      }
+    }
+    if (const auto ready = prepare_saadc<Config>(); ready != status::ok)
+    {
+      return ready;
     }
     if ((mask.value() & ~detail::saadc_configured) != 0U)
+    {
       return status::invalid_argument;
+    }
     if (!nrfx_saadc_init_check())
+    {
       return status::unsupported;
+    }
     if (detail::saadc_active.exchange(true))
+    {
       return status::busy;
+    }
     detail::saadc_scan = samples;
     detail::saadc_complete.store(false);
     detail::saadc_result = status::ok;
@@ -1979,21 +2437,37 @@ struct adc_api final
     const auto callback = +[](nrfx_saadc_evt_t const* event)
     {
       if (event->type != NRFX_SAADC_EVT_DONE || !detail::saadc_active.load())
+      {
         return;
+      }
+      // The SDK and application use different element types
+      // for the same buffer.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       if (event->data.done.p_buffer != reinterpret_cast<nrf_saadc_value_t*>(detail::saadc_scan.data()) ||
           event->data.done.size != detail::saadc_scan.size())
+      {
         return;
+      }
       for (auto& sample : detail::saadc_scan)
+      {
         sample = detail::saadc_unsigned(static_cast<nrf_saadc_value_t>(sample));
+      }
       detail::saadc_finish(status::ok);
     };
     int error = nrfx_saadc_simple_mode_set(mask.value(), detail::saadc_resolution(Config::resolution),
                                            NRF_SAADC_OVERSAMPLE_DISABLED, callback);
     if (error == 0)
+    {
+      // The SDK and application use different element types
+      // for the same buffer.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       error = nrfx_saadc_buffer_set(reinterpret_cast<nrf_saadc_value_t*>(samples.data()),
                                     static_cast<std::uint16_t>(samples.size()));
+    }
     if (error == 0)
+    {
       error = nrfx_saadc_mode_trigger();
+    }
     if (error != 0)
     {
       (void)cancel<Config>(detail::driver_result(error), false);
@@ -2014,77 +2488,33 @@ struct adc_api final
     const auto mask = detail::saadc_channel_mask(channels);
     if (!mask || Config::instance_index != 0U || samples.empty() || samples.size() % 2U != 0U ||
         samples.size() / 2U > UINT16_MAX || (samples.size() / 2U) % channels.size() != 0U)
-      return status::invalid_argument;
-    if (detail::saadc_in_callback)
-      return status::busy;
-    if (detail::saadc_reinitialize)
     {
-      if (nrfx_saadc_init_check())
-        nrfx_saadc_uninit();
-      const auto initialized = initialize<Config>();
-      if (initialized != status::ok)
-        return initialized;
+      return status::invalid_argument;
+    }
+    if (const auto ready = prepare_saadc<Config>(); ready != status::ok)
+    {
+      return ready;
     }
     if (!nrfx_saadc_init_check())
+    {
       return status::unsupported;
+    }
     if ((mask.value() & ~detail::saadc_configured) != 0U)
+    {
       return status::invalid_argument;
+    }
     if (detail::saadc_in_callback || detail::saadc_active.exchange(true))
+    {
       return status::busy;
+    }
     nrfx_saadc_adv_config_t config{};
     config.oversampling = NRF_SAADC_OVERSAMPLE_DISABLED;
     config.burst = NRF_SAADC_BURST_DISABLED;
     config.start_on_end = true;
-    if constexpr (requires { Config::binding::saadc_internal_timer_cc; })
-    {
-      const auto cc = Config::binding::saadc_internal_timer_cc;
-      if (channels.size() != 1U || cc < NRF_SAADC_SAMPLERATE_CC_MIN || cc > NRF_SAADC_SAMPLERATE_CC_MAX)
-      {
-        detail::saadc_active.store(false);
-        return status::invalid_argument;
-      }
-      config.internal_timer_cc = cc;
-      if constexpr (requires { Config::trigger_edge; })
-        if (Config::trigger_edge != adc_trigger_edge::software)
-        {
-          detail::saadc_active.store(false);
-          return status::unsupported;
-        }
-    }
-    else if constexpr (requires {
-                         Config::binding::saadc_trigger_connect(std::uintptr_t{}, std::uint32_t{}, adc_trigger_edge{});
-                         Config::binding::saadc_trigger_start();
-                         Config::binding::saadc_trigger_stop();
-                         Config::binding::saadc_trigger_disconnect();
-                       })
-    {
-      constexpr auto trigger = []
-      {
-        if constexpr (requires { Config::external_trigger; })
-          return Config::external_trigger;
-        return std::uint32_t{};
-      }();
-      constexpr auto edge = []
-      {
-        if constexpr (requires { Config::trigger_edge; })
-          return Config::trigger_edge;
-        return adc_trigger_edge::software;
-      }();
-      const auto connected = Config::binding::saadc_trigger_connect(
-          nrf_saadc_task_address_get(NRF_SAADC, NRF_SAADC_TASK_SAMPLE), trigger, edge);
-      if (connected != status::ok)
-      {
-        detail::saadc_active.store(false);
-        return connected;
-      }
-      detail::saadc_trigger_start = Config::binding::saadc_trigger_start;
-      detail::saadc_trigger_stop = Config::binding::saadc_trigger_stop;
-      detail::saadc_trigger_disconnect = Config::binding::saadc_trigger_disconnect;
-    }
-    else
+    if (const auto result = configure_trigger<Config>(channels, config); result != status::ok)
     {
       detail::saadc_active.store(false);
-      return status::unsupported;
+      return result;
     }
     detail::saadc_complete.store(false);
     detail::saadc_result = status::ok;
@@ -2098,21 +2528,39 @@ struct adc_api final
     detail::saadc_block_completion = +[](const status value, const std::span<std::uint16_t> block) noexcept
     {
       if constexpr (requires { Handler(value, block); })
+      {
         Handler(value, block);
+      }
       else
+      {
         detail::notify<Handler>(value);
+      }
     };
     auto error = nrfx_saadc_advanced_mode_set(mask.value(), detail::saadc_resolution(Config::resolution), &config,
                                               detail::saadc_stream_handler);
     const auto half = static_cast<std::uint16_t>(samples.size() / 2U);
     if (error == 0)
+    {
+      // The SDK and application use different element types
+      // for the same buffer.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       error = nrfx_saadc_buffer_set(reinterpret_cast<nrf_saadc_value_t*>(samples.data()), half);
+    }
     if (error == 0)
+    {
+      // The SDK and application use different element types
+      // for the same buffer.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       error = nrfx_saadc_buffer_set(reinterpret_cast<nrf_saadc_value_t*>(samples.data() + half), half);
+    }
     if (error == 0)
+    {
       error = nrfx_saadc_mode_trigger();
+    }
     if (error != 0)
+    {
       (void)cancel<Config>(detail::driver_result(error), false);
+    }
     return detail::driver_result(error);
 #else
     (void)channels;
@@ -2136,11 +2584,17 @@ struct adc_api final
   {
 #if MICROHAL_NORDIC_HAS_SAADC
     if (Config::instance_index != 0U)
+    {
       return status::invalid_argument;
+    }
     if (detail::saadc_active.load(std::memory_order_acquire))
+    {
       return dma_transfer_state::active;
+    }
     if (!detail::saadc_complete.load(std::memory_order_acquire))
+    {
       return dma_transfer_state::idle;
+    }
     return detail::saadc_result == status::ok ? dma_transfer_state::complete : dma_transfer_state::error;
 #else
     return status::unsupported;
@@ -2151,7 +2605,9 @@ struct adc_api final
   {
 #if MICROHAL_NORDIC_HAS_SAADC
     if (nrfx_saadc_init_check())
+    {
       nrfx_saadc_irq_handler();
+    }
 #endif
   }
   /// @brief Handles the interrupt for the ADC.
@@ -2171,18 +2627,26 @@ private:
   {
 #if MICROHAL_NORDIC_HAS_SAADC
     if (Config::instance_index != 0U)
+    {
       return status::invalid_argument;
+    }
     if (!detail::saadc_active.exchange(false))
+    {
       return status::ok;
+    }
     const auto block = notify ? detail::saadc_block_completion : nullptr;
     if (!notify)
+    {
       detail::saadc_completion = nullptr;
+    }
     detail::saadc_release_trigger();
     nrfx_saadc_uninit();
     detail::saadc_reinitialize = true;
     detail::saadc_finish(result);
     if (block != nullptr)
+    {
       block(result, {});
+    }
     return status::ok;
 #else
     (void)result;
@@ -2196,12 +2660,93 @@ private:
 
 struct i2s_api final
 {
+#if MICROHAL_NORDIC_HAS_I2S
+private:
+  template <typename Config> static status configure_clock(nrfx_i2s_config_t& config) noexcept
+  {
+#if NRF_I2S_HAS_CLKCONFIG
+    config.clksrc = NRF_I2S_CLKSRC_PCLK32M;
+    if constexpr (requires { Config::binding::i2s_clock_source; })
+      config.clksrc = Config::binding::i2s_clock_source;
+#endif
+    constexpr auto source_clock = []
+    {
+      if constexpr (requires { Config::binding::i2s_source_clock_hz; })
+      {
+        return Config::binding::i2s_source_clock_hz;
+      }
+      return 32'000'000U;
+    }();
+    if (source_clock == 0U)
+    {
+      return status::invalid_argument;
+    }
+#if NRF_I2S_HAS_CLKCONFIG
+    if (config.clksrc == NRF_I2S_CLKSRC_PCLK32M && source_clock != 32'000'000U)
+      return status::invalid_argument;
+    if (config.clksrc != NRF_I2S_CLKSRC_PCLK32M)
+      if constexpr (!requires { Config::binding::i2s_source_clock_hz; })
+        return status::unsupported;
+#else
+    if (source_clock != 32'000'000U)
+    {
+      return status::unsupported;
+    }
+#endif
+    nrfx_i2s_clk_params_t clocks{source_clock, Config::sample_rate, NRF_I2S_SWIDTH_16BIT, false};
+    return detail::driver_result(nrfx_i2s_prescalers_calc(&clocks, &config.prescalers));
+  }
+  template <typename Config> static status configure_pins(nrfx_i2s_config_t& config) noexcept
+  {
+    config.sck_pin = Config::binding::sck_pin;
+    config.lrck_pin = Config::binding::lrck_pin;
+    config.sdout_pin = Config::binding::sdout_pin;
+    config.sdin_pin = Config::binding::sdin_pin;
+    config.mck_pin = NRF_I2S_PIN_NOT_CONNECTED;
+    if constexpr (Config::enable_master_clock)
+    {
+      if constexpr (requires { Config::binding::mck_pin; })
+      {
+        config.mck_pin = Config::binding::mck_pin;
+      }
+      else
+      {
+        return status::unsupported;
+      }
+    }
+    return status::ok;
+  }
+
+  template <typename Config> static constexpr status validate_format() noexcept
+  {
+    if constexpr (requires { Config::instance_index; })
+    {
+      if (Config::instance_index != 0U)
+      {
+        return status::invalid_argument;
+      }
+    }
+    if (Config::sample_rate < 8000U || Config::sample_rate > 48000U)
+    {
+      return status::invalid_argument;
+    }
+    if (Config::standard == i2s_standard::pcm_short || Config::standard == i2s_standard::pcm_long)
+    {
+      return status::unsupported;
+    }
+    return status::ok;
+  }
+
+public:
+#endif
   /// @copybrief microhal::i2s::interface::initialize
   template <typename Config> static status initialize() noexcept
   {
 #if MICROHAL_NORDIC_HAS_I2S
     if (detail::i2s_in_callback)
+    {
       return status::busy;
+    }
     if constexpr (requires {
                     Config::binding::sck_pin;
                     Config::binding::lrck_pin;
@@ -2209,27 +2754,18 @@ struct i2s_api final
                     Config::binding::sdin_pin;
                   })
     {
-      if constexpr (requires { Config::instance_index; })
-        if (Config::instance_index != 0U)
-          return status::invalid_argument;
-      if (Config::sample_rate < 8000U || Config::sample_rate > 48000U)
-        return status::invalid_argument;
-      if (Config::standard == i2s_standard::pcm_short || Config::standard == i2s_standard::pcm_long)
-        return status::unsupported;
-      if (nrfx_i2s_init_check(&detail::i2s_instance))
-        return status::busy;
-      nrfx_i2s_config_t config{};
-      config.sck_pin = Config::binding::sck_pin;
-      config.lrck_pin = Config::binding::lrck_pin;
-      config.sdout_pin = Config::binding::sdout_pin;
-      config.sdin_pin = Config::binding::sdin_pin;
-      config.mck_pin = NRF_I2S_PIN_NOT_CONNECTED;
-      if constexpr (Config::enable_master_clock)
+      if (const auto valid = validate_format<Config>(); valid != status::ok)
       {
-        if constexpr (requires { Config::binding::mck_pin; })
-          config.mck_pin = Config::binding::mck_pin;
-        else
-          return status::unsupported;
+        return valid;
+      }
+      if (nrfx_i2s_init_check(&detail::i2s_instance))
+      {
+        return status::busy;
+      }
+      nrfx_i2s_config_t config{};
+      if (const auto pins = configure_pins<Config>(config); pins != status::ok)
+      {
+        return pins;
       }
       config.irq_priority = 7U;
       config.mode = Config::mode == i2s_mode::master_tx || Config::mode == i2s_mode::master_rx ? NRF_I2S_MODE_MASTER
@@ -2238,33 +2774,11 @@ struct i2s_api final
       config.alignment = Config::standard == i2s_standard::lsb_justified ? NRF_I2S_ALIGN_RIGHT : NRF_I2S_ALIGN_LEFT;
       config.sample_width = NRF_I2S_SWIDTH_16BIT;
       config.channels = NRF_I2S_CHANNELS_STEREO;
-#if NRF_I2S_HAS_CLKCONFIG
-      config.clksrc = NRF_I2S_CLKSRC_PCLK32M;
-      if constexpr (requires { Config::binding::i2s_clock_source; })
-        config.clksrc = Config::binding::i2s_clock_source;
-#endif
-      constexpr auto source_clock = []
-      {
-        if constexpr (requires { Config::binding::i2s_source_clock_hz; })
-          return Config::binding::i2s_source_clock_hz;
-        return 32'000'000U;
-      }();
-      if (source_clock == 0U)
-        return status::invalid_argument;
-#if NRF_I2S_HAS_CLKCONFIG
-      if (config.clksrc == NRF_I2S_CLKSRC_PCLK32M && source_clock != 32'000'000U)
-        return status::invalid_argument;
-      if (config.clksrc != NRF_I2S_CLKSRC_PCLK32M)
-        if constexpr (!requires { Config::binding::i2s_source_clock_hz; })
-          return status::unsupported;
-#else
-      if (source_clock != 32'000'000U)
-        return status::unsupported;
-#endif
-      nrfx_i2s_clk_params_t clocks{source_clock, Config::sample_rate, NRF_I2S_SWIDTH_16BIT, false};
-      const auto calculated = detail::driver_result(nrfx_i2s_prescalers_calc(&clocks, &config.prescalers));
+      const auto calculated = configure_clock<Config>(config);
       if (calculated != status::ok)
+      {
         return calculated;
+      }
       const auto initialized =
           detail::driver_result(nrfx_i2s_init(&detail::i2s_instance, &config, detail::i2s_handler));
       if (initialized == status::ok)
@@ -2272,7 +2786,9 @@ struct i2s_api final
         detail::i2s_transmit_mode = Config::mode == i2s_mode::master_tx || Config::mode == i2s_mode::slave_tx;
         detail::i2s_reinitialize = false;
         if constexpr (configured_transfer_mode<Config>() == transfer_mode::polled)
+        {
           NRFX_IRQ_DISABLE(nrfx_get_irq_number(detail::i2s_instance.p_reg));
+        }
       }
       return initialized;
     }
@@ -2293,26 +2809,32 @@ struct i2s_api final
   }
   /// @brief Starts the DMA transfer for the I2S interface.
   template <typename Config, auto Handler>
-  static status start_dma_transfer(const std::span<const std::uint16_t> tx, const std::span<std::uint16_t> rx) noexcept
+  static status start_dma_transfer(const std::span<const std::uint16_t> transmit_buffer,
+                                   const std::span<std::uint16_t> receive_buffer) noexcept
   {
-    if (tx.size() != rx.size())
+    if (transmit_buffer.size() != receive_buffer.size())
+    {
       return status::invalid_argument;
-    return start<Config, Handler>(tx.data(), rx.data(), tx.size());
+    }
+    return start<Config, Handler>(transmit_buffer.data(), receive_buffer.data(), transmit_buffer.size());
   }
   /// @brief Starts DMA streaming using the configured peripheral.
   template <typename Config, auto Handler>
-  static status start_dma_stream(const std::span<const std::uint16_t> tx, const std::span<std::uint16_t> rx,
-                                 const bool circular = true) noexcept
+  static status start_dma_stream(const std::span<const std::uint16_t> transmit_buffer,
+                                 const std::span<std::uint16_t> receive_buffer, const bool circular = true) noexcept
   {
 #if MICROHAL_NORDIC_HAS_I2S
-    const auto count = tx.empty() ? rx.size() : tx.size();
-    if ((!tx.empty() && !rx.empty() && tx.size() != rx.size()) || count % 4U != 0U)
+    const auto count = transmit_buffer.empty() ? receive_buffer.size() : transmit_buffer.size();
+    if ((!transmit_buffer.empty() && !receive_buffer.empty() && transmit_buffer.size() != receive_buffer.size()) ||
+        count % 4U != 0U)
+    {
       return status::invalid_argument;
-    return start<Config, Handler>(tx.empty() ? nullptr : tx.data(), rx.empty() ? nullptr : rx.data(), count / 2U, true,
-                                  circular);
+    }
+    return start<Config, Handler>(transmit_buffer.empty() ? nullptr : transmit_buffer.data(),
+                                  receive_buffer.empty() ? nullptr : receive_buffer.data(), count / 2U, true, circular);
 #else
-    (void)tx;
-    (void)rx;
+    (void)transmit_buffer;
+    (void)receive_buffer;
     (void)circular;
     return status::unsupported;
 #endif
@@ -2332,9 +2854,13 @@ struct i2s_api final
   {
 #if MICROHAL_NORDIC_HAS_I2S
     if (detail::i2s_transfer.active.load(std::memory_order_acquire))
+    {
       return dma_transfer_state::active;
+    }
     if (!detail::i2s_transfer.complete.load(std::memory_order_acquire))
+    {
       return dma_transfer_state::idle;
+    }
     return detail::i2s_transfer.result == status::ok ? dma_transfer_state::complete : dma_transfer_state::error;
 #else
     return status::unsupported;
@@ -2345,7 +2871,9 @@ struct i2s_api final
   {
 #if MICROHAL_NORDIC_SYSTEM_CORE_CLOCK
     if (SystemCoreClock == 0U)
+    {
       return status::error;
+    }
     const auto result = start<Config, nullptr>(samples.data(), nullptr, samples.size());
     return result == status::ok ? wait<Config>() : result;
 #else
@@ -2358,7 +2886,9 @@ struct i2s_api final
   {
 #if MICROHAL_NORDIC_SYSTEM_CORE_CLOCK
     if (SystemCoreClock == 0U)
+    {
       return status::error;
+    }
     const auto result = start<Config, nullptr>(nullptr, samples.data(), samples.size());
     return result == status::ok ? wait<Config>() : result;
 #else
@@ -2368,16 +2898,19 @@ struct i2s_api final
   }
   /// @brief Transfers data using the backend's blocking path.
   template <typename Config>
-  static status transfer_blocking(const std::span<const std::uint16_t> tx, const std::span<std::uint16_t> rx) noexcept
+  static status transfer_blocking(const std::span<const std::uint16_t> transmit_buffer,
+                                  const std::span<std::uint16_t> receive_buffer) noexcept
   {
 #if MICROHAL_NORDIC_SYSTEM_CORE_CLOCK
     if (SystemCoreClock == 0U)
+    {
       return status::error;
-    const auto result = start_dma_transfer<Config, nullptr>(tx, rx);
+    }
+    const auto result = start_dma_transfer<Config, nullptr>(transmit_buffer, receive_buffer);
     return result == status::ok ? wait<Config>() : result;
 #else
-    (void)tx;
-    (void)rx;
+    (void)transmit_buffer;
+    (void)receive_buffer;
     return status::unsupported;
 #endif
   }
@@ -2386,51 +2919,81 @@ struct i2s_api final
   {
 #if MICROHAL_NORDIC_HAS_I2S
     if (nrfx_i2s_init_check(&detail::i2s_instance))
+    {
       nrfx_i2s_irq_handler(&detail::i2s_instance);
+    }
 #endif
   }
 
 private:
   /// @brief Starts the configured peripheral operation.
   template <typename Config, auto Handler>
-  static status start(const std::uint16_t* tx, std::uint16_t* rx, const std::size_t count) noexcept
+  static status start(const std::uint16_t* transmit_buffer, std::uint16_t* receive_buffer,
+                      const std::size_t count) noexcept
   {
-    return start<Config, Handler>(tx, rx, count, false, false);
+    return start<Config, Handler>(transmit_buffer, receive_buffer, count, false, false);
   }
   /// @brief Starts the configured peripheral operation.
   template <typename Config, auto Handler>
-  static status start(const std::uint16_t* tx, std::uint16_t* rx, const std::size_t count, const bool streaming,
-                      const bool circular) noexcept
+  // The receive contract requires writable storage even in builds
+  // without the driver.
+  // NOLINTNEXTLINE(readability-non-const-parameter)
+  static status start(const std::uint16_t* transmit_buffer, std::uint16_t* receive_buffer, const std::size_t count,
+                      const bool streaming, const bool circular) noexcept
   {
 #if MICROHAL_NORDIC_HAS_I2S
     if constexpr (requires { Config::instance_index; })
+    {
       if (Config::instance_index != 0U)
+      {
         return status::invalid_argument;
+      }
+    }
     constexpr std::size_t max_count = I2S_RXTXD_MAXCNT_MAXCNT_Msk >> I2S_RXTXD_MAXCNT_MAXCNT_Pos;
 #if defined(DMA_BUFFER_UNIFIED_BYTE_ACCESS)
     constexpr auto max_words = max_count / sizeof(std::uint32_t);
 #else
     constexpr auto max_words = max_count;
 #endif
-    if ((tx == nullptr && rx == nullptr) || !detail::i2s_count_valid(count, max_words) ||
-        reinterpret_cast<std::uintptr_t>(tx) % 4U != 0U || reinterpret_cast<std::uintptr_t>(rx) % 4U != 0U)
+    if ((transmit_buffer == nullptr && receive_buffer == nullptr) || !detail::i2s_count_valid(count, max_words) ||
+        // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast) The register interface encodes pointers as numeric
+        // addresses.
+        reinterpret_cast<std::uintptr_t>(transmit_buffer) % 4U != 0U ||
+        reinterpret_cast<std::uintptr_t>(receive_buffer) % 4U != 0U)
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
+    {
       return status::invalid_argument;
+    }
     if (detail::i2s_in_callback)
+    {
       return status::busy;
+    }
     if (detail::i2s_reinitialize)
     {
       const auto initialized = initialize<Config>();
       if (initialized != status::ok)
+      {
         return initialized;
+      }
     }
     if (!nrfx_i2s_init_check(&detail::i2s_instance))
+    {
       return status::unsupported;
-    if ((tx == nullptr || rx == nullptr) && ((tx != nullptr) != detail::i2s_transmit_mode))
+    }
+    if ((transmit_buffer == nullptr || receive_buffer == nullptr) &&
+        ((transmit_buffer != nullptr) != detail::i2s_transmit_mode))
+    {
       return status::unsupported;
+    }
     if (!detail::i2s_transfer.begin(detail::notify<Handler>))
+    {
       return status::busy;
-    detail::i2s_tx_buffer = reinterpret_cast<const std::uint32_t*>(tx);
-    detail::i2s_rx_buffer = reinterpret_cast<std::uint32_t*>(rx);
+    }
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast) The SDK and application use different element types for
+    // the same buffer.
+    detail::i2s_tx_buffer = reinterpret_cast<const std::uint32_t*>(transmit_buffer);
+    detail::i2s_rx_buffer = reinterpret_cast<std::uint32_t*>(receive_buffer);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
     detail::i2s_stopping = false;
     detail::i2s_result = status::ok;
     detail::i2s_streaming = streaming;
@@ -2446,9 +3009,13 @@ private:
                                          const std::span<std::uint16_t> rx_block) noexcept
       {
         if constexpr (requires { Handler(value, tx_block, rx_block); })
+        {
           Handler(value, tx_block, rx_block);
+        }
         else
+        {
           detail::notify<Handler>(value);
+        }
       };
     }
     nrfx_i2s_buffers_t buffers{};
@@ -2463,8 +3030,8 @@ private:
     }
     return result;
 #else
-    (void)tx;
-    (void)rx;
+    (void)transmit_buffer;
+    (void)receive_buffer;
     (void)count;
     (void)streaming;
     (void)circular;
@@ -2479,7 +3046,9 @@ private:
             []
             {
               if constexpr (configured_transfer_mode<Config>() == transfer_mode::polled)
+              {
                 handle_interrupt();
+              }
               return detail::i2s_transfer.complete.load(std::memory_order_acquire);
             }))
     {
@@ -2496,16 +3065,22 @@ private:
   {
 #if MICROHAL_NORDIC_HAS_I2S
     if (!detail::i2s_transfer.active.exchange(false))
+    {
       return status::ok;
+    }
     const auto callback = notify ? detail::i2s_block_completion : nullptr;
     detail::i2s_block_completion = nullptr;
     if (!notify)
+    {
       detail::i2s_transfer.completion = nullptr;
+    }
     nrfx_i2s_uninit(&detail::i2s_instance);
     detail::i2s_reinitialize = true;
     detail::i2s_transfer.finish(result);
     if (callback != nullptr)
+    {
       callback(result, {}, {});
+    }
     return status::ok;
 #else
     (void)result;

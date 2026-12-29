@@ -8,27 +8,37 @@ struct RNG_TypeDef
 {
   volatile std::uint32_t CR, SR, DR;
 };
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline RNG_TypeDef rng_registers{};
 #define RNG (&rng_registers)
-#define RNG_SR_DRDY (1UL << 0U)
-#define RNG_SR_CECS (1UL << 1U)
-#define RNG_SR_SECS (1UL << 2U)
+inline constexpr auto RNG_SR_DRDY = (1UL << 0U);
+inline constexpr auto RNG_SR_CECS = (1UL << 1U);
+inline constexpr auto RNG_SR_SECS = (1UL << 2U);
 
 namespace fake
 {
 // DRDY polls that report "not ready" before the data register fills; a negative value never fills it.
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 inline int polls_until_ready{};
 inline int drdy_polls{};
 inline std::uint32_t error_on_read{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 } // namespace fake
 
 inline std::uint32_t LL_RNG_IsActiveFlag_DRDY(const RNG_TypeDef* rng)
 {
   ++fake::drdy_polls;
   if (fake::polls_until_ready == 0)
+  {
     rng_registers.SR = rng_registers.SR | RNG_SR_DRDY;
+  }
   else if (fake::polls_until_ready > 0)
+  {
     --fake::polls_until_ready;
+  }
   return ((rng->SR & RNG_SR_DRDY) != 0U) ? 1U : 0U;
 }
 inline std::uint32_t LL_RNG_IsActiveFlag_CECS(const RNG_TypeDef* rng)

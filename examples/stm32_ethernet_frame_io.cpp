@@ -35,13 +35,13 @@ using ethernet_cfg = microhal::ethernet::bound_mac_config<ethernet_binding, micr
 using ethernet_mac = microhal::ethernet::mac<backend, ethernet_cfg>;
 
 constexpr std::array<std::uint8_t, 6U> mac_address{{0x02U, 0x00U, 0x00U, 0x00U, 0x00U, 0x01U}};
-std::array<std::uint8_t, 128U> tx_frame{{0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU}};
-std::array<std::uint8_t, 1536U> rx_frame{};
 
 } // namespace
 
 int main()
 {
+  static std::array<std::uint8_t, 128U> tx_frame{{0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU}};
+  static std::array<std::uint8_t, 1536U> rx_frame{};
   static_assert(microhal::EthernetConcept<backend, ethernet_cfg>);
 
   if (!microhal::is_ok(ethernet_mac::initialize()) || !microhal::is_ok(ethernet_mac::set_mac_address(mac_address)) ||

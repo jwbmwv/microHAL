@@ -537,16 +537,22 @@ template <typename Backend> struct rtc_api_adapter final
   template <typename Config> static status set_date_time(const rtc::date_time value) noexcept
   {
     if constexpr (requires { raw_rtc_api_t<Backend>::template set_date_time<Config>(value); })
+    {
       return detail::as_status([value] { return raw_rtc_api_t<Backend>::template set_date_time<Config>(value); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @brief Returns the date and time for the RTC.
   template <typename Config> static result<rtc::date_time> get_date_time() noexcept
   {
     if constexpr (requires { raw_rtc_api_t<Backend>::template get_date_time<Config>(); })
+    {
       return detail::as_result<rtc::date_time>([] { return raw_rtc_api_t<Backend>::template get_date_time<Config>(); });
+    }
     else
     {
       rtc::date_time value{};
@@ -557,15 +563,21 @@ template <typename Backend> struct rtc_api_adapter final
         const auto read_status =
             raw_rtc_api_t<Backend>::template get_time<Config>(value.hour, value.minute, value.second);
         if (read_status != status::ok)
+        {
           return read_status;
+        }
       }
       else if constexpr (std::is_same_v<std::remove_cv_t<return_type>, bool>)
       {
         if (!raw_rtc_api_t<Backend>::template get_time<Config>(value.hour, value.minute, value.second))
+        {
           return status::io_error;
+        }
       }
       else
+      {
         raw_rtc_api_t<Backend>::template get_time<Config>(value.hour, value.minute, value.second);
+      }
       return value;
     }
   }
@@ -574,45 +586,67 @@ template <typename Backend> struct rtc_api_adapter final
   template <typename Config> static result<std::uint32_t> read_subsecond_us() noexcept
   {
     if constexpr (requires { raw_rtc_api_t<Backend>::template read_subsecond_us<Config>(); })
+    {
       return detail::as_result<std::uint32_t>([]
                                               { return raw_rtc_api_t<Backend>::template read_subsecond_us<Config>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @brief Enables the periodic interrupt for the RTC.
   template <typename Config, auto Handler> static status enable_periodic_irq(std::uint32_t frequency_hz) noexcept
   {
     if constexpr (requires { raw_rtc_api_t<Backend>::template enable_periodic_irq<Config, Handler>(frequency_hz); })
+    {
       return detail::as_status(
           [frequency_hz]
           { return raw_rtc_api_t<Backend>::template enable_periodic_irq<Config, Handler>(frequency_hz); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @copybrief microhal::rtc::controller::disable_periodic_irq
   template <typename Config> static status disable_periodic_irq() noexcept
   {
     if constexpr (requires { raw_rtc_api_t<Backend>::template disable_periodic_irq<Config>(); })
+    {
       return detail::as_status([] { return raw_rtc_api_t<Backend>::template disable_periodic_irq<Config>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @brief Handles the interrupt for the RTC.
   template <typename Config> static status handle_interrupt() noexcept
   {
     if constexpr (requires { raw_rtc_api_t<Backend>::template handle_interrupt<Config>(); })
+    {
       return detail::as_status([] { return raw_rtc_api_t<Backend>::template handle_interrupt<Config>(); });
+    }
     else if constexpr (requires { raw_rtc_api_t<Backend>::handle_interrupt(Config::instance_index); })
+    {
       return detail::as_status([] { return raw_rtc_api_t<Backend>::handle_interrupt(Config::instance_index); });
+    }
     else if constexpr (requires { raw_rtc_api_t<Backend>::handle_interrupt(0U); })
+    {
       return detail::as_status([] { return raw_rtc_api_t<Backend>::handle_interrupt(0U); });
+    }
     else if constexpr (requires { raw_rtc_api_t<Backend>::handle_interrupt(); })
+    {
       return detail::as_status([] { return raw_rtc_api_t<Backend>::handle_interrupt(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @copybrief microhal::rtc::controller::initialize
@@ -725,9 +759,13 @@ template <typename Backend> struct timer_api_adapter final
   template <typename Config> static result<std::uint32_t> read_counter() noexcept
   {
     if constexpr (requires { raw_timer_api_t<Backend>::template read_counter<Config>(); })
+    {
       return raw_timer_api_t<Backend>::template read_counter<Config>();
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @copybrief microhal::timers::timer::period
@@ -816,28 +854,42 @@ template <typename Backend> struct timer_api_adapter final
   template <typename Config, typename ChannelConfig> static status disable_capture_compare() noexcept
   {
     if constexpr (requires { raw_timer_api_t<Backend>::template disable_capture_compare<Config, ChannelConfig>(); })
+    {
       return detail::as_status(
           [] { return raw_timer_api_t<Backend>::template disable_capture_compare<Config, ChannelConfig>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @brief Handles the interrupt for the timer.
   template <typename Config> static status handle_interrupt() noexcept
   {
     if constexpr (requires { raw_timer_api_t<Backend>::template handle_interrupt<Config>(); })
+    {
       return detail::as_status([] { return raw_timer_api_t<Backend>::template handle_interrupt<Config>(); });
+    }
     else if constexpr (requires { raw_timer_api_t<Backend>::handle_interrupt(std::uint8_t{}); })
+    {
       return detail::as_status(
           []
           {
             if constexpr (requires { Config::instance_index; })
+            {
               return raw_timer_api_t<Backend>::handle_interrupt(Config::instance_index);
+            }
             else
+            {
               return raw_timer_api_t<Backend>::handle_interrupt(0U);
+            }
           });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @copybrief microhal::timers::timer::capture_value
@@ -858,8 +910,10 @@ template <typename Backend> struct timer_api_adapter final
   template <typename Config, typename ChannelConfig> static status set_compare(const std::uint32_t ticks) noexcept
   {
     if constexpr (requires { raw_timer_api_t<Backend>::template set_compare<Config, ChannelConfig>(ticks); })
+    {
       return detail::as_status(
           [ticks] { return raw_timer_api_t<Backend>::template set_compare<Config, ChannelConfig>(ticks); });
+    }
     else
     {
       (void)ticks;
@@ -913,10 +967,14 @@ template <typename Backend> struct adc_api_adapter final
   template <typename Config> static result<std::int16_t> read_differential_blocking(std::uint8_t channel) noexcept
   {
     if constexpr (requires { raw_adc_api_t<Backend>::template read_differential_blocking<Config>(channel); })
+    {
       return detail::as_result<std::int16_t>(
           [channel] { return raw_adc_api_t<Backend>::template read_differential_blocking<Config>(channel); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /// @brief Starts DMA streaming using the configured peripheral.
@@ -927,48 +985,68 @@ template <typename Backend> struct adc_api_adapter final
     if constexpr (requires {
                     raw_adc_api_t<Backend>::template start_dma_stream<Config, Handler>(channels, results, circular);
                   })
+    {
       return detail::as_status(
           [=]
           { return raw_adc_api_t<Backend>::template start_dma_stream<Config, Handler>(channels, results, circular); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
   /// @brief Stops the active peripheral operation.
   template <typename Config> static status stop() noexcept
   {
     if constexpr (requires { raw_adc_api_t<Backend>::template stop<Config>(); })
+    {
       return detail::as_status([] { return raw_adc_api_t<Backend>::template stop<Config>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
   /// @copybrief microhal::adc::converter::abort
   template <typename Config> static status abort() noexcept
   {
     if constexpr (requires { raw_adc_api_t<Backend>::template abort<Config>(); })
+    {
       return detail::as_status([] { return raw_adc_api_t<Backend>::template abort<Config>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
   /// @brief Queries the current or most recently completed transfer status.
   template <typename Config> static result<dma_transfer_state> transfer_status() noexcept
   {
     if constexpr (requires { raw_adc_api_t<Backend>::template transfer_status<Config>(); })
+    {
       return detail::as_result<dma_transfer_state>(
           [] { return raw_adc_api_t<Backend>::template transfer_status<Config>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
   /// @brief Handles the interrupt for the ADC.
   template <typename Config> static void handle_interrupt() noexcept
   {
     if constexpr (requires { raw_adc_api_t<Backend>::template handle_interrupt<Config>(); })
+    {
       raw_adc_api_t<Backend>::template handle_interrupt<Config>();
+    }
   }
   /// @brief Handles the DMA interrupt for the ADC.
   template <typename Config> static void handle_dma_interrupt() noexcept
   {
     if constexpr (requires { raw_adc_api_t<Backend>::template handle_dma_interrupt<Config>(); })
+    {
       raw_adc_api_t<Backend>::template handle_dma_interrupt<Config>();
+    }
   }
   /// @copybrief microhal::adc::converter::initialize
   template <typename Config> static auto initialize() noexcept

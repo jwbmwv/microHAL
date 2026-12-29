@@ -23,6 +23,9 @@ struct mram_api final
 #endif
   }
   /// @brief Erases the requested storage range.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static status erase(std::uint32_t address, std::uint32_t bytes) noexcept
   {
 #if MICROHAL_NORDIC_HAS_MRAMC
@@ -137,10 +140,12 @@ struct h20_mram_api final
   template <typename Config> static bool range(std::uint32_t address, std::size_t bytes) noexcept
   {
     if constexpr (bound<Config>())
+    {
       return (Config::binding::mram_start_address & 15U) == 0U && (Config::binding::mram_size_bytes & 15U) == 0U &&
              bytes != 0U && bytes <= UINT32_MAX && address >= Config::binding::mram_start_address &&
              static_cast<std::uint64_t>(address) + bytes <=
                  static_cast<std::uint64_t>(Config::binding::mram_start_address) + Config::binding::mram_size_bytes;
+    }
     return false;
   }
   /// @brief Writes data using the configured backend.
@@ -212,8 +217,13 @@ struct h20_mram_api final
   template <typename Config> static status erase(std::uint32_t address, std::uint32_t bytes) noexcept
   {
     if (!range<Config>(address, bytes) || (address & 15U) || (bytes & 15U))
+    {
       return bound<Config>() ? status::invalid_argument : status::unsupported;
+    }
     // The erase path never dereferences this span; it writes the erased value.
+    // The register interface
+    // encodes pointers as numeric addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
     return write<Config>(address, {reinterpret_cast<std::uint8_t const*>(static_cast<std::uintptr_t>(address)), bytes},
                          true);
   }

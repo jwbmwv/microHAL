@@ -5,6 +5,7 @@
 #pragma once
 #include "microhal/backends/stm32/adc_engine.hpp"
 #include "microhal/backends/stm32/dma_resource.hpp"
+#include <array>
 
 namespace microhal::backends::stm32
 {
@@ -47,34 +48,45 @@ template <typename C> struct dma_registers
   };
 
   /// @brief Returns the resource associated with the configuration.
-  template <typename D, typename Controller> static detail::serial_dma_resource resource(D* d, Controller* c) noexcept
+  template <typename D, typename Controller>
+  static detail::serial_dma_resource resource(D* dma_channel, Controller* settings) noexcept
   {
     if constexpr (requires {
-                    d->CTR1;
-                    d->CLLR;
+                    dma_channel->CTR1;
+                    dma_channel->CLLR;
                   })
-      return detail::gpdma(*d, &state::node);
+    {
+      return detail::gpdma(*dma_channel, &state::node);
+    }
     else if constexpr (requires {
-                         d->NDTR;
-                         c->LISR;
+                         dma_channel->NDTR;
+                         settings->LISR;
                        })
     {
       constexpr unsigned index = board::dma_index;
       static_assert(index < 8);
-      constexpr unsigned shifts[]{0, 6, 16, 22};
+      constexpr std::array<unsigned, 4> shifts{0, 6, 16, 22};
       if constexpr (index < 4)
-        return detail::stream_dma(*d, c->LISR, c->LIFCR, shifts[index % 4]);
+      {
+        return detail::stream_dma(*dma_channel, settings->LISR, settings->LIFCR, shifts[index % 4]);
+      }
       else
-        return detail::stream_dma(*d, c->HISR, c->HIFCR, shifts[index % 4]);
+      {
+        return detail::stream_dma(*dma_channel, settings->HISR, settings->HIFCR, shifts[index % 4]);
+      }
     }
     else
-      return detail::channel_dma(*d, *c, board::dma_index);
+    {
+      return detail::channel_dma(*dma_channel, *settings, board::dma_index);
+    }
   }
   /// @brief Returns the flags associated with the selected transfer.
   static unsigned flags() noexcept
   {
     if (!state::endpoint)
+    {
       return 0;
+    }
     const auto flags = *state::endpoint.flags;
     const auto relevant = state::endpoint.complete_mask | state::endpoint.half_mask | state::endpoint.error_mask;
     *state::endpoint.clear = flags & relevant;
@@ -85,69 +97,92 @@ template <typename C> struct dma_registers
   static status stop() noexcept
   {
     if constexpr (!available)
+    {
       return status::unsupported;
+    }
     else
     {
-      const auto s = state::endpoint.stop() ? status::ok : status::timeout;
+      const auto transfer = state::endpoint.stop() ? status::ok : status::timeout;
       (void)flags();
-      return s;
+      return transfer;
     }
+  }
+  static status configure_request(auto* current_dma_channel) noexcept
+  {
+    if constexpr (requires { current_dma_channel->CTR2; })
+    {
+      if constexpr (requires { board::dma_request; })
+      {
+        current_dma_channel->CTR2 = board::dma_request;
+      }
+      else
+      {
+        return status::unsupported;
+      }
+    }
+    else if constexpr (requires { current_dma_channel->NDTR; })
+    {
+      if constexpr (requires { board::dma_request; })
+      {
+        *state::endpoint.control = (*state::endpoint.control & ~(7U << 25)) | (board::dma_request << 25);
+      }
+    }
+    if constexpr (requires {
+                    board::dmamux_channel();
+                    board::dma_request;
+                  })
+    {
+      board::dmamux_channel()->CCR = board::dma_request;
+    }
+#if defined(DMAMUX_CxCR_DMAREQ_ID)
+    else if constexpr (!requires { current_dma_channel->CTR2; } && !requires { current_dma_channel->NDTR; })
+    {
+      return status::unsupported;
+    }
+#endif
+    if constexpr (requires {
+                    board::dma_request_register();
+                    board::dma_request;
+                  })
+    {
+      constexpr unsigned shift = (board::dma_index - 1) * 4;
+      auto reg = board::dma_request_register();
+      *reg = (*reg & ~(15U << shift)) | (board::dma_request << shift);
+    }
+    return status::ok;
   }
   /// @brief Sets up the selected peripheral or transfer resource.
   static status setup(std::uintptr_t source, std::span<std::uint16_t> buffer, bool circular,
                       bool halves = false) noexcept
   {
     if constexpr (!available)
+    {
       return status::unsupported;
+    }
     else
     {
-      auto d = board::dma_channel();
-      state::endpoint = resource(d, board::dma_controller());
+      auto current_dma_channel = board::dma_channel();
+      state::endpoint = resource(current_dma_channel, board::dma_controller());
       if (!state::endpoint.stop())
+      {
         return status::busy;
-      if constexpr (requires { d->CTR2; })
-      {
-        if constexpr (requires { board::dma_request; })
-          d->CTR2 = board::dma_request;
-        else
-          return status::unsupported;
       }
-      else if constexpr (requires { d->NDTR; })
+      if (const auto result = configure_request(current_dma_channel); result != status::ok)
       {
-        if constexpr (requires { board::dma_request; })
-          *state::endpoint.control = (*state::endpoint.control & ~(7U << 25)) | (board::dma_request << 25);
+        return result;
       }
-      if constexpr (requires {
-                      board::dmamux_channel();
-                      board::dma_request;
-                    })
-        board::dmamux_channel()->CCR = board::dma_request;
-#if defined(DMAMUX_CxCR_DMAREQ_ID)
-      else if constexpr (!requires { d->CTR2; } && !requires { d->NDTR; })
+      // The register interface encodes pointers as numeric
+      // addresses.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+      auto transfer = state::endpoint.start(source, reinterpret_cast<std::uintptr_t>(buffer.data()), buffer.size(),
+                                            false, circular, true, 2);
+      if (transfer == status::ok && halves)
       {
-        if constexpr (!requires { d->NDTR; })
-          return status::unsupported;
-      }
-#endif
-      if constexpr (requires {
-                      board::dma_request_register();
-                      board::dma_request;
-                    })
-      {
-        constexpr unsigned shift = (board::dma_index - 1) * 4;
-        auto reg = board::dma_request_register();
-        *reg = (*reg & ~(15U << shift)) | (board::dma_request << shift);
-      }
-      auto s = state::endpoint.start(source, reinterpret_cast<std::uintptr_t>(buffer.data()), buffer.size(), false,
-                                     circular, true, 2);
-      if (s == status::ok && halves)
-      {
-        const auto half_irq = state::endpoint.layout == detail::serial_dma_layout::gpdma    ? 1U << 9
-                              : state::endpoint.layout == detail::serial_dma_layout::stream ? 1U << 3
-                                                                                            : 1U << 2;
+        const auto legacy_half_irq = state::endpoint.layout == detail::serial_dma_layout::stream ? 1U << 3 : 1U << 2;
+        const auto half_irq = state::endpoint.layout == detail::serial_dma_layout::gpdma ? 1U << 9 : legacy_half_irq;
         *state::endpoint.control = *state::endpoint.control | half_irq;
       }
-      return s;
+      return transfer;
     }
   }
 };

@@ -7,8 +7,12 @@ struct USART_TypeDef
 {
   volatile std::uint32_t CR1{}, CR2{}, CR3{}, BRR{}, ISR{}, ICR{}, RDR{}, TDR{}, PRESC{};
 };
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline USART_TypeDef ll_test_lpuart_registers{};
 #define LPUART1_BASE reinterpret_cast<std::uintptr_t>(&ll_test_lpuart_registers)
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define USART_PRESC_PRESCALER 0xFU
 #define USART_CR1_UE (1U << 0)
 #define USART_ISR_RXNE (1U << 5)
@@ -24,10 +28,13 @@ struct SPI_TypeDef
 {
   volatile std::uint32_t CR1{}, CR2{}, SR{}, CFG1{}, CFG2{}, IER{}, IFCR{}, TXDR{}, RXDR{};
 };
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define SPI_CFG1_DSIZE 0x1FU
 #define SPI_SR_TXP (1U << 1)
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define SPI_SR_RXP 1U
 #define SPI_CR1_SPE 1U
+// NOLINTEND(cppcoreguidelines-macro-usage)
 inline constexpr auto SPI_CFG1_RXDMAEN = 1U << 14, SPI_CFG1_TXDMAEN = 1U << 15, SPI_CFG2_COMM = 3U << 17,
                       SPI_CFG2_COMM_0 = 1U << 17, SPI_CFG2_COMM_1 = 1U << 18, SPI_CFG2_MASTER = 1U << 22,
                       SPI_CFG2_SSM = 1U << 26, SPI_CFG2_CPOL = 1U << 25, SPI_CFG2_CPHA = 1U << 24,
@@ -54,6 +61,7 @@ struct I2C_TypeDef
 {
   volatile std::uint32_t CR1{}, CR2{}, OAR1{}, SR1{}, SR2{}, DR{}, CCR{}, TRISE{};
 };
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define I2C_CR1_PE 1U
 inline constexpr auto I2C_CR1_ACK = 1U << 10, I2C_CR1_POS = 1U << 11, I2C_CR1_STOP = 1U << 9, I2C_CR1_START = 1U << 8,
                       I2C_CCR_FS = 1U << 15, I2C_CR2_DMAEN = 1U << 11, I2C_CR2_LAST = 1U << 12,
@@ -67,6 +75,7 @@ struct I2C_TypeDef
 {
   volatile std::uint32_t CR1{}, CR2{}, OAR1{}, TIMINGR{}, ISR{}, ICR{}, RXDR{}, TXDR{};
 };
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define I2C_CR1_PE 1U
 #define I2C_CR2_NBYTES (255U << 16)
 inline constexpr auto I2C_CR1_TXIE = 1U << 1, I2C_CR1_RXIE = 1U << 2, I2C_CR1_ADDRIE = 1U << 3,

@@ -62,7 +62,7 @@ struct bus final
    * @brief Initializes the configured CAN peripheral.
    * @return Backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return can_api_t<Backend>::template initialize<Config>(); });
   }
@@ -129,7 +129,7 @@ struct bus final
    * @param[in] msg Message to send; its identifier and DLC are validated before the backend call.
    * @return @ref microhal::status::invalid_argument for an invalid message; otherwise the backend transmit status.
    */
-  [[nodiscard]] static inline status transmit(const message& msg) noexcept
+  [[nodiscard]] static status transmit(const message& msg) noexcept
   {
     if (!is_valid(msg))
     {
@@ -151,7 +151,7 @@ struct bus final
    * @param[in] messages Messages to transmit, in order; the span is used only for this call.
    * @return @ref microhal::status::ok if all messages are transmitted, or the first per-message failure.
    */
-  [[nodiscard]] static inline status transmit_many(const std::span<const message> messages) noexcept
+  [[nodiscard]] static status transmit_many(const std::span<const message> messages) noexcept
   {
     for (const message& msg : messages)
     {
@@ -170,7 +170,7 @@ struct bus final
    * @return Backend receive status. Legacy data-only backends report @ref microhal::status::io_error when no
    *         message is received.
    */
-  [[nodiscard]] static inline status receive(message& msg) noexcept
+  [[nodiscard]] static status receive(message& msg) noexcept
   {
     if constexpr (requires { can_api_t<Backend>::template receive<Config>(msg); })
     {
@@ -197,7 +197,7 @@ struct bus final
    * @param[out] messages Caller-owned message slots, filled in order.
    * @return @ref microhal::status::ok if all slots are filled, or the first receive failure.
    */
-  [[nodiscard]] static inline status receive_many(const std::span<message> messages) noexcept
+  [[nodiscard]] static status receive_many(const std::span<message> messages) noexcept
   {
     for (message& msg : messages)
     {
@@ -212,16 +212,16 @@ struct bus final
 
   /**
    * @brief Configures a CAN acceptance filter.
-   * @param[in] id   Filter identifier, interpreted by the backend.
+   * @param[in] identifier   Filter identifier, interpreted by the backend.
    * @param[in] mask Filter mask, interpreted by the backend.
    * @param[in] fifo Backend-specific receive FIFO selection.
    * @return Backend filter-configuration status.
    */
-  [[nodiscard]] static inline status configure_filter(const std::uint32_t id, const std::uint32_t mask,
-                                                      const std::uint8_t fifo) noexcept
+  [[nodiscard]] static status configure_filter(const std::uint32_t identifier, const std::uint32_t mask,
+                                               const std::uint8_t fifo) noexcept
   {
-    return detail::as_status([id, mask, fifo]
-                             { return can_api_t<Backend>::template configure_filter<Config>(id, mask, fifo); });
+    return detail::as_status([identifier, mask, fifo]
+                             { return can_api_t<Backend>::template configure_filter<Config>(identifier, mask, fifo); });
   }
 
   /**
@@ -232,7 +232,7 @@ struct bus final
    *       blocking facade operations from it.
    */
   template <auto RxHandler>
-  [[nodiscard]] static inline status enable_rx_interrupt() noexcept
+  [[nodiscard]] static status enable_rx_interrupt() noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::can>
   {
     return detail::as_status([] { return can_api_t<Backend>::template enable_rx_interrupt<Config, RxHandler>(); });

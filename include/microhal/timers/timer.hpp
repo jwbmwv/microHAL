@@ -64,7 +64,7 @@ struct timer final
    * @brief Initializes the timer using the clock, counter mode, prescaler, and period in @p Config.
    * @return @ref status::ok on success; otherwise the backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return timer_api_t<Backend>::template initialize<Config>(); });
   }
@@ -73,7 +73,7 @@ struct timer final
    * @brief Starts the configured timer.
    * @return @ref status::ok on success; otherwise the backend status, including unsupported operations.
    */
-  [[nodiscard]] static inline status start() noexcept
+  [[nodiscard]] static status start() noexcept
   {
     return detail::as_status([] { return timer_api_t<Backend>::template start<Config>(); });
   }
@@ -82,7 +82,7 @@ struct timer final
    * @brief Stops the configured timer.
    * @return @ref status::ok on success; otherwise the backend status, including unsupported operations.
    */
-  [[nodiscard]] static inline status stop() noexcept
+  [[nodiscard]] static status stop() noexcept
   {
     return detail::as_status([] { return timer_api_t<Backend>::template stop<Config>(); });
   }
@@ -91,7 +91,7 @@ struct timer final
    * @brief Resets the timer counter to zero without requesting a start or stop.
    * @return @ref status::ok on success; otherwise the backend status, including unsupported counter reset.
    */
-  [[nodiscard]] static inline status reset_counter() noexcept
+  [[nodiscard]] static status reset_counter() noexcept
   {
     return detail::as_status([] { return timer_api_t<Backend>::template reset_counter<Config>(); });
   }
@@ -103,7 +103,7 @@ struct timer final
    * @note Supported ranges and side effects on the running counter are backend-specific. STM32 HAL/LL cancel
    *       armed compares on the physical timer and update the reload in one interrupt-masked operation.
    */
-  [[nodiscard]] static inline status set_period(const std::uint32_t period) noexcept
+  [[nodiscard]] static status set_period(const std::uint32_t period) noexcept
   {
     if (period == 0U)
     {
@@ -116,7 +116,7 @@ struct timer final
    * @brief Reads the current raw counter value.
    * @return Counter value in ticks; this is not an operation status and cannot report a read error.
    */
-  [[nodiscard]] static inline std::uint32_t counter() noexcept
+  [[nodiscard]] static std::uint32_t counter() noexcept
   {
     return timer_api_t<Backend>::template counter<Config>();
   }
@@ -135,7 +135,7 @@ struct timer final
    * @return Period on success, or the backend error; backends without period readback may return
    *         @ref status::unsupported.
    */
-  [[nodiscard]] static inline result<std::uint32_t> period() noexcept
+  [[nodiscard]] static result<std::uint32_t> period() noexcept
   {
     return timer_api_t<Backend>::template period<Config>();
   }
@@ -162,7 +162,7 @@ struct timer final
    *       is set; the LL backend's stop() clears CEN unconditionally.
    */
   template <typename ChannelConfig, auto Handler>
-  [[nodiscard]] static inline status enable_capture_compare() noexcept
+  [[nodiscard]] static status enable_capture_compare() noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::timer>
   {
     return detail::as_status(
@@ -176,7 +176,7 @@ struct timer final
    *         is out of range; otherwise the backend error, including unsupported readback.
    * @note Board or backend setup must provide any required input-capture signal routing.
    */
-  template <typename ChannelConfig> [[nodiscard]] static inline result<std::uint32_t> capture_value() noexcept
+  template <typename ChannelConfig> [[nodiscard]] static result<std::uint32_t> capture_value() noexcept
   {
     if constexpr (!ChannelConfig::enable_capture || (ChannelConfig::channel_index < 1U) ||
                   (ChannelConfig::channel_index > backend_traits<Backend>::timer_capability().channel_count))
@@ -199,7 +199,7 @@ struct timer final
    * @note Replaces this configuration's pending compare. The Handler registered by enable_capture_compare() runs once,
    *       in interrupt context, when the counter reaches @p ticks.
    */
-  template <typename ChannelConfig> [[nodiscard]] static inline status set_compare(const std::uint32_t ticks) noexcept
+  template <typename ChannelConfig> [[nodiscard]] static status set_compare(const std::uint32_t ticks) noexcept
   {
     if constexpr (!ChannelConfig::enable_compare || (ChannelConfig::channel_index < 1U) ||
                   (ChannelConfig::channel_index > backend_traits<Backend>::timer_capability().channel_count))

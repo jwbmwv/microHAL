@@ -83,12 +83,16 @@ struct interface final
    * @return Backend initialization status, including @ref status::unsupported when the selected
    *         configuration has no initialization path.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     if constexpr (transfer_mode_value != transfer_mode::automatic)
+    {
       return mode_api::template initialize<Config>();
+    }
     else
+    {
       return detail::as_status([] { return i2s_api_t<Backend>::template initialize<Config>(); });
+    }
   }
 
   /**
@@ -99,16 +103,20 @@ struct interface final
    * @note The blocking path uses the configured backend timeout where available and requires live
    *       interrupt service when the selected engine needs it. Do not call from an ISR.
    */
-  [[nodiscard]] static inline status transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
+  [[nodiscard]] static status transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
   {
     if (!is_valid_transfer(samples.size()))
     {
       return status::invalid_argument;
     }
     if constexpr (transfer_mode_value != transfer_mode::automatic)
+    {
       return mode_api::template transmit<Config, nullptr>(samples);
+    }
     else
+    {
       return detail::as_status([samples] { return i2s_api_t<Backend>::template transmit_blocking<Config>(samples); });
+    }
   }
 
   /**
@@ -118,16 +126,20 @@ struct interface final
    * @note The blocking path uses the configured backend timeout where available and requires live
    *       interrupt service when the selected engine needs it. Do not call from an ISR.
    */
-  [[nodiscard]] static inline status receive_blocking(const std::span<std::uint16_t> samples) noexcept
+  [[nodiscard]] static status receive_blocking(const std::span<std::uint16_t> samples) noexcept
   {
     if (!is_valid_transfer(samples.size()))
     {
       return status::invalid_argument;
     }
     if constexpr (transfer_mode_value != transfer_mode::automatic)
+    {
       return mode_api::template receive<Config, nullptr>(samples);
+    }
     else
+    {
       return detail::as_status([samples] { return i2s_api_t<Backend>::template receive_blocking<Config>(samples); });
+    }
   }
 
   /**
@@ -141,7 +153,7 @@ struct interface final
    *       in interrupt context and must not block.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
+  [[nodiscard]] static status start_dma_tx(const std::span<const std::uint16_t> samples) noexcept
     requires(DmaCapableConcept<Backend, peripheral_kind::i2s> && backend_traits<Backend>::i2s_capability().transmit_dma)
   {
     static_assert(transfer_mode_value == transfer_mode::automatic ||
@@ -151,12 +163,18 @@ struct interface final
       return status::invalid_argument;
     }
     if constexpr (transfer_mode_value == transfer_mode::dma)
+    {
       return mode_api::template transmit<Config, CompletionHandler>(samples);
+    }
     else if constexpr (transfer_mode_value != transfer_mode::automatic)
+    {
       return status::unsupported;
+    }
     else
+    {
       return detail::as_status(
           [samples] { return i2s_api_t<Backend>::template start_dma_tx<Config, CompletionHandler>(samples); });
+    }
   }
 
   /**
@@ -173,7 +191,9 @@ struct interface final
   {
     static_assert(valid_serial_completion_handler<CompletionHandler>());
     if (!is_valid_transfer(samples.size()))
+    {
       return status::invalid_argument;
+    }
     return mode_api::template transmit<Config, CompletionHandler>(samples);
   }
   /**
@@ -190,7 +210,9 @@ struct interface final
   {
     static_assert(valid_serial_completion_handler<CompletionHandler>());
     if (!is_valid_transfer(samples.size()))
+    {
       return status::invalid_argument;
+    }
     return mode_api::template receive<Config, CompletionHandler>(samples);
   }
 
@@ -198,29 +220,38 @@ struct interface final
    * @brief Exchanges equal-length sample sequences on a duplex interface.
    * @details Zephyr queues TX before reading the next RX block. An RX error does not undo TX.
    *          Sample alignment depends on the hardware clock and stream configuration.
-   * @param[in]  tx  Samples to transmit; storage is needed only until this call returns.
-   * @param[out] rx  Destination samples; storage is needed only until this call returns.
+   * @param[in]  transmit_buffer  Samples to transmit; storage is needed only until this call returns.
+   * @param[out] receive_buffer  Destination samples; storage is needed only until this call returns.
    * @return Transfer status, @ref status::invalid_argument for invalid or unequal lengths, or
    *         @ref status::unsupported when the backend lacks full-duplex support.
    * @note This is blocking, uses the configured backend timeout where available, and must not be
    *       called from an ISR.
    */
-  [[nodiscard]] static status transfer_blocking(const std::span<const std::uint16_t> tx,
-                                                const std::span<std::uint16_t> rx) noexcept
+  [[nodiscard]] static status transfer_blocking(const std::span<const std::uint16_t> transmit_buffer,
+                                                const std::span<std::uint16_t> receive_buffer) noexcept
   {
-    if (!is_valid_transfer(tx.size()) || tx.size() != rx.size())
+    if (!is_valid_transfer(transmit_buffer.size()) || transmit_buffer.size() != receive_buffer.size())
+    {
       return status::invalid_argument;
+    }
     if constexpr (!has_full_duplex)
+    {
       return status::unsupported;
+    }
     else if constexpr (transfer_mode_value != transfer_mode::automatic &&
-                       requires { mode_api::template transfer<Config, nullptr>(tx, rx); })
-      return mode_api::template transfer<Config, nullptr>(tx, rx);
-    else if constexpr (transfer_mode_value != transfer_mode::automatic)
-      return status::unsupported;
-    else if constexpr (requires { i2s_api_t<Backend>::template transfer_blocking<Config>(tx, rx); })
-      return detail::as_status([tx, rx] { return i2s_api_t<Backend>::template transfer_blocking<Config>(tx, rx); });
-    else
-      return status::unsupported;
+                       requires { mode_api::template transfer<Config, nullptr>(transmit_buffer, receive_buffer); })
+    {
+      return mode_api::template transfer<Config, nullptr>(transmit_buffer, receive_buffer);
+    }
+    else if constexpr (transfer_mode_value == transfer_mode::automatic && requires {
+                         i2s_api_t<Backend>::template transfer_blocking<Config>(transmit_buffer, receive_buffer);
+                       })
+    {
+      return detail::as_status(
+          [transmit_buffer, receive_buffer]
+          { return i2s_api_t<Backend>::template transfer_blocking<Config>(transmit_buffer, receive_buffer); });
+    }
+    return status::unsupported;
   }
 
   /**
@@ -240,57 +271,77 @@ struct interface final
     static_assert(transfer_mode_value == transfer_mode::automatic ||
                   valid_serial_completion_handler<CompletionHandler>());
     if (!is_valid_transfer(samples.size()))
+    {
       return status::invalid_argument;
+    }
     if constexpr (transfer_mode_value == transfer_mode::dma)
+    {
       return mode_api::template receive<Config, CompletionHandler>(samples);
-    else if constexpr (transfer_mode_value != transfer_mode::automatic)
-      return status::unsupported;
-    else if constexpr (requires { i2s_api_t<Backend>::template start_dma_rx<Config, CompletionHandler>(samples); })
+    }
+    else if constexpr (transfer_mode_value == transfer_mode::automatic &&
+                       requires { i2s_api_t<Backend>::template start_dma_rx<Config, CompletionHandler>(samples); })
+    {
       return detail::as_status(
           [samples] { return i2s_api_t<Backend>::template start_dma_rx<Config, CompletionHandler>(samples); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**
    * @brief Starts simultaneous finite DMA transmit and receive.
    * @tparam CompletionHandler  No-throw callback accepting status or no arguments, as supported by
    *                            the selected serial mode.
-   * @param[in]  tx  Transmit samples; keep storage alive until completion or successful abort.
-   * @param[out] rx  Destination samples; keep storage alive until completion or successful abort.
+   * @param[in]  transmit_buffer  Transmit samples; keep storage alive until completion or successful abort.
+   * @param[out] receive_buffer  Destination samples; keep storage alive until completion or successful abort.
    * @return Submission status, @ref status::invalid_argument for invalid or unequal lengths, or
    *         @ref status::unsupported when full-duplex DMA is unavailable.
    * @note Requires backend DMA capability, full duplex, and both TX- and RX-DMA capabilities. The
    *       completion callback normally runs in interrupt context and must not block.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static status start_dma_transfer(const std::span<const std::uint16_t> tx,
-                                                 const std::span<std::uint16_t> rx) noexcept
+  [[nodiscard]] static status start_dma_transfer(const std::span<const std::uint16_t> transmit_buffer,
+                                                 const std::span<std::uint16_t> receive_buffer) noexcept
     requires(DmaCapableConcept<Backend, peripheral_kind::i2s> && has_full_duplex &&
              backend_traits<Backend>::i2s_capability().transmit_dma &&
              backend_traits<Backend>::i2s_capability().receive_dma)
   {
     static_assert(transfer_mode_value == transfer_mode::automatic ||
                   valid_serial_completion_handler<CompletionHandler>());
-    if (!is_valid_transfer(tx.size()) || tx.size() != rx.size())
+    if (!is_valid_transfer(transmit_buffer.size()) || transmit_buffer.size() != receive_buffer.size())
+    {
       return status::invalid_argument;
+    }
     if constexpr (transfer_mode_value == transfer_mode::dma &&
-                  requires { mode_api::template transfer<Config, CompletionHandler>(tx, rx); })
-      return mode_api::template transfer<Config, CompletionHandler>(tx, rx);
-    else if constexpr (transfer_mode_value != transfer_mode::automatic)
-      return status::unsupported;
-    else if constexpr (requires { i2s_api_t<Backend>::template start_dma_transfer<Config, CompletionHandler>(tx, rx); })
+                  requires { mode_api::template transfer<Config, CompletionHandler>(transmit_buffer, receive_buffer); })
+    {
+      return mode_api::template transfer<Config, CompletionHandler>(transmit_buffer, receive_buffer);
+    }
+    else if constexpr (transfer_mode_value == transfer_mode::automatic && requires {
+                         i2s_api_t<Backend>::template start_dma_transfer<Config, CompletionHandler>(transmit_buffer,
+                                                                                                    receive_buffer);
+                       })
+    {
       return detail::as_status(
-          [tx, rx] { return i2s_api_t<Backend>::template start_dma_transfer<Config, CompletionHandler>(tx, rx); });
+          [transmit_buffer, receive_buffer]
+          {
+            return i2s_api_t<Backend>::template start_dma_transfer<Config, CompletionHandler>(transmit_buffer,
+                                                                                              receive_buffer);
+          });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**
    * @brief Starts a finite or circular DMA stream in the requested directions.
    * @tparam BlockHandler  No-throw callback invoked with status and completed TX/RX sample spans.
-   * @param[in]  tx        TX sample storage, or empty to omit transmit; retain it until the stream stops.
-   * @param[out] rx        RX sample storage, or empty to omit receive; retain it until the stream stops.
+   * @param[in]  transmit_buffer        TX sample storage, or empty to omit transmit; retain it until the stream stops.
+   * @param[out] receive_buffer        RX sample storage, or empty to omit receive; retain it until the stream stops.
    * @param[in]  circular  Whether DMA repeats the supplied storage.
    * @return Submission status, @ref status::invalid_argument for empty directions or invalid/mismatched
    *         sample counts, or @ref status::unsupported when the mode or required DMA direction is absent.
@@ -298,29 +349,43 @@ struct interface final
    *       copy callback spans there and do not block. Keep buffers alive until a successful stop/abort.
    */
   template <auto BlockHandler>
-  [[nodiscard]] static status start_dma_stream(const std::span<const std::uint16_t> tx,
-                                               const std::span<std::uint16_t> rx, const bool circular = true) noexcept
+  [[nodiscard]] static status start_dma_stream(const std::span<const std::uint16_t> transmit_buffer,
+                                               const std::span<std::uint16_t> receive_buffer,
+                                               const bool circular = true) noexcept
     requires DmaCapableConcept<Backend, peripheral_kind::i2s>
   {
     static_assert(std::is_nothrow_invocable_r_v<void, decltype(BlockHandler), status, std::span<const std::uint16_t>,
                                                 std::span<std::uint16_t>>);
-    if ((tx.empty() && rx.empty()) || (!tx.empty() && !is_valid_transfer(tx.size())) ||
-        (!rx.empty() && !is_valid_transfer(rx.size())) || (!tx.empty() && !rx.empty() && tx.size() != rx.size()))
+    if ((transmit_buffer.empty() && receive_buffer.empty()) ||
+        (!transmit_buffer.empty() && !is_valid_transfer(transmit_buffer.size())) ||
+        (!receive_buffer.empty() && !is_valid_transfer(receive_buffer.size())) ||
+        (!transmit_buffer.empty() && !receive_buffer.empty() && transmit_buffer.size() != receive_buffer.size()))
+    {
       return status::invalid_argument;
+    }
     if constexpr (transfer_mode_value != transfer_mode::automatic && transfer_mode_value != transfer_mode::dma)
+    {
       return status::unsupported;
-    else if ((!tx.empty() && !backend_traits<Backend>::i2s_capability().transmit_dma) ||
-             (!rx.empty() && !backend_traits<Backend>::i2s_capability().receive_dma) ||
-             (!tx.empty() && !rx.empty() && !has_full_duplex))
+    }
+    if ((!transmit_buffer.empty() && !backend_traits<Backend>::i2s_capability().transmit_dma) ||
+        (!receive_buffer.empty() && !backend_traits<Backend>::i2s_capability().receive_dma) ||
+        (!transmit_buffer.empty() && !receive_buffer.empty() && !has_full_duplex))
+    {
       return status::unsupported;
-    else if constexpr (requires {
-                         i2s_api_t<Backend>::template start_dma_stream<Config, BlockHandler>(tx, rx, circular);
-                       })
+    }
+    if constexpr (requires {
+                    i2s_api_t<Backend>::template start_dma_stream<Config, BlockHandler>(transmit_buffer, receive_buffer,
+                                                                                        circular);
+                  })
+    {
       return detail::as_status(
-          [tx, rx, circular]
-          { return i2s_api_t<Backend>::template start_dma_stream<Config, BlockHandler>(tx, rx, circular); });
-    else
-      return status::unsupported;
+          [transmit_buffer, receive_buffer, circular]
+          {
+            return i2s_api_t<Backend>::template start_dma_stream<Config, BlockHandler>(transmit_buffer, receive_buffer,
+                                                                                       circular);
+          });
+    }
+    return status::unsupported;
   }
 
   /**
@@ -331,9 +396,13 @@ struct interface final
   [[nodiscard]] static status stop() noexcept
   {
     if constexpr (requires { i2s_api_t<Backend>::template stop<Config>(); })
+    {
       return detail::as_status([] { return i2s_api_t<Backend>::template stop<Config>(); });
+    }
     else
+    {
       return abort();
+    }
   }
 
   /**
@@ -346,12 +415,18 @@ struct interface final
     if constexpr (transfer_mode_value == transfer_mode::automatic && !std::same_as<Backend, nordic_nrf_tag>)
     {
       if constexpr (requires { i2s_api_t<Backend>::template abort<Config>(); })
+      {
         return detail::as_status([] { return i2s_api_t<Backend>::template abort<Config>(); });
+      }
       else
+      {
         return status::unsupported;
+      }
     }
     else
+    {
       return mode_api::template abort<Config>();
+    }
   }
   /**
    * @brief Queries the current or most recently completed I2S transfer status.

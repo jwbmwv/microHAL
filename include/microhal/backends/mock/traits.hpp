@@ -16,9 +16,11 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <microutil/range.hpp>
 #include <span>
 #include <string_view>
 
@@ -114,7 +116,7 @@ struct recorder final
   /// @brief Simulated SD geometry and backing store.
   static constexpr std::uint32_t sd_block_size_bytes{512U};
   static constexpr std::uint32_t sd_block_count{64U};
-  inline static std::array<std::uint8_t, sd_block_size_bytes * sd_block_count> sd_storage{};
+  inline static std::array<std::uint8_t, static_cast<std::size_t>(sd_block_size_bytes) * sd_block_count> sd_storage{};
 
   /// @brief Resets the associated backend state.
   static void reset() noexcept
@@ -150,7 +152,7 @@ struct recorder final
   }
 
   /// @brief Records a backend operation and its arguments.
-  static void record(const peripheral_kind peripheral, const operation op, const std::uint32_t argument = 0U,
+  static void record(const peripheral_kind peripheral, const operation requested_op, const std::uint32_t argument = 0U,
                      const std::size_t length = 0U) noexcept
   {
     if (call_count >= capacity)
@@ -158,16 +160,16 @@ struct recorder final
       overflowed = true;
       return;
     }
-    calls[call_count] = call_record{peripheral, op, argument, length};
+    std::span{calls}[call_count] = call_record{peripheral, requested_op, argument, length};
     ++call_count;
   }
 
   /// @brief Records a call and returns whether the backend should report success.
-  [[nodiscard]] static bool step(const peripheral_kind peripheral, const operation op,
+  [[nodiscard]] static bool step(const peripheral_kind peripheral, const operation requested_op,
                                  const std::uint32_t argument = 0U, const std::size_t length = 0U) noexcept
   {
     const std::size_t index = call_count;
-    record(peripheral, op, argument, length);
+    record(peripheral, requested_op, argument, length);
     if (!failure_armed)
     {
       return true;
@@ -182,16 +184,10 @@ struct recorder final
   }
 
   /// @brief Checks whether the recorder contains the requested operation.
-  [[nodiscard]] static bool called(const peripheral_kind peripheral, const operation op) noexcept
+  [[nodiscard]] static bool called(const peripheral_kind peripheral, const operation requested_op) noexcept
   {
-    for (std::size_t index = 0U; index < call_count; ++index)
-    {
-      if (calls[index].peripheral == peripheral && calls[index].op == op)
-      {
-        return true;
-      }
-    }
-    return false;
+    return std::ranges::any_of(log(), [peripheral, requested_op](const call_record& record)
+                               { return record.peripheral == peripheral && record.op == requested_op; });
   }
 };
 
@@ -507,6 +503,9 @@ struct rtc_api final
 
   /// @brief Returns the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool get_time(std::uint8_t& hours, std::uint8_t& minutes, std::uint8_t& seconds) noexcept
   {
     hours = recorder::rtc_hours;
@@ -516,7 +515,8 @@ struct rtc_api final
   }
 
   /// @copybrief microhal::rtc::controller::enable_alarm
-  template <typename Config, auto Handler, typename AlarmTime> static bool enable_alarm(const AlarmTime&) noexcept
+  template <typename Config, auto Handler, typename AlarmTime>
+  static bool enable_alarm(const AlarmTime& /*unused*/) noexcept
   {
     (void)Handler;
     return recorder::step(peripheral_kind::rtc, operation::enable_interrupt);
@@ -690,10 +690,10 @@ struct dac_api final
   }
 
   /// @copybrief microhal::dac::converter::write_dual
-  template <typename Config> static bool write_dual(const std::uint16_t a, const std::uint16_t b) noexcept
+  template <typename Config> static bool write_dual(const std::uint16_t first, const std::uint16_t second) noexcept
   {
     return recorder::step(peripheral_kind::dac, operation::write,
-                          (static_cast<std::uint32_t>(a) << 16U) | static_cast<std::uint32_t>(b));
+                          (static_cast<std::uint32_t>(first) << 16U) | static_cast<std::uint32_t>(second));
   }
 
   /// @copybrief microhal::dac::converter::start_dma_waveform
@@ -740,10 +740,7 @@ struct can_api final
   /// @copybrief microhal::can::bus::receive
   template <typename Config> static bool receive(std::uint8_t* frame, std::size_t& length) noexcept
   {
-    for (std::size_t index = 0U; index < length; ++index)
-    {
-      frame[index] = recorder::read_fill;
-    }
+    std::ranges::fill(std::span{frame, length}, recorder::read_fill);
     return recorder::step(peripheral_kind::can, operation::read, 0U, length);
   }
 
@@ -875,17 +872,14 @@ struct sd_api final
       return false;
     }
 
-    const std::uint32_t block_count = static_cast<std::uint32_t>(buffer.size() / block_size);
-    if ((start_block + block_count) > recorder::sd_block_count)
+    const auto block_count = buffer.size() / block_size;
+    if (!micro::util::range_within<std::size_t>(start_block, block_count, recorder::sd_block_count))
     {
       return false;
     }
 
     const std::size_t offset = static_cast<std::size_t>(start_block) * block_size;
-    for (std::size_t index = 0U; index < buffer.size(); ++index)
-    {
-      buffer[index] = recorder::sd_storage[offset + index];
-    }
+    std::ranges::copy(std::span{recorder::sd_storage}.subspan(offset, buffer.size()), buffer.begin());
     return recorder::step(peripheral_kind::sd, operation::read, start_block, buffer.size());
   }
 
@@ -899,17 +893,14 @@ struct sd_api final
       return false;
     }
 
-    const std::uint32_t block_count = static_cast<std::uint32_t>(buffer.size() / block_size);
-    if ((start_block + block_count) > recorder::sd_block_count)
+    const auto block_count = buffer.size() / block_size;
+    if (!micro::util::range_within<std::size_t>(start_block, block_count, recorder::sd_block_count))
     {
       return false;
     }
 
     const std::size_t offset = static_cast<std::size_t>(start_block) * block_size;
-    for (std::size_t index = 0U; index < buffer.size(); ++index)
-    {
-      recorder::sd_storage[offset + index] = buffer[index];
-    }
+    std::ranges::copy(buffer, std::span{recorder::sd_storage}.subspan(offset).begin());
     return recorder::step(peripheral_kind::sd, operation::write, start_block, buffer.size());
   }
 
@@ -917,17 +908,14 @@ struct sd_api final
   template <typename Config>
   static bool erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
-    if ((start_block + block_count) > recorder::sd_block_count)
+    if (!micro::util::range_within<std::size_t>(start_block, block_count, recorder::sd_block_count))
     {
       return false;
     }
 
     const std::size_t offset = static_cast<std::size_t>(start_block) * recorder::sd_block_size_bytes;
     const std::size_t bytes = static_cast<std::size_t>(block_count) * recorder::sd_block_size_bytes;
-    for (std::size_t index = 0U; index < bytes; ++index)
-    {
-      recorder::sd_storage[offset + index] = 0U;
-    }
+    std::ranges::fill(std::span{recorder::sd_storage}.subspan(offset, bytes), 0U);
     return recorder::step(peripheral_kind::sd, operation::erase, start_block, block_count);
   }
 

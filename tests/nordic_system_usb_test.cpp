@@ -7,17 +7,19 @@
 #include <cstring>
 #include <span>
 
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_USBD 1
 #define MICROHAL_NORDIC_HAS_CLOCK 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 using nrfx_usbd_ep_t = std::uint8_t;
-enum nrfx_usbd_ep_status_t
+enum nrfx_usbd_ep_status_t : std::uint8_t
 {
   NRFX_USBD_EP_OK,
   NRFX_USBD_EP_BUSY,
   NRFX_USBD_EP_WAITING,
   NRFX_USBD_EP_ABORTED
 };
-enum
+enum : std::uint8_t
 {
   NRFX_USBD_EVT_RESET,
   NRFX_USBD_EVT_EPTRANSFER,
@@ -43,8 +45,11 @@ struct transfer
   void const* buffer{};
   std::size_t bytes{};
 };
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Match the SDK macro interface used by the driver.
 #define NRFX_USBD_EPIN(ep) static_cast<nrfx_usbd_ep_t>((ep) | 0x80U)
 #define NRFX_USBD_EPOUT(ep) static_cast<nrfx_usbd_ep_t>(ep)
+// NOLINTEND(cppcoreguidelines-macro-usage)
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Generate the SDK-specific names through token pasting.
 #define NRFX_USBD_TRANSFER_IN(name, ptr, len, flags)                                                                   \
   struct transfer name                                                                                                 \
   {                                                                                                                    \
@@ -55,18 +60,27 @@ struct transfer
   {                                                                                                                    \
     ptr, len                                                                                                           \
   }
+// NOLINTEND(cppcoreguidelines-macro-usage)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 static bool initialized{}, started{}, enabled{}, fail_submission{}, stuck_abort{};
 static std::array<bool, 256> endpoints{}, stalled{};
 static std::array<nrfx_usbd_ep_status_t, 256> statuses{};
 static void (*callback)(nrfx_usbd_evt_t const*){};
 static transfer submitted{};
 static std::size_t received{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static std::uint32_t __get_PRIMASK()
 {
   return 0U;
 }
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) The fake must provide the CMSIS intrinsic name.
 static void __disable_irq() {}
-static void __set_PRIMASK(std::uint32_t) {}
+static void __set_PRIMASK(std::uint32_t /*unused*/) {}
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static bool nrfx_usbd_init_check()
 {
   return initialized;
@@ -93,7 +107,7 @@ static void nrfx_usbd_disable()
 {
   enabled = false;
 }
-static void nrfx_usbd_start(bool)
+static void nrfx_usbd_start(bool /*unused*/)
 {
   started = true;
 }
@@ -101,44 +115,46 @@ static void nrfx_usbd_stop()
 {
   started = false;
 }
-static void nrfx_usbd_setup_get(nrfx_usbd_setup_t*) {}
-static bool nrfx_usbd_ep_enable_check(nrfx_usbd_ep_t ep)
+static void nrfx_usbd_setup_get(nrfx_usbd_setup_t* /*unused*/) {}
+static bool nrfx_usbd_ep_enable_check(nrfx_usbd_ep_t endpoint_number)
 {
-  return endpoints[ep];
+  return endpoints.at(endpoint_number);
 }
-static void nrfx_usbd_ep_enable(nrfx_usbd_ep_t ep)
+static void nrfx_usbd_ep_enable(nrfx_usbd_ep_t endpoint_number)
 {
-  endpoints[ep] = true;
+  endpoints.at(endpoint_number) = true;
 }
-static void nrfx_usbd_ep_max_packet_size_set(nrfx_usbd_ep_t, unsigned) {}
-static int nrfx_usbd_ep_transfer(nrfx_usbd_ep_t ep, transfer const* next)
+static void nrfx_usbd_ep_max_packet_size_set(nrfx_usbd_ep_t /*unused*/, unsigned /*unused*/) {}
+static int nrfx_usbd_ep_transfer(nrfx_usbd_ep_t endpoint_number, transfer const* next)
 {
   if (fail_submission)
+  {
     return -1;
+  }
   submitted = *next;
-  statuses[ep] = NRFX_USBD_EP_BUSY;
+  statuses.at(endpoint_number) = NRFX_USBD_EP_BUSY;
   return 0;
 }
-static nrfx_usbd_ep_status_t nrfx_usbd_ep_status_get(nrfx_usbd_ep_t ep, std::size_t* bytes)
+static nrfx_usbd_ep_status_t nrfx_usbd_ep_status_get(nrfx_usbd_ep_t endpoint_number, std::size_t* bytes)
 {
   *bytes = received;
-  return statuses[ep];
+  return statuses.at(endpoint_number);
 }
-static void nrfx_usbd_ep_abort(nrfx_usbd_ep_t ep)
+static void nrfx_usbd_ep_abort(nrfx_usbd_ep_t endpoint_number)
 {
-  statuses[ep] = stuck_abort ? NRFX_USBD_EP_WAITING : NRFX_USBD_EP_ABORTED;
+  statuses.at(endpoint_number) = stuck_abort ? NRFX_USBD_EP_WAITING : NRFX_USBD_EP_ABORTED;
 }
-static void nrfx_usbd_ep_stall(nrfx_usbd_ep_t ep)
+static void nrfx_usbd_ep_stall(nrfx_usbd_ep_t endpoint_number)
 {
-  stalled[ep] = true;
+  stalled.at(endpoint_number) = true;
 }
-static void nrfx_usbd_ep_stall_clear(nrfx_usbd_ep_t ep)
+static void nrfx_usbd_ep_stall_clear(nrfx_usbd_ep_t endpoint_number)
 {
-  stalled[ep] = false;
+  stalled.at(endpoint_number) = false;
 }
-static bool nrfx_usbd_ep_stall_check(nrfx_usbd_ep_t ep)
+static bool nrfx_usbd_ep_stall_check(nrfx_usbd_ep_t endpoint_number)
 {
-  return stalled[ep];
+  return stalled.at(endpoint_number);
 }
 static void nrfx_usbd_irq_handler() {}
 namespace microhal::backends::nordic::nrfx
@@ -158,13 +174,15 @@ struct config
   static constexpr auto speed = microhal::usb_speed::full;
   struct binding
   {
-    static void handle_setup(nrfx_usbd_setup_t const&) {}
+    static void handle_setup(nrfx_usbd_setup_t const& /*unused*/) {}
     static microhal::status request_usb_clock()
     {
       return microhal::status::ok;
     }
   };
 };
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int main()
 {
   using namespace microhal;
@@ -181,6 +199,9 @@ int main()
   assert(submitted.buffer != buffer.data() && buffer[0] == 0U);
   assert(usb_api::endpoint_status<config>(1U) == status::busy);
   constexpr std::array<std::uint8_t, 6> packet{1U, 2U, 3U, 4U, 5U, 6U};
+  // Simulate the controller writing to the submitted receive
+  // buffer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
   std::memcpy(const_cast<void*>(submitted.buffer), packet.data(), packet.size());
   received = packet.size();
   statuses[1] = NRFX_USBD_EP_OK;

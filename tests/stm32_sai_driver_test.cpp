@@ -4,58 +4,64 @@
 #include <cassert>
 #include <cstdint>
 
-enum HAL_StatusTypeDef
+enum HAL_StatusTypeDef : std::uint8_t
 {
   HAL_OK,
   HAL_ERROR,
   HAL_BUSY,
   HAL_TIMEOUT
 };
-enum FunctionalState
+enum FunctionalState : std::uint8_t
 {
   DISABLE = 0U,
   ENABLE = 1U
 };
 
 #define HAL_SAI_MODULE_ENABLED
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define USE_HAL_SAI_REGISTER_CALLBACKS 1U
 #define SAI1_Block_A_BASE 0x40015804UL
-#define SAI1_Block_B_BASE 0x40015824UL
+// NOLINTEND(cppcoreguidelines-macro-usage)
+inline constexpr auto SAI1_Block_B_BASE = 0x40015824UL;
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define SAI_I2S_STANDARD 0U
-#define SAI_I2S_MSBJUSTIFIED 1U
-#define SAI_I2S_LSBJUSTIFIED 2U
-#define SAI_PCM_LONG 3U
-#define SAI_PCM_SHORT 4U
-#define SAI_PROTOCOL_DATASIZE_16BIT 0U
-#define SAI_MODEMASTER_TX 0U
-#define SAI_MODEMASTER_RX 1U
-#define SAI_MODESLAVE_TX 2U
-#define SAI_MODESLAVE_RX 3U
-#define SAI_ASYNCHRONOUS 0U
-#define SAI_SYNCEXT_DISABLE 0U
-#define SAI_OUTPUTDRIVE_DISABLE 0U
-#define SAI_MASTERDIVIDER_ENABLE 0U
-#define SAI_FIFOTHRESHOLD_1QF 1U
-#define SAI_AUDIO_FREQUENCY_MCKDIV 0U
-#define SAI_STEREOMODE 0U
-#define SAI_NOCOMPANDING 0U
-#define SAI_OUTPUT_NOTRELEASED 0U
-#define SAI_MCK_OUTPUT_DISABLE 0U
+inline constexpr auto SAI_I2S_MSBJUSTIFIED = 1U;
+inline constexpr auto SAI_I2S_LSBJUSTIFIED = 2U;
+inline constexpr auto SAI_PCM_LONG = 3U;
+inline constexpr auto SAI_PCM_SHORT = 4U;
+inline constexpr auto SAI_PROTOCOL_DATASIZE_16BIT = 0U;
+inline constexpr auto SAI_MODEMASTER_TX = 0U;
+inline constexpr auto SAI_MODEMASTER_RX = 1U;
+inline constexpr auto SAI_MODESLAVE_TX = 2U;
+inline constexpr auto SAI_MODESLAVE_RX = 3U;
+inline constexpr auto SAI_ASYNCHRONOUS = 0U;
+inline constexpr auto SAI_SYNCEXT_DISABLE = 0U;
+inline constexpr auto SAI_OUTPUTDRIVE_DISABLE = 0U;
+inline constexpr auto SAI_MASTERDIVIDER_ENABLE = 0U;
+inline constexpr auto SAI_FIFOTHRESHOLD_1QF = 1U;
+inline constexpr auto SAI_AUDIO_FREQUENCY_MCKDIV = 0U;
+inline constexpr auto SAI_STEREOMODE = 0U;
+inline constexpr auto SAI_NOCOMPANDING = 0U;
+inline constexpr auto SAI_OUTPUT_NOTRELEASED = 0U;
+inline constexpr auto SAI_MCK_OUTPUT_DISABLE = 0U;
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define SAI_MCK_OUTPUT_ENABLE 1U
 #define SAI_MCK_OVERSAMPLING_DISABLE 0U
 #define SAI_PDM_CLOCK1_ENABLE 0x100U
-#define SAI_xCR1_SAIEN (1U << 16U)
-#define SAI_xSR_FLVL (7U << 16U)
-#define SAI_FIFOSTATUS_EMPTY 0U
-#define SAI_FIFOSTATUS_LESS1QUARTERFULL (1U << 16U)
-#define SAI_FLAG_OVRUDR (1U << 0U)
-#define SAI_FLAG_WCKCFG (1U << 2U)
-#define SAI_FLAG_AFSDET (1U << 5U)
-#define SAI_FLAG_LFSDET (1U << 6U)
-#define HAL_SAI_ERROR_NONE 0U
-#define HAL_SAI_ERROR_OVR 1U
-#define HAL_SAI_ERROR_TIMEOUT 0x80U
-#define DMA_NORMAL 0U
+// NOLINTEND(cppcoreguidelines-macro-usage)
+inline constexpr auto SAI_xCR1_SAIEN = (1U << 16U);
+inline constexpr auto SAI_xSR_FLVL = (7U << 16U);
+inline constexpr auto SAI_FIFOSTATUS_EMPTY = 0U;
+inline constexpr auto SAI_FIFOSTATUS_LESS1QUARTERFULL = (1U << 16U);
+inline constexpr auto SAI_FLAG_OVRUDR = (1U << 0U);
+inline constexpr auto SAI_FLAG_WCKCFG = (1U << 2U);
+inline constexpr auto SAI_FLAG_AFSDET = (1U << 5U);
+inline constexpr auto SAI_FLAG_LFSDET = (1U << 6U);
+inline constexpr auto HAL_SAI_ERROR_NONE = 0U;
+inline constexpr auto HAL_SAI_ERROR_OVR = 1U;
+inline constexpr auto HAL_SAI_ERROR_TIMEOUT = 0x80U;
+inline constexpr auto DMA_NORMAL = 0U;
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define DMA_CIRCULAR 0x100U
 
 struct SAI_Block_TypeDef
@@ -72,7 +78,7 @@ struct SAI_InitTypeDef
       Mckdiv, MckOverSampling, MonoStereoMode, CompandingMode, TriState;
   SAI_PdmInitTypeDef PdmInit;
 };
-enum HAL_DMA_StateTypeDef
+enum HAL_DMA_StateTypeDef : std::uint8_t
 {
   HAL_DMA_STATE_RESET,
   HAL_DMA_STATE_READY,
@@ -88,7 +94,7 @@ struct DMA_HandleTypeDef
   HAL_DMA_StateTypeDef State;
   void* Parent;
 };
-enum HAL_SAI_StateTypeDef
+enum HAL_SAI_StateTypeDef : std::uint8_t
 {
   HAL_SAI_STATE_RESET,
   HAL_SAI_STATE_READY,
@@ -111,6 +117,8 @@ struct SAI_HandleTypeDef
 
 namespace fake
 {
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 SAI_Block_TypeDef block_a{}, block_b{};
 HAL_StatusTypeDef abort_result = HAL_OK;
 std::uint32_t polled_error{}, sr_after_abort{}, protocol{}, data_size{}, slots{}, timeout{};
@@ -118,23 +126,26 @@ int aborts{}, deinits{}, tx_polled{}, rx_polled{}, tx_it{}, tx_dma{}, rx_dma{};
 const std::uint8_t* tx_data{};
 std::uint16_t size{};
 std::uint32_t ticks{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Mirrors the Cube start calls: clear the error code, enable the block and leave samples queued in the FIFO.
-void queued(SAI_HandleTypeDef* h, const std::uint8_t* data, const std::uint16_t count)
+void queued(SAI_HandleTypeDef* device_handle, const std::uint8_t* data, const std::uint16_t count)
 {
-  h->ErrorCode = HAL_SAI_ERROR_NONE;
+  device_handle->ErrorCode = HAL_SAI_ERROR_NONE;
   tx_data = data;
   size = count;
-  h->Instance->CR1 |= SAI_xCR1_SAIEN;
-  h->Instance->SR = (h->Instance->SR & ~SAI_xSR_FLVL) | SAI_FIFOSTATUS_LESS1QUARTERFULL;
+  device_handle->Instance->CR1 |= SAI_xCR1_SAIEN;
+  device_handle->Instance->SR = (device_handle->Instance->SR & ~SAI_xSR_FLVL) | SAI_FIFOSTATUS_LESS1QUARTERFULL;
 }
-void complete(SAI_HandleTypeDef* h)
+void complete(SAI_HandleTypeDef* device_handle)
 {
-  const bool transmit = h->State == HAL_SAI_STATE_BUSY_TX;
-  h->State = HAL_SAI_STATE_READY;
-  const auto callback = transmit ? h->TxCpltCallback : h->RxCpltCallback;
+  const bool transmit = device_handle->State == HAL_SAI_STATE_BUSY_TX;
+  device_handle->State = HAL_SAI_STATE_READY;
+  const auto callback = transmit ? device_handle->TxCpltCallback : device_handle->RxCpltCallback;
   if (callback != nullptr)
-    callback(h);
+  {
+    callback(device_handle);
+  }
 }
 } // namespace fake
 
@@ -156,101 +167,121 @@ void HAL_DMA_IRQHandler(DMA_HandleTypeDef* dma)
   dma->State = HAL_DMA_STATE_READY;
   fake::complete(static_cast<SAI_HandleTypeDef*>(dma->Parent));
 }
-HAL_StatusTypeDef HAL_SAI_InitProtocol(SAI_HandleTypeDef* h, std::uint32_t protocol, std::uint32_t data_size,
-                                       std::uint32_t slots)
+// Parameter order and scalar types follow the existing API
+// contract.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+HAL_StatusTypeDef HAL_SAI_InitProtocol(SAI_HandleTypeDef* device_handle, std::uint32_t protocol,
+                                       std::uint32_t data_size, std::uint32_t slots)
 {
   fake::protocol = protocol;
   fake::data_size = data_size;
   fake::slots = slots;
   // Device addresses cannot be dereferenced on the host, so each block base maps to a fake register block.
-  const auto address = reinterpret_cast<std::uintptr_t>(h->Instance);
-  h->Instance = address == SAI1_Block_A_BASE ? &fake::block_a : &fake::block_b;
-  h->State = HAL_SAI_STATE_READY;
-  h->ErrorCode = HAL_SAI_ERROR_NONE;
+  // The register interface encodes pointers as numeric
+  // addresses.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  const auto address = reinterpret_cast<std::uintptr_t>(device_handle->Instance);
+  device_handle->Instance = address == SAI1_Block_A_BASE ? &fake::block_a : &fake::block_b;
+  device_handle->State = HAL_SAI_STATE_READY;
+  device_handle->ErrorCode = HAL_SAI_ERROR_NONE;
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_SAI_DeInit(SAI_HandleTypeDef* h)
+HAL_StatusTypeDef HAL_SAI_DeInit(SAI_HandleTypeDef* device_handle)
 {
   ++fake::deinits;
-  h->State = HAL_SAI_STATE_RESET;
+  device_handle->State = HAL_SAI_STATE_RESET;
   return HAL_OK;
 }
-HAL_SAI_StateTypeDef HAL_SAI_GetState(const SAI_HandleTypeDef* h)
+HAL_SAI_StateTypeDef HAL_SAI_GetState(const SAI_HandleTypeDef* device_handle)
 {
-  return h->State;
+  return device_handle->State;
 }
-HAL_StatusTypeDef HAL_SAI_Abort(SAI_HandleTypeDef* h)
+HAL_StatusTypeDef HAL_SAI_Abort(SAI_HandleTypeDef* device_handle)
 {
   ++fake::aborts;
   if (fake::abort_result != HAL_OK)
+  {
     return fake::abort_result;
-  if (h->hdmatx != nullptr)
-    h->hdmatx->State = HAL_DMA_STATE_READY;
-  if (h->hdmarx != nullptr)
-    h->hdmarx->State = HAL_DMA_STATE_READY;
-  h->Instance->IMR = 0U;
-  h->Instance->CR1 &= ~SAI_xCR1_SAIEN;
-  h->Instance->SR = fake::sr_after_abort;
-  h->State = HAL_SAI_STATE_READY;
+  }
+  if (device_handle->hdmatx != nullptr)
+  {
+    device_handle->hdmatx->State = HAL_DMA_STATE_READY;
+  }
+  if (device_handle->hdmarx != nullptr)
+  {
+    device_handle->hdmarx->State = HAL_DMA_STATE_READY;
+  }
+  device_handle->Instance->IMR = 0U;
+  device_handle->Instance->CR1 &= ~SAI_xCR1_SAIEN;
+  device_handle->Instance->SR = fake::sr_after_abort;
+  device_handle->State = HAL_SAI_STATE_READY;
   return HAL_OK;
 }
-void HAL_SAI_IRQHandler(SAI_HandleTypeDef* h)
+void HAL_SAI_IRQHandler(SAI_HandleTypeDef* device_handle)
 {
-  if ((h->Instance->SR & SAI_FLAG_OVRUDR) != 0U)
+  if ((device_handle->Instance->SR & SAI_FLAG_OVRUDR) != 0U)
   {
-    h->ErrorCode |= HAL_SAI_ERROR_OVR;
-    if (h->ErrorCallback != nullptr)
-      h->ErrorCallback(h);
+    device_handle->ErrorCode |= HAL_SAI_ERROR_OVR;
+    if (device_handle->ErrorCallback != nullptr)
+    {
+      device_handle->ErrorCallback(device_handle);
+    }
     return;
   }
-  fake::complete(h);
+  fake::complete(device_handle);
 }
-HAL_StatusTypeDef HAL_SAI_Transmit(SAI_HandleTypeDef* h, const std::uint8_t* data, std::uint16_t size,
+// Parameter order and scalar types follow the existing API
+// contract.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+HAL_StatusTypeDef HAL_SAI_Transmit(SAI_HandleTypeDef* device_handle, const std::uint8_t* data, std::uint16_t size,
                                    std::uint32_t timeout)
 {
   ++fake::tx_polled;
   fake::timeout = timeout;
-  h->ErrorCode = HAL_SAI_ERROR_NONE;
+  device_handle->ErrorCode = HAL_SAI_ERROR_NONE;
   if (fake::polled_error != 0U)
   {
-    h->ErrorCode |= fake::polled_error;
-    h->Instance->CR1 &= ~SAI_xCR1_SAIEN;
+    device_handle->ErrorCode |= fake::polled_error;
+    device_handle->Instance->CR1 &= ~SAI_xCR1_SAIEN;
     return HAL_ERROR;
   }
-  fake::queued(h, data, size);
+  fake::queued(device_handle, data, size);
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_SAI_Receive(SAI_HandleTypeDef*, std::uint8_t*, std::uint16_t, std::uint32_t)
+HAL_StatusTypeDef HAL_SAI_Receive(SAI_HandleTypeDef* /*unused*/, std::uint8_t* /*unused*/, std::uint16_t /*unused*/,
+                                  std::uint32_t /*unused*/)
 {
   ++fake::rx_polled;
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_SAI_Transmit_IT(SAI_HandleTypeDef* h, const std::uint8_t* data, std::uint16_t size)
+HAL_StatusTypeDef HAL_SAI_Transmit_IT(SAI_HandleTypeDef* device_handle, const std::uint8_t* data, std::uint16_t size)
 {
   ++fake::tx_it;
-  h->State = HAL_SAI_STATE_BUSY_TX;
-  fake::queued(h, data, size);
+  device_handle->State = HAL_SAI_STATE_BUSY_TX;
+  fake::queued(device_handle, data, size);
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_SAI_Receive_IT(SAI_HandleTypeDef* h, std::uint8_t*, std::uint16_t)
+HAL_StatusTypeDef HAL_SAI_Receive_IT(SAI_HandleTypeDef* device_handle, std::uint8_t* /*unused*/,
+                                     std::uint16_t /*unused*/)
 {
-  h->State = HAL_SAI_STATE_BUSY_RX;
+  device_handle->State = HAL_SAI_STATE_BUSY_RX;
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_SAI_Transmit_DMA(SAI_HandleTypeDef* h, const std::uint8_t* data, std::uint16_t size)
+HAL_StatusTypeDef HAL_SAI_Transmit_DMA(SAI_HandleTypeDef* device_handle, const std::uint8_t* data, std::uint16_t size)
 {
   ++fake::tx_dma;
-  h->State = HAL_SAI_STATE_BUSY_TX;
-  h->hdmatx->State = HAL_DMA_STATE_BUSY;
-  fake::queued(h, data, size);
+  device_handle->State = HAL_SAI_STATE_BUSY_TX;
+  device_handle->hdmatx->State = HAL_DMA_STATE_BUSY;
+  fake::queued(device_handle, data, size);
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef* h, std::uint8_t*, std::uint16_t)
+HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef* device_handle, std::uint8_t* /*unused*/,
+                                      std::uint16_t /*unused*/)
 {
   ++fake::rx_dma;
-  h->ErrorCode = HAL_SAI_ERROR_NONE;
-  h->State = HAL_SAI_STATE_BUSY_RX;
-  h->hdmarx->State = HAL_DMA_STATE_BUSY;
+  device_handle->ErrorCode = HAL_SAI_ERROR_NONE;
+  device_handle->State = HAL_SAI_STATE_BUSY_RX;
+  device_handle->hdmarx->State = HAL_DMA_STATE_BUSY;
   return HAL_OK;
 }
 
@@ -270,6 +301,9 @@ namespace hal = microhal::backends::stm32::hal;
 template <typename Config> using i2s = microhal::i2s::interface<microhal::stm32_hal_tag, Config>;
 constexpr std::uint32_t sai_faults = SAI_FLAG_OVRUDR | SAI_FLAG_AFSDET | SAI_FLAG_LFSDET | SAI_FLAG_WCKCFG;
 
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 DMA_HandleTypeDef dma_tx{}, dma_rx{};
 struct block_a_binding
 {
@@ -279,25 +313,25 @@ struct linked_block_a_binding
 {
   static constexpr std::uintptr_t base_address = SAI1_Block_A_BASE;
   static inline int configured{};
-  static void configure_sai(SAI_HandleTypeDef& h) noexcept
+  static void configure_sai(SAI_HandleTypeDef& device_handle) noexcept
   {
     ++configured;
-    h.Init.FIFOThreshold = 3U;
+    device_handle.Init.FIFOThreshold = 3U;
   }
-  static bool configure_dma(SAI_HandleTypeDef& h) noexcept
+  static bool configure_dma(SAI_HandleTypeDef& device_handle) noexcept
   {
-    h.hdmatx = &dma_tx;
-    dma_tx.Parent = &h;
+    device_handle.hdmatx = &dma_tx;
+    dma_tx.Parent = &device_handle;
     return true;
   }
 };
 struct block_b_binding
 {
   static constexpr std::uintptr_t base_address = SAI1_Block_B_BASE;
-  static status configure_dma(SAI_HandleTypeDef& h) noexcept
+  static status configure_dma(SAI_HandleTypeDef& device_handle) noexcept
   {
-    h.hdmarx = &dma_rx;
-    dma_rx.Parent = &h;
+    device_handle.hdmarx = &dma_rx;
+    dma_rx.Parent = &device_handle;
     return status::ok;
   }
 };
@@ -330,8 +364,11 @@ static_assert(hal::serial_transfer_modes<microhal::peripheral_kind::i2s>().polle
               hal::serial_transfer_modes<microhal::peripheral_kind::i2s>().interrupt &&
               hal::serial_transfer_modes<microhal::peripheral_kind::i2s>().dma);
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 int tx_done{}, rx_done{};
 status tx_result{}, rx_result{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 void on_tx(const status result) noexcept
 {
   ++tx_done;
@@ -342,9 +379,11 @@ void on_rx(const status result) noexcept
   ++rx_done;
   rx_result = result;
 }
-void board_tx_callback(SAI_HandleTypeDef*) {}
+void board_tx_callback(SAI_HandleTypeDef* /*unused*/) {}
 } // namespace
 
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int main()
 {
   std::array<std::uint16_t, 4> samples{1U, 2U, 3U, 4U};
@@ -353,14 +392,18 @@ int main()
   // Automatic mode: Init mapping, board hooks, polled blocking calls and the retained detailed status.
   using automatic = i2s<automatic_tx>;
   assert(automatic::initialize() == status::ok);
-  auto& ha = hal::i2s_api::sai_handle<automatic_tx>();
-  assert(ha.Instance == &fake::block_a && ha.Init.AudioMode == SAI_MODEMASTER_TX);
-  assert(ha.Init.AudioFrequency == 44'100U && ha.Init.Mckdiv == 0U && ha.Init.MckOutput == SAI_MCK_OUTPUT_ENABLE);
-  assert(ha.Init.FIFOThreshold == 3U && linked_block_a_binding::configured == 1);
+  auto& automatic_handle = hal::i2s_api::sai_handle<automatic_tx>();
+  assert(automatic_handle.Instance == &fake::block_a && automatic_handle.Init.AudioMode == SAI_MODEMASTER_TX);
+  assert(automatic_handle.Init.AudioFrequency == 44'100U && automatic_handle.Init.Mckdiv == 0U &&
+         automatic_handle.Init.MckOutput == SAI_MCK_OUTPUT_ENABLE);
+  assert(automatic_handle.Init.FIFOThreshold == 3U && linked_block_a_binding::configured == 1);
   assert(fake::protocol == SAI_I2S_STANDARD && fake::data_size == SAI_PROTOCOL_DATASIZE_16BIT && fake::slots == 2U);
-  assert(ha.hdmatx == &dma_tx);
+  assert(automatic_handle.hdmatx == &dma_tx);
   assert(automatic::transmit_blocking(samples) == status::ok);
   assert(fake::tx_polled == 1 && fake::size == samples.size() && fake::timeout == hal::default_timeout_ms);
+  // The SDK and application use different element types for
+  // the same buffer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   assert(fake::tx_data == reinterpret_cast<const std::uint8_t*>(samples.data()));
   fake::polled_error = HAL_SAI_ERROR_TIMEOUT;
   assert(automatic::transmit_blocking(samples) == status::error);
@@ -370,18 +413,18 @@ int main()
   assert(automatic::transfer_status() == status::unsupported && fake::rx_polled == 0);
 
   // Automatic DMA: completion through the facade's DMA interrupt restores the board's callback.
-  ha.TxCpltCallback = board_tx_callback;
+  automatic_handle.TxCpltCallback = board_tx_callback;
   fake::block_a.SR = SAI_FIFOSTATUS_LESS1QUARTERFULL;
   assert(automatic::start_dma_tx<on_tx>(samples) == status::ok);
   assert(fake::tx_dma == 1 && fake::aborts == 0 && automatic::transfer_status() == status::busy);
   assert(automatic::start_dma_tx<on_tx>(samples) == status::error && fake::tx_dma == 1);
   assert(automatic::handle_dma_interrupt() == status::ok);
   assert(tx_done == 1 && tx_result == status::ok && automatic::transfer_status() == status::ok);
-  assert(ha.TxCpltCallback == board_tx_callback);
+  assert(automatic_handle.TxCpltCallback == board_tx_callback);
   dma_tx.Init.Mode = DMA_CIRCULAR;
   assert(automatic::start_dma_tx<on_tx>(samples) == status::error);
   assert(automatic::transfer_status() == status::unsupported && fake::tx_dma == 1 && tx_done == 1);
-  assert(ha.TxCpltCallback == board_tx_callback);
+  assert(automatic_handle.TxCpltCallback == board_tx_callback);
   dma_tx.Init.Mode = DMA_NORMAL;
 
   // A running TX block with queued samples continues without a restart; a drained one is restarted and the
@@ -432,9 +475,10 @@ int main()
   // FIFO, and an overrun stops and deinitializes the block until it is initialized again.
   using receiver = i2s<dma_rx_slave>;
   assert(receiver::initialize() == status::ok);
-  auto& hb = hal::i2s_api::sai_handle<dma_rx_slave>();
-  assert(hb.Instance == &fake::block_b && hb.Init.AudioMode == SAI_MODESLAVE_RX && hb.hdmarx == &dma_rx);
-  assert(hb.Init.AudioFrequency == SAI_AUDIO_FREQUENCY_MCKDIV && fake::protocol == SAI_PCM_LONG);
+  auto& slave_handle = hal::i2s_api::sai_handle<dma_rx_slave>();
+  assert(slave_handle.Instance == &fake::block_b && slave_handle.Init.AudioMode == SAI_MODESLAVE_RX &&
+         slave_handle.hdmarx == &dma_rx);
+  assert(slave_handle.Init.AudioFrequency == SAI_AUDIO_FREQUENCY_MCKDIV && fake::protocol == SAI_PCM_LONG);
   fake::block_b.CR1 = SAI_xCR1_SAIEN;
   fake::block_b.SR = SAI_FIFOSTATUS_EMPTY;
   const auto aborts_before = fake::aborts;

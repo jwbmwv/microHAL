@@ -31,11 +31,12 @@ struct binding
          return channel;
        }()}};
 #endif
-  static status capture_connect(std::uint8_t, std::uintptr_t, void (*)() noexcept) noexcept
+  static status capture_connect(std::uint8_t /*unused*/, std::uintptr_t /*unused*/,
+                                void (* /*unused*/)() noexcept) noexcept
   {
     return status::ok;
   }
-  static void capture_disconnect(std::uint8_t) noexcept {}
+  static void capture_disconnect(std::uint8_t /*unused*/) noexcept {}
 };
 struct config
 {

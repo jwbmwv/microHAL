@@ -51,7 +51,7 @@ struct controller final
    * @brief Initializes the configured real-time clock.
    * @return Backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return rtc_api_t<Backend>::template initialize<Config>(); });
   }
@@ -64,7 +64,7 @@ struct controller final
    *         or the backend set status.
    * @note Calendar-field validation is delegated to the backend.
    */
-  [[nodiscard]] static inline status set(const date_time value) noexcept
+  [[nodiscard]] static status set(const date_time value) noexcept
   {
     if (!is_valid(value))
     {
@@ -73,9 +73,13 @@ struct controller final
     if ((value.year != 0U) || (value.month != 0U) || (value.day != 0U))
     {
       if constexpr (backend_traits<Backend>::rtc_capability().calendar)
+      {
         return rtc_api_t<Backend>::template set_date_time<Config>(value);
+      }
       else
+      {
         return status::unsupported;
+      }
     }
     return detail::as_status(
         [value] { return rtc_api_t<Backend>::template set_time<Config>(value.hour, value.minute, value.second); });
@@ -85,7 +89,7 @@ struct controller final
    * @brief Reads the RTC date and time.
    * @return Date/time value on success, or the backend read error.
    */
-  [[nodiscard]] static inline result<date_time> read() noexcept
+  [[nodiscard]] static result<date_time> read() noexcept
   {
     return rtc_api_t<Backend>::template get_date_time<Config>();
   }
@@ -113,7 +117,9 @@ struct controller final
   {
     static_assert(valid_serial_completion_handler<Handler>());
     if (frequency_hz == 0U)
+    {
       return status::invalid_argument;
+    }
     return rtc_api_t<Backend>::template enable_periodic_irq<Config, Handler>(frequency_hz);
   }
 
@@ -142,7 +148,7 @@ struct controller final
    * @return Current hour, minute, and second; date fields are zero-initialized.
    * @note This convenience query does not expose backend read errors.
    */
-  [[nodiscard]] static inline date_time now() noexcept
+  [[nodiscard]] static date_time now() noexcept
   {
     std::uint8_t hours = 0U;
     std::uint8_t minutes = 0U;
@@ -160,7 +166,7 @@ struct controller final
    *       blocking facade operations from it. Validation of the alarm value is backend-defined.
    */
   template <auto Handler>
-  [[nodiscard]] static inline status enable_alarm(const date_time alarm_time) noexcept
+  [[nodiscard]] static status enable_alarm(const date_time alarm_time) noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::rtc>
   {
     return detail::as_status([alarm_time]

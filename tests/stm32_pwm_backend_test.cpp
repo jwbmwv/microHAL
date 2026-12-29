@@ -6,8 +6,8 @@
 // `binding::base_address`.
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
+#include <iostream>
 #include <sys/mman.h>
 #include <type_traits>
 
@@ -73,12 +73,20 @@ struct TIM_TypeDef
 };
 static_assert(std::is_standard_layout_v<TIM_TypeDef> && sizeof(TIM_TypeDef) == 18U * sizeof(std::uint32_t));
 
-#define TIM2_BASE 0x40000000UL
-#define TIM3_BASE 0x40000400UL
-#define TIM1_BASE 0x40010000UL
-#define TIM2 (reinterpret_cast<TIM_TypeDef*>(TIM2_BASE))
-#define TIM3 (reinterpret_cast<TIM_TypeDef*>(TIM3_BASE))
-#define TIM1 (reinterpret_cast<TIM_TypeDef*>(TIM1_BASE))
+inline constexpr auto TIM2_BASE = 0x40000000UL;
+inline constexpr auto TIM3_BASE = 0x40000400UL;
+inline constexpr auto TIM1_BASE = 0x40010000UL;
+// The fake maps its timers into the same fixed address window as the MCU.
+inline TIM_TypeDef* timer_at(std::uintptr_t address) noexcept
+{
+  // The register interface
+  // encodes pointers as numeric addresses.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+  return reinterpret_cast<TIM_TypeDef*>(address);
+}
+#define TIM2 timer_at(TIM2_BASE)
+#define TIM3 timer_at(TIM3_BASE)
+#define TIM1 timer_at(TIM1_BASE)
 
 #define TIM_CR1_CEN (1UL << 0U)
 #define TIM_BDTR_MOE (1UL << 15U)
@@ -96,20 +104,28 @@ static_assert(std::is_standard_layout_v<TIM_TypeDef> && sizeof(TIM_TypeDef) == 1
 #define TIM_SR_CC1OF (1UL << 9U)
 #define TIM_CCMR1_CC1S (3UL << 0U)
 #define TIM_CCMR1_OC1M_3 (1UL << 16U)
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Match the SDK macro interface used by the driver.
 #define READ_REG(REG) ((REG))
 
 // Only TIM2 has a 32-bit counter; only TIM1 is an advanced-control (break) timer.
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Match the SDK macro interface used by the driver.
 #define IS_TIM_INSTANCE(INSTANCE) ((INSTANCE) == TIM1 || (INSTANCE) == TIM2 || (INSTANCE) == TIM3)
 #define IS_TIM_32B_COUNTER_INSTANCE(INSTANCE) ((INSTANCE) == TIM2)
 #define IS_TIM_BREAK_INSTANCE(INSTANCE) ((INSTANCE) == TIM1)
 #define IS_TIM_CC1_INSTANCE(INSTANCE) IS_TIM_INSTANCE(INSTANCE)
 #define IS_TIM_CC2_INSTANCE(INSTANCE) IS_TIM_INSTANCE(INSTANCE)
+// NOLINTEND(cppcoreguidelines-macro-usage)
 // TIM3 is modelled as a two-channel timer so that the capture/compare channel-presence check is exercised.
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Match the SDK macro interface used by the driver.
 #define IS_TIM_CC3_INSTANCE(INSTANCE) ((INSTANCE) == TIM1 || (INSTANCE) == TIM2)
 #define IS_TIM_CC4_INSTANCE(INSTANCE) ((INSTANCE) == TIM1 || (INSTANCE) == TIM2)
+// NOLINTEND(cppcoreguidelines-macro-usage)
 
 namespace fake
 {
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline bool edge_on_enable{};
 
 // Hardware model: 16-bit timers drop the upper half of ARR and CCRx writes.
@@ -117,26 +133,40 @@ inline std::uint32_t width_mask(const TIM_TypeDef* tim)
 {
   return IS_TIM_32B_COUNTER_INSTANCE(tim) ? 0xFFFF'FFFFU : 0xFFFFU;
 }
-inline void write_ccr(TIM_TypeDef* tim, const unsigned channel_index, const std::uint32_t value)
+inline void write_ccr(const unsigned channel_index, TIM_TypeDef* tim, const std::uint32_t value)
 {
   const std::uint32_t masked = value & width_mask(tim);
   if (channel_index == 0U)
+  {
     tim->CCR1 = masked;
+  }
   else if (channel_index == 1U)
+  {
     tim->CCR2 = masked;
+  }
   else if (channel_index == 2U)
+  {
     tim->CCR3 = masked;
+  }
   else
+  {
     tim->CCR4 = masked;
+  }
 }
 inline std::uint32_t read_ccr(const TIM_TypeDef* tim, const unsigned channel_index)
 {
   if (channel_index == 0U)
+  {
     return tim->CCR1;
+  }
   if (channel_index == 1U)
+  {
     return tim->CCR2;
+  }
   if (channel_index == 2U)
+  {
     return tim->CCR3;
+  }
   return tim->CCR4;
 }
 inline constexpr std::uint32_t all_output_enables =
@@ -145,13 +175,19 @@ inline constexpr std::uint32_t all_output_enables =
 void on_ccr_read(const volatile void* ccr, const unsigned channel_index)
 {
   const auto address =
+      // The register interface encodes pointers as numeric
+      // addresses.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       reinterpret_cast<std::uintptr_t>(ccr) - offsetof(TIM_TypeDef, CCR1) - (channel_index * sizeof(std::uint32_t));
-  // NOLINTNEXTLINE(performance-no-int-to-ptr): recovers the fake register block that owns this CCRx.
+  // recovers the fake register block that owns this CCRx.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr,cppcoreguidelines-pro-type-reinterpret-cast)
   auto* const tim = reinterpret_cast<TIM_TypeDef*>(address);
   const std::uint32_t ccmr = (channel_index < 2U) ? tim->CCMR1 : tim->CCMR2;
   const std::uint32_t selection = (ccmr >> ((channel_index % 2U) * 8U)) & TIM_CCMR1_CC1S;
   if (selection != 0U)
+  {
     tim->SR.value = tim->SR.value & ~(TIM_SR_CC1IF << channel_index);
+  }
 }
 
 // Hardware model of a capture event: latches @p ticks and raises CCxIF, or CCxOF when CCxIF is still pending.
@@ -159,9 +195,11 @@ inline void capture(TIM_TypeDef* tim, const unsigned channel, const std::uint32_
 {
   const std::uint32_t flag = TIM_SR_CC1IF << (channel - 1U);
   if ((tim->SR & flag) != 0U)
+  {
     tim->SR.value = tim->SR.value | (TIM_SR_CC1OF << (channel - 1U));
+  }
   tim->SR.value = tim->SR.value | flag;
-  write_ccr(tim, channel - 1U, ticks);
+  write_ccr(channel - 1U, tim, ticks);
 }
 
 // Hardware model of the counter reaching @p ticks: a compare match raises CCxIF when CCRx equals the counter.
@@ -173,7 +211,9 @@ inline void advance_to(TIM_TypeDef* tim, const std::uint32_t ticks)
     const std::uint32_t ccmr = (index < 2U) ? tim->CCMR1 : tim->CCMR2;
     const bool output = ((ccmr >> ((index % 2U) * 8U)) & TIM_CCMR1_CC1S) == 0U;
     if (output && (read_ccr(tim, index) == ticks))
+    {
       tim->SR.value = tim->SR.value | (TIM_SR_CC1IF << index);
+    }
   }
 }
 } // namespace fake
@@ -190,7 +230,7 @@ ccer_register& ccer_register::operator=(const std::uint32_t written)
 }
 
 // ---- LL TIM (semantics of the real inline register accessors) ----
-enum ErrorStatus
+enum ErrorStatus : std::uint8_t
 {
   SUCCESS = 0,
   ERROR = 1
@@ -208,21 +248,27 @@ struct LL_TIM_OC_InitTypeDef
 #define LL_TIM_CHANNEL_CH2 TIM_CCER_CC2E
 #define LL_TIM_CHANNEL_CH3 TIM_CCER_CC3E
 #define LL_TIM_CHANNEL_CH4 TIM_CCER_CC4E
-#define LL_TIM_COUNTERMODE_UP 0x00U
-#define LL_TIM_COUNTERMODE_DOWN 0x10U
+inline constexpr auto LL_TIM_COUNTERMODE_UP = 0x00U;
+inline constexpr auto LL_TIM_COUNTERMODE_DOWN = 0x10U;
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define LL_TIM_COUNTERMODE_CENTER_UP_DOWN 0x60U
-#define LL_TIM_CLOCKDIVISION_DIV1 0x00U
-#define LL_TIM_OCMODE_PWM1 0x60U
+inline constexpr auto LL_TIM_CLOCKDIVISION_DIV1 = 0x00U;
+inline constexpr auto LL_TIM_OCMODE_PWM1 = 0x60U;
 #define LL_TIM_OCSTATE_ENABLE TIM_CCER_CC1E
-#define LL_TIM_OCPOLARITY_HIGH 0x00U
+inline constexpr auto LL_TIM_OCPOLARITY_HIGH = 0x00U;
 #define LL_TIM_OCPOLARITY_LOW TIM_CCER_CC1P
 
 inline unsigned ll_channel_index(const std::uint32_t channel)
 {
-  return channel == LL_TIM_CHANNEL_CH1   ? 0U
-         : channel == LL_TIM_CHANNEL_CH2 ? 1U
-         : channel == LL_TIM_CHANNEL_CH3 ? 2U
-                                         : 3U;
+  if (channel == LL_TIM_CHANNEL_CH1)
+  {
+    return 0U;
+  }
+  if (channel == LL_TIM_CHANNEL_CH2)
+  {
+    return 1U;
+  }
+  return channel == LL_TIM_CHANNEL_CH3 ? 2U : 3U;
 }
 inline ErrorStatus LL_TIM_Init(TIM_TypeDef* tim, const LL_TIM_InitTypeDef* init)
 {
@@ -235,7 +281,7 @@ inline ErrorStatus LL_TIM_OC_Init(TIM_TypeDef* tim, const std::uint32_t channel,
   const unsigned shift = 4U * ll_channel_index(channel);
   tim->CCER = tim->CCER & ~((TIM_CCER_CC1E | TIM_CCER_CC1P) << shift);
   tim->CCER = tim->CCER | ((init->OCState | init->OCPolarity) << shift);
-  fake::write_ccr(tim, ll_channel_index(channel), init->CompareValue);
+  fake::write_ccr(ll_channel_index(channel), tim, init->CompareValue);
   return SUCCESS;
 }
 inline std::uint32_t LL_TIM_GetAutoReload(const TIM_TypeDef* tim)
@@ -256,19 +302,19 @@ inline void LL_TIM_SetCounter(TIM_TypeDef* tim, const std::uint32_t value)
 }
 inline void LL_TIM_OC_SetCompareCH1(TIM_TypeDef* tim, const std::uint32_t value)
 {
-  fake::write_ccr(tim, 0U, value);
+  fake::write_ccr(0U, tim, value);
 }
 inline void LL_TIM_OC_SetCompareCH2(TIM_TypeDef* tim, const std::uint32_t value)
 {
-  fake::write_ccr(tim, 1U, value);
+  fake::write_ccr(1U, tim, value);
 }
 inline void LL_TIM_OC_SetCompareCH3(TIM_TypeDef* tim, const std::uint32_t value)
 {
-  fake::write_ccr(tim, 2U, value);
+  fake::write_ccr(2U, tim, value);
 }
 inline void LL_TIM_OC_SetCompareCH4(TIM_TypeDef* tim, const std::uint32_t value)
 {
-  fake::write_ccr(tim, 3U, value);
+  fake::write_ccr(3U, tim, value);
 }
 inline std::uint32_t LL_TIM_IC_GetCaptureCH1(const TIM_TypeDef* tim)
 {
@@ -312,7 +358,7 @@ inline void LL_TIM_DisableCounter(TIM_TypeDef* tim)
 }
 
 // ---- HAL TIM (semantics of HAL_TIM_PWM_Start/Stop and the register macros) ----
-enum HAL_StatusTypeDef
+enum HAL_StatusTypeDef : std::uint8_t
 {
   HAL_OK,
   HAL_ERROR,
@@ -332,18 +378,18 @@ struct TIM_OC_InitTypeDef
 {
   std::uint32_t OCMode, Pulse, OCPolarity, OCNPolarity, OCFastMode, OCIdleState, OCNIdleState;
 };
-#define TIM_CHANNEL_1 0x0U
-#define TIM_CHANNEL_2 0x4U
-#define TIM_CHANNEL_3 0x8U
-#define TIM_CHANNEL_4 0xCU
-#define TIM_COUNTERMODE_UP 0x00U
-#define TIM_COUNTERMODE_DOWN 0x10U
-#define TIM_CLOCKDIVISION_DIV1 0x00U
-#define TIM_AUTORELOAD_PRELOAD_DISABLE 0x00U
-#define TIM_OCMODE_PWM1 0x60U
-#define TIM_OCPOLARITY_HIGH 0x00U
+inline constexpr auto TIM_CHANNEL_1 = 0x0U;
+inline constexpr auto TIM_CHANNEL_2 = 0x4U;
+inline constexpr auto TIM_CHANNEL_3 = 0x8U;
+inline constexpr auto TIM_CHANNEL_4 = 0xCU;
+inline constexpr auto TIM_COUNTERMODE_UP = 0x00U;
+inline constexpr auto TIM_COUNTERMODE_DOWN = 0x10U;
+inline constexpr auto TIM_CLOCKDIVISION_DIV1 = 0x00U;
+inline constexpr auto TIM_AUTORELOAD_PRELOAD_DISABLE = 0x00U;
+inline constexpr auto TIM_OCMODE_PWM1 = 0x60U;
+inline constexpr auto TIM_OCPOLARITY_HIGH = 0x00U;
 #define TIM_OCPOLARITY_LOW TIM_CCER_CC1P
-#define TIM_OCFAST_DISABLE 0x00U
+inline constexpr auto TIM_OCFAST_DISABLE = 0x00U;
 
 inline HAL_StatusTypeDef HAL_TIM_Base_Init(TIM_HandleTypeDef* htim)
 {
@@ -374,14 +420,16 @@ inline HAL_StatusTypeDef HAL_TIM_PWM_ConfigChannel(TIM_HandleTypeDef* htim, cons
 {
   const unsigned shift = channel;
   htim->Instance->CCER = (htim->Instance->CCER & ~(TIM_CCER_CC1P << shift)) | (config->OCPolarity << shift);
-  fake::write_ccr(htim->Instance, channel / 4U, config->Pulse);
+  fake::write_ccr(channel / 4U, htim->Instance, config->Pulse);
   return HAL_OK;
 }
 inline HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef* htim, const std::uint32_t channel)
 {
   htim->Instance->CCER = htim->Instance->CCER | (TIM_CCER_CC1E << channel);
   if (IS_TIM_BREAK_INSTANCE(htim->Instance))
+  {
     htim->Instance->BDTR = htim->Instance->BDTR | TIM_BDTR_MOE;
+  }
   htim->Instance->CR1 = htim->Instance->CR1 | TIM_CR1_CEN;
   return HAL_OK;
 }
@@ -391,17 +439,28 @@ inline HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef* htim, const std::ui
   if ((htim->Instance->CCER & fake::all_output_enables) == 0U)
   {
     if (IS_TIM_BREAK_INSTANCE(htim->Instance))
+    {
       htim->Instance->BDTR = htim->Instance->BDTR & ~TIM_BDTR_MOE;
+    }
     htim->Instance->CR1 = htim->Instance->CR1 & ~TIM_CR1_CEN;
   }
   return HAL_OK;
 }
-#define __HAL_TIM_SET_COMPARE(HANDLE, CHANNEL, COMPARE) fake::write_ccr((HANDLE)->Instance, (CHANNEL) / 4U, (COMPARE))
+// Match the SDK
+// macro interface used by the driver.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
+#define __HAL_TIM_SET_COMPARE(HANDLE, CHANNEL, COMPARE) fake::write_ccr((CHANNEL) / 4U, (HANDLE)->Instance, (COMPARE))
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage) Generate the
+// SDK-specific names through token pasting.
 #define __HAL_TIM_SET_AUTORELOAD(HANDLE, AUTORELOAD)                                                                   \
   ((HANDLE)->Instance->ARR = (AUTORELOAD) & fake::width_mask((HANDLE)->Instance))
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage) Match the SDK
+// macro interface used by the driver.
 #define __HAL_TIM_GET_AUTORELOAD(HANDLE) ((HANDLE)->Instance->ARR)
 #define __HAL_TIM_GET_COUNTER(HANDLE) ((HANDLE)->Instance->CNT)
 #define __HAL_TIM_SET_COUNTER(HANDLE, COUNTER) ((HANDLE)->Instance->CNT = (COUNTER))
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
 
 #include "microhal/backends/stm32/hal/traits.hpp"
 #include "microhal/backends/stm32/ll/traits.hpp"
@@ -447,13 +506,16 @@ using hal = microhal::stm32_hal_tag;
 constexpr std::uintptr_t register_window_base{TIM2_BASE};
 constexpr std::size_t register_window_size{0x2'0000U};
 
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int failures{};
 
 void expect(const bool condition, const char* what)
 {
   if (!condition)
   {
-    std::printf("FAIL: %s\n", what);
+    std::cout << "FAIL: " << what << '\n';
     ++failures;
   }
 }
@@ -464,7 +526,8 @@ bool map_registers()
 #if defined(MAP_FIXED_NOREPLACE)
   flags |= MAP_FIXED_NOREPLACE;
 #endif
-  // NOLINTNEXTLINE(performance-no-int-to-ptr): the fake must live at the fixed STM32 TIM addresses.
+  // the fake must live at the fixed STM32 TIM addresses.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr,cppcoreguidelines-pro-type-reinterpret-cast)
   void* const wanted = reinterpret_cast<void*>(register_window_base);
   void* const mapped = mmap(wanted, register_window_size, PROT_READ | PROT_WRITE, flags, -1, 0);
   return mapped == wanted;
@@ -472,14 +535,14 @@ bool map_registers()
 
 void reset_registers()
 {
-  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  // NOLINTNEXTLINE(performance-no-int-to-ptr,cppcoreguidelines-pro-type-reinterpret-cast)
   std::memset(reinterpret_cast<void*>(register_window_base), 0, register_window_size);
 }
 
 template <typename Backend> void initialize_programs_timer(const char* backend)
 {
   reset_registers();
-  std::printf("[%s] initialize\n", backend);
+  std::cout << '[' << backend << "] initialize\n";
   expect(pwm<Backend, tim2_ch1>::initialize() == status::ok, "TIM2 initialize succeeds");
   expect(TIM2->ARR == 83'999'999U, "ARR = period - 1 on a 32-bit timer");
   expect(TIM2->PSC == 0U, "prescaler programmed");
@@ -490,7 +553,7 @@ template <typename Backend> void initialize_programs_timer(const char* backend)
 template <typename Backend> void wide_period_duty_does_not_overflow(const char* backend)
 {
   reset_registers();
-  std::printf("[%s] 32-bit duty\n", backend);
+  std::cout << '[' << backend << "] 32-bit duty\n";
   expect(pwm<Backend, tim2_ch1>::initialize() == status::ok, "TIM2 initialize succeeds");
   expect(pwm<Backend, tim2_ch1>::set_duty_cycle(500U) == status::ok, "50% duty accepted");
   expect(TIM2->CCR1 == 42'000'000U, "50% of 84'000'000 ticks (32-bit multiply would give 3'345'294)");
@@ -505,7 +568,7 @@ template <typename Backend> void wide_period_duty_does_not_overflow(const char* 
 template <typename Backend> void sixteen_bit_full_duty_saturates(const char* backend)
 {
   reset_registers();
-  std::printf("[%s] 16-bit full duty\n", backend);
+  std::cout << '[' << backend << "] 16-bit full duty\n";
   expect(pwm<Backend, tim3_ch1>::initialize() == status::ok, "TIM3 initialize succeeds");
   expect(TIM3->ARR == 65'535U, "65'536-tick period fills the 16-bit ARR");
   expect(pwm<Backend, tim3_ch1>::set_duty_cycle(1'000U) == status::ok, "100% duty accepted");
@@ -517,7 +580,7 @@ template <typename Backend> void sixteen_bit_full_duty_saturates(const char* bac
 template <typename Backend> void advanced_timer_outputs_and_shared_counter(const char* backend)
 {
   reset_registers();
-  std::printf("[%s] start/stop\n", backend);
+  std::cout << '[' << backend << "] start/stop\n";
   expect(pwm<Backend, tim1_ch1>::initialize() == status::ok && pwm<Backend, tim1_ch2>::initialize() == status::ok,
          "TIM1 channels initialize");
   expect(pwm<Backend, tim1_ch1>::start() == status::ok && pwm<Backend, tim1_ch2>::start() == status::ok,
@@ -594,9 +657,12 @@ struct compare_at_300_ch4 final
 
 template <typename Backend, typename Config> using timer = microhal::timers::timer<Backend, Config>;
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 int events{};
 status last_event{status::error};
 std::uint32_t rearm_ticks{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 void count_event() noexcept
 {
@@ -607,14 +673,16 @@ template <typename Backend> void rearming_handler(const status event) noexcept
   ++events;
   last_event = event;
   if (rearm_ticks != 0U)
+  {
     (void)timer<Backend, cc_tim2>::template set_compare<compare_ch2>(rearm_ticks);
+  }
 }
 
 template <typename Backend> void one_shot_compare(const char* backend)
 {
   using tim = timer<Backend, cc_tim2>;
   reset_registers();
-  std::printf("[%s] one-shot compare\n", backend);
+  std::cout << '[' << backend << "] one-shot compare\n";
   events = 0;
   rearm_ticks = 0U;
   expect(tim::initialize() == status::ok && TIM2->ARR == 999U, "TIM2 1000-tick period");
@@ -731,7 +799,7 @@ template <typename Backend> void input_capture(const char* backend)
   using falling = edge_capture<microhal::timer_capture_edge::falling>;
   using both = edge_capture<microhal::timer_capture_edge::both>;
   reset_registers();
-  std::printf("[%s] input capture\n", backend);
+  std::cout << '[' << backend << "] input capture\n";
   events = 0;
   expect(tim::initialize() == status::ok, "TIM2 initialized");
   TIM2->CCER = TIM_CCER_CC1P | TIM_CCER_CC1NP;
@@ -764,7 +832,7 @@ template <typename Backend> void input_capture(const char* backend)
 
   expect(tim::template disable_capture_compare<capture_ch1>() == status::ok, "capture disabled");
   expect((TIM2->CCER & TIM_CCER_CC1E) == 0U && (TIM2->DIER & TIM_DIER_CC1IE) == 0U, "CC1E and CC1IE cleared");
-  fake::write_ccr(TIM2, 0U, 77U);
+  fake::write_ccr(0U, TIM2, 77U);
   expect(tim::template capture_value<capture_ch1>().value_or(0U) == 77U, "raw CCR1 read after disable");
   fake::capture(TIM2, 1U, 88U);
   expect(tim::handle_interrupt() == status::ok && events == 2, "no event after disable");
@@ -773,7 +841,7 @@ template <typename Backend> void input_capture(const char* backend)
 template <typename Backend> void capture_compare_rejections(const char* backend)
 {
   reset_registers();
-  std::printf("[%s] capture/compare rejections\n", backend);
+  std::cout << '[' << backend << "] capture/compare rejections\n";
   events = 0;
   expect(timer<Backend, cc_tim2>::initialize() == status::ok, "TIM2 initialized");
   expect(timer<Backend, cc_tim2>::template enable_capture_compare<capture_and_compare_ch2, &count_event>() ==
@@ -845,6 +913,8 @@ int main()
   run<ll>("LL");
   run<hal>("HAL");
   if (failures == 0)
+  {
     std::puts("stm32_pwm_backend: all PWM and timer capture/compare checks passed");
+  }
   return failures == 0 ? 0 : 1;
 }

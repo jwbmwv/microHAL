@@ -2,6 +2,24 @@
 /** @file
  * @brief Nordic nrfx SPI slave API implementation fragment.
  */
+#if MICROHAL_NORDIC_HAS_SPIS
+template <typename Config> static constexpr std::uint32_t slave_mosi() noexcept
+{
+  if constexpr (requires { Config::binding::mosi_pin; })
+  {
+    return Config::binding::mosi_pin;
+  }
+  return NRF_SPIS_PIN_NOT_CONNECTED;
+}
+template <typename Config> static constexpr std::uint32_t slave_miso() noexcept
+{
+  if constexpr (requires { Config::binding::miso_pin; })
+  {
+    return Config::binding::miso_pin;
+  }
+  return NRF_SPIS_PIN_NOT_CONNECTED;
+}
+#endif
 /// @brief Initializes the slave for the SPIS.
 template <typename Config> static status initialize_slave() noexcept
 {
@@ -12,27 +30,25 @@ template <typename Config> static status initialize_slave() noexcept
                 })
   {
     if (Config::instance_index >= std::size(detail::spis_instances))
+    {
       return status::invalid_argument;
+    }
     if (Config::duplex_mode == spi_duplex_mode::half)
+    {
       return status::unsupported;
-    constexpr auto mosi = []() -> std::uint32_t
-    {
-      if constexpr (requires { Config::binding::mosi_pin; })
-        return Config::binding::mosi_pin;
-      return NRF_SPIS_PIN_NOT_CONNECTED;
-    }();
-    constexpr auto miso = []() -> std::uint32_t
-    {
-      if constexpr (requires { Config::binding::miso_pin; })
-        return Config::binding::miso_pin;
-      return NRF_SPIS_PIN_NOT_CONNECTED;
-    }();
+    }
+    constexpr auto mosi = slave_mosi<Config>();
+    constexpr auto miso = slave_miso<Config>();
     if ((Config::duplex_mode != spi_duplex_mode::simplex_tx && mosi == NRF_SPIS_PIN_NOT_CONNECTED) ||
         (Config::duplex_mode != spi_duplex_mode::simplex_rx && miso == NRF_SPIS_PIN_NOT_CONNECTED))
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::spis_instances[Config::instance_index];
     if (nrfx_spis_init_check(&instance))
+    {
       return status::busy;
+    }
     nrfx_spis_config_t config{};
     config.sck_pin = Config::binding::sck_pin;
     config.mosi_pin = Config::duplex_mode == spi_duplex_mode::simplex_tx ? NRF_SPIS_PIN_NOT_CONNECTED : mosi;
@@ -65,26 +81,36 @@ template <typename Config> static status initialize_slave() noexcept
 
 /// @brief Submits a transfer using the configured slave peripheral.
 template <typename Config, auto Handler>
-static status slave_transfer(std::span<const std::uint8_t> tx, std::span<std::uint8_t> rx) noexcept
+static status slave_transfer(std::span<const std::uint8_t> transmit_buffer,
+                             std::span<std::uint8_t> receive_buffer) noexcept
 {
 #if MICROHAL_NORDIC_HAS_SPIS
-  if (Config::instance_index >= std::size(detail::spis_instances) || (tx.empty() && rx.empty()) ||
-      !detail::serial_count_valid(tx.size()) || !detail::serial_count_valid(rx.size()))
+  if (Config::instance_index >= std::size(detail::spis_instances) ||
+      (transmit_buffer.empty() && receive_buffer.empty()) || !detail::serial_count_valid(transmit_buffer.size()) ||
+      !detail::serial_count_valid(receive_buffer.size()))
+  {
     return status::invalid_argument;
-  if ((Config::duplex_mode == spi_duplex_mode::simplex_tx && !rx.empty()) ||
-      (Config::duplex_mode == spi_duplex_mode::simplex_rx && !tx.empty()))
+  }
+  if ((Config::duplex_mode == spi_duplex_mode::simplex_tx && !receive_buffer.empty()) ||
+      (Config::duplex_mode == spi_duplex_mode::simplex_rx && !transmit_buffer.empty()))
+  {
     return status::unsupported;
+  }
   auto& instance = detail::spis_instances[Config::instance_index];
   if (!nrfx_spis_init_check(&instance))
+  {
     return status::unsupported;
+  }
   auto& state = detail::spis_states[Config::instance_index];
   if (!state.transfer.begin(detail::notify<Handler>))
+  {
     return status::busy;
-  state.tx_size = tx.size();
-  state.rx_size = rx.size();
+  }
+  state.tx_size = transmit_buffer.size();
+  state.rx_size = receive_buffer.size();
   instance.p_reg->STATUS = NRF_SPIS_STATUS_OVERREAD | NRF_SPIS_STATUS_OVERFLOW;
-  const auto result =
-      detail::driver_result(nrfx_spis_buffers_set(&instance, tx.data(), tx.size(), rx.data(), rx.size()));
+  const auto result = detail::driver_result(nrfx_spis_buffers_set(
+      &instance, transmit_buffer.data(), transmit_buffer.size(), receive_buffer.data(), receive_buffer.size()));
   if (result != status::ok)
   {
     state.transfer.completion = nullptr;
@@ -92,8 +118,8 @@ static status slave_transfer(std::span<const std::uint8_t> tx, std::span<std::ui
   }
   return result;
 #else
-  (void)tx;
-  (void)rx;
+  (void)transmit_buffer;
+  (void)receive_buffer;
   return status::unsupported;
 #endif
 }
@@ -101,15 +127,20 @@ static status slave_transfer(std::span<const std::uint8_t> tx, std::span<std::ui
 /// @brief Attempts to cancel the active peripheral operation.
 template <typename Config> static status abort() noexcept
 {
+  // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
   if constexpr (serial_slave_enabled<Config>())
   {
 #if MICROHAL_NORDIC_HAS_SPIS
     if (Config::instance_index >= std::size(detail::spis_instances))
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::spis_instances[Config::instance_index];
     auto& state = detail::spis_states[Config::instance_index].transfer;
     if (!nrfx_spis_init_check(&instance))
+    {
       return state.complete.load(std::memory_order_acquire) && !state.active.load() ? status::ok : status::unsupported;
+    }
     if (state.active.load())
     {
       // SPIS has no abort primitive; uninit stops DMA and releases the semaphore.
@@ -144,18 +175,21 @@ template <typename Config> static status abort() noexcept
 /// @brief Queries the current or most recently completed transfer status.
 template <typename Config> static status transfer_status() noexcept
 {
+  // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
   if constexpr (serial_slave_enabled<Config>())
   {
 #if MICROHAL_NORDIC_HAS_SPIS
     if (Config::instance_index >= std::size(detail::spis_instances))
+    {
       return status::invalid_argument;
+    }
     auto& state = detail::spis_states[Config::instance_index].transfer;
     if (!state.complete.load(std::memory_order_acquire) &&
         !nrfx_spis_init_check(&detail::spis_instances[Config::instance_index]))
+    {
       return status::unsupported;
-    return state.active.load(std::memory_order_acquire)
-               ? status::busy
-               : (state.complete.load(std::memory_order_acquire) ? state.result : status::ok);
+    }
+    return state.current_status();
 #endif
   }
   else
@@ -167,9 +201,7 @@ template <typename Config> static status transfer_status() noexcept
     if (!state.complete.load(std::memory_order_acquire) &&
         !nrfx_spim_init_check(&detail::spim_instances[Config::instance_index]))
       return status::unsupported;
-    return state.active.load(std::memory_order_acquire)
-               ? status::busy
-               : (state.complete.load(std::memory_order_acquire) ? state.result : status::ok);
+    return state.current_status();
 #endif
   }
   return status::unsupported;
@@ -178,14 +210,19 @@ template <typename Config> static status transfer_status() noexcept
 /// @brief Dispatches the pending backend event.
 template <typename Config> static status dispatch() noexcept
 {
+  // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
   if constexpr (serial_slave_enabled<Config>())
   {
 #if MICROHAL_NORDIC_HAS_SPIS
     if (Config::instance_index >= std::size(detail::spis_instances))
+    {
       return status::invalid_argument;
+    }
     auto& instance = detail::spis_instances[Config::instance_index];
     if (!nrfx_spis_init_check(&instance))
+    {
       return status::unsupported;
+    }
     nrfx_spis_irq_handler(&instance);
     return status::ok;
 #endif

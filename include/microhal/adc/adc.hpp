@@ -59,7 +59,7 @@ struct converter final
    * @brief Initializes the ADC for the compile-time @p Config.
    * @return @ref status::ok on success; otherwise the backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return adc_api_t<Backend>::template initialize<Config>(); });
   }
@@ -70,14 +70,18 @@ struct converter final
    * @return The sample on success, or the backend error. This call has no facade timeout parameter and must not be
    *         made from interrupt context.
    */
-  [[nodiscard]] static inline result<std::uint16_t> read_blocking(const std::uint8_t channel) noexcept
+  [[nodiscard]] static result<std::uint16_t> read_blocking(const std::uint8_t channel) noexcept
   {
     // Extra forwarding layers can force Arm GCC to unpack and repack an already normalized result.
     using raw = detail::raw_adc_api_t<Backend>;
     if constexpr (std::is_same_v<decltype(raw::template read_blocking<Config>(channel)), result<std::uint16_t>>)
+    {
       return raw::template read_blocking<Config>(channel);
+    }
     else
+    {
       return adc_api_t<Backend>::template read_blocking<Config>(channel);
+    }
   }
 
   /**
@@ -89,9 +93,13 @@ struct converter final
   [[nodiscard]] static result<std::int16_t> read_differential_blocking(std::uint8_t channel) noexcept
   {
     if constexpr (Config::differential_mode)
+    {
       return adc_api_t<Backend>::template read_differential_blocking<Config>(channel);
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**
@@ -101,20 +109,29 @@ struct converter final
    * @return Converted signed voltage, or an error from argument validation or the differential conversion. Returns
    *         @ref status::unsupported when the configured ADC is not differential.
    */
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   [[nodiscard]] static result<std::int32_t> read_differential_millivolts(std::uint8_t channel,
                                                                          std::uint32_t reference_mv) noexcept
   {
     if (reference_mv == 0U || reference_mv > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()))
+    {
       return status::invalid_argument;
+    }
     constexpr auto bits = static_cast<std::uint32_t>(Config::resolution);
     static_assert(bits > 0U && bits <= 16U, "microHAL: unsupported ADC resolution.");
     constexpr std::int64_t scale = std::int64_t{1} << (bits - 1U);
     const auto sample = read_differential_blocking(channel);
     if (!sample)
+    {
       return sample.error();
+    }
     const auto code = static_cast<std::int64_t>(sample.value());
     if (code < -scale || code >= scale)
+    {
       return status::error;
+    }
     const auto numerator = code * reference_mv;
     const auto rounded = numerator + (numerator < 0 ? -(scale / 2) : scale / 2);
     return static_cast<std::int32_t>(rounded / scale);
@@ -128,8 +145,8 @@ struct converter final
    *         spans; otherwise the first conversion error. Earlier samples may already have been written on failure.
    *         Conversions block, have no facade timeout parameter, and must not be called from interrupt context.
    */
-  [[nodiscard]] static inline status read_sequence_blocking(const std::span<const std::uint8_t> channels,
-                                                            const std::span<std::uint16_t> samples) noexcept
+  [[nodiscard]] static status read_sequence_blocking(const std::span<const std::uint8_t> channels,
+                                                     const std::span<std::uint16_t> samples) noexcept
   {
     if (channels.empty() || (channels.size() != samples.size()))
     {
@@ -156,17 +173,22 @@ struct converter final
    *         differential configurations. The conversion blocks, has no facade timeout parameter, and must not be
    *         called from interrupt context.
    */
-  [[nodiscard]] static inline result<std::uint32_t> read_millivolts(const std::uint8_t channel,
-                                                                    const std::uint32_t reference_mv) noexcept
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  [[nodiscard]] static result<std::uint32_t> read_millivolts(const std::uint8_t channel,
+                                                             const std::uint32_t reference_mv) noexcept
   {
     if (reference_mv == 0U)
     {
       return status::invalid_argument;
     }
     if constexpr (Config::differential_mode)
+    {
       return status::unsupported;
+    }
 
-    constexpr std::uint32_t bits = static_cast<std::uint32_t>(Config::resolution);
+    constexpr auto bits = static_cast<std::uint32_t>(Config::resolution);
     static_assert((bits > 0U) && (bits <= 16U), "microHAL: unsupported ADC resolution.");
     constexpr std::uint32_t max_code = (1U << bits) - 1U;
     const auto sample = read_blocking(channel);
@@ -190,7 +212,7 @@ struct converter final
    * @note This operation is backend-dependent and requires any configured trigger/IRQ resources to be routed by the
    *       application. It does not provide a facade output buffer or callback.
    */
-  [[nodiscard]] static inline status start_continuous(const std::span<const std::uint8_t> channels) noexcept
+  [[nodiscard]] static status start_continuous(const std::span<const std::uint8_t> channels) noexcept
   {
     return detail::as_status([channels] { return adc_api_t<Backend>::template start_continuous<Config>(channels); });
   }
@@ -205,7 +227,7 @@ struct converter final
    *       keep it noexcept, bounded, and non-blocking. The facade supplies no timeout.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_async(const std::uint8_t channel) noexcept
+  [[nodiscard]] static status start_async(const std::uint8_t channel) noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::adc>
   {
     return detail::as_status([channel]
@@ -223,8 +245,8 @@ struct converter final
    *       must be noexcept, bounded, and non-blocking.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_dma_scan(const std::span<const std::uint8_t> channels,
-                                                    const std::span<std::uint16_t> results) noexcept
+  [[nodiscard]] static status start_dma_scan(const std::span<const std::uint8_t> channels,
+                                             const std::span<std::uint16_t> results) noexcept
     requires DmaCapableConcept<Backend, peripheral_kind::adc>
   {
     return detail::as_status(

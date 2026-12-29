@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -71,6 +73,7 @@
     defined(STM32WB)
 #define MICROHAL_STM32_HAL_FAMILY_SELECTED 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_FAMILY_SELECTED 0
 #endif
 
@@ -78,6 +81,7 @@
     defined(STM32N6)
 #define MICROHAL_STM32_HAL_ETH_V2_RUNTIME 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_ETH_V2_RUNTIME 0
 #endif
 
@@ -86,12 +90,14 @@
     defined(STM32N6) || defined(STM32U3) || defined(STM32U5)
 #define MICROHAL_STM32_HAL_SD_RUNTIME 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_SD_RUNTIME 0
 #endif
 
 #if defined(STM32F2) || defined(STM32F4) || defined(STM32F7) || defined(STM32H7)
 #define MICROHAL_STM32_HAL_STREAM_DMA_RUNTIME 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_STREAM_DMA_RUNTIME 0
 #endif
 
@@ -136,24 +142,34 @@ template <typename Config> [[nodiscard]] consteval std::uint32_t timeout_for() n
 /// @{
 template <typename T> [[nodiscard]] inline T* hal_tx_buffer(const T* data) noexcept
 {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) The SDK uses a mutable pointer for read-only transmit data.
   return const_cast<T*>(data);
 }
 
 /// @brief Adapts a transmit buffer to the word pointer expected by the HAL.
 [[nodiscard]] inline std::uint32_t* hal_tx_buffer_as_words(const std::uint8_t* data) noexcept
 {
+  // The SDK and
+  // application use different element types for the same buffer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast)
   return const_cast<std::uint32_t*>(reinterpret_cast<const std::uint32_t*>(data));
 }
 
 /// @brief Adapts a transmit buffer to the word pointer expected by the HAL.
 [[nodiscard]] inline std::uint32_t* hal_tx_buffer_as_words(const std::uint16_t* data) noexcept
 {
+  // The SDK and
+  // application use different element types for the same buffer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast)
   return const_cast<std::uint32_t*>(reinterpret_cast<const std::uint32_t*>(data));
 }
 
 /// @brief Adapts a 16-bit sample buffer to the byte pointer expected by the HAL SAI transmit APIs.
 [[nodiscard]] inline std::uint8_t* hal_tx_buffer_as_bytes(const std::uint16_t* data) noexcept
 {
+  // The SDK and
+  // application use different element types for the same buffer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast)
   return const_cast<std::uint8_t*>(reinterpret_cast<const std::uint8_t*>(data));
 }
 /// @}
@@ -189,6 +205,7 @@ inline constexpr bool family_has_legacy_can =
     (defined(I2C1) || defined(I2C2) || defined(I2C3) || defined(I2C4) || defined(I2C5) || defined(I2C6))
 #define MICROHAL_STM32_HAL_HAS_I2C 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_HAS_I2C 0
 #endif
 
@@ -196,6 +213,7 @@ inline constexpr bool family_has_legacy_can =
     (defined(SPI1) || defined(SPI2) || defined(SPI3) || defined(SPI4) || defined(SPI5) || defined(SPI6))
 #define MICROHAL_STM32_HAL_HAS_SPI 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_HAS_SPI 0
 #endif
 
@@ -206,6 +224,7 @@ inline constexpr bool family_has_legacy_can =
      defined(LPUART3))
 #define MICROHAL_STM32_HAL_HAS_UART 1
 #else
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_HAS_UART 0
 #endif
 
@@ -213,26 +232,31 @@ inline constexpr bool family_has_legacy_can =
 #define MICROHAL_STM32_HAL_HAS_SAI 1
 #else
 #define MICROHAL_STM32_HAL_HAS_SAI 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 #if defined(TIM1) || defined(TIM2) || defined(TIM3) || defined(TIM4) || defined(TIM5) || defined(TIM6) ||              \
     defined(TIM7) || defined(TIM8) || defined(TIM9) || defined(TIM10) || defined(TIM11) || defined(TIM12) ||           \
     defined(TIM13) || defined(TIM14) || defined(TIM15) || defined(TIM16) || defined(TIM17) || defined(TIM18) ||        \
     defined(TIM19) || defined(TIM20) || defined(TIM23) || defined(TIM24)
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_HAS_TIM 1
 #else
 #define MICROHAL_STM32_HAL_HAS_TIM 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 #if defined(ADC1) || defined(ADC2) || defined(ADC3) || defined(ADC4) || defined(ADC5)
 #define MICROHAL_STM32_HAL_HAS_ADC 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_HAS_ADC 0
 #endif
 
 #if defined(DAC) || defined(DAC1) || defined(DAC2) || defined(DAC3) || defined(DAC4)
 #define MICROHAL_STM32_HAL_HAS_DAC 1
 #else
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_HAL_HAS_DAC 0
 #endif
 
@@ -240,6 +264,7 @@ inline constexpr bool family_has_legacy_can =
 #define MICROHAL_STM32_HAL_HAS_LEGACY_CAN 1
 #else
 #define MICROHAL_STM32_HAL_HAS_LEGACY_CAN 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 inline constexpr std::uint32_t family_gpio_port_count =
@@ -423,9 +448,14 @@ constexpr std::uint32_t flash_sector_from_address(const std::uint32_t address) n
 #endif
 }
 
-/// @brief Determines the flash sectors covered by an address range.
-constexpr std::uint32_t flash_sector_span(const std::uint32_t address, const std::uint32_t bytes) noexcept
+struct flash_range
 {
+  std::uint32_t address, bytes;
+};
+/// @brief Determines the flash sectors covered by an address range.
+constexpr std::uint32_t flash_sector_span(flash_range range) noexcept
+{
+  const auto [address, bytes] = range;
 #if defined(FLASH_SECTOR_0)
   if (bytes == 0U)
   {
@@ -802,6 +832,9 @@ template <typename Config> consteval std::uintptr_t peripheral_base_address() no
 /// @brief Returns the peripheral instance selected by the configuration.
 template <typename PeripheralType, typename Config> constexpr auto peripheral_instance() noexcept -> PeripheralType*
 {
+  // The register interface
+  // encodes pointers as numeric addresses.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
   return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
 }
 
@@ -861,17 +894,18 @@ template <typename Config> consteval bool sai_block_config() noexcept
 {
   std::uintptr_t address = 0U;
   if constexpr (requires { Config::base_address; })
-    address = static_cast<std::uintptr_t>(Config::base_address);
-  else if constexpr (requires { Config::binding::base_address; })
-    address = static_cast<std::uintptr_t>(Config::binding::base_address);
-  if (address == 0U)
-    return false;
-  for (const auto block : sai_block_addresses)
   {
-    if (block == address)
-      return true;
+    address = static_cast<std::uintptr_t>(Config::base_address);
   }
-  return false;
+  else if constexpr (requires { Config::binding::base_address; })
+  {
+    address = static_cast<std::uintptr_t>(Config::binding::base_address);
+  }
+  if (address == 0U)
+  {
+    return false;
+  }
+  return std::ranges::find(sai_block_addresses, address) != std::end(sai_block_addresses);
 }
 
 /// @brief Automatic-mode SAI audio-block operations, defined with the serial transfer engines.
@@ -2762,6 +2796,9 @@ struct rtc_api final
 
   /// @brief Sets the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool set_time(const std::uint8_t hours, const std::uint8_t minutes, const std::uint8_t seconds) noexcept
   {
 #if defined(RTC)
@@ -2790,6 +2827,9 @@ struct rtc_api final
 
   /// @brief Returns the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool get_time(std::uint8_t& hours, std::uint8_t& minutes, std::uint8_t& seconds) noexcept
   {
 #if defined(RTC)
@@ -2865,6 +2905,9 @@ struct flash_api final
   }
 
   /// @brief Erases the requested storage range.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static bool erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
   {
 #if defined(FLASH)
@@ -2894,7 +2937,7 @@ struct flash_api final
 #elif defined(FLASH_TYPEERASE_SECTORS)
     erase_init.TypeErase = FLASH_TYPEERASE_SECTORS;
     erase_init.Sector = flash_sector_from_address(address);
-    erase_init.NbSectors = flash_sector_span(address, bytes);
+    erase_init.NbSectors = flash_sector_span({address, bytes});
 #if defined(FLASH_VOLTAGE_RANGE_3)
     erase_init.VoltageRange = FLASH_VOLTAGE_RANGE_3;
 #endif
@@ -3012,9 +3055,13 @@ struct timer_api final
     static_assert(Config::clock_source == timer_clock_source::internal,
                   "microHAL: STM32 timer external and core-cycle clock sources are not implemented.");
     if constexpr (Config::counter_mode == timer_counter_mode::up)
+    {
       return TIM_COUNTERMODE_UP;
+    }
     else if constexpr (Config::counter_mode == timer_counter_mode::down)
+    {
       return TIM_COUNTERMODE_DOWN;
+    }
     else
     {
 #if defined(TIM_COUNTERMODE_CENTERALIGNED3)
@@ -3410,37 +3457,48 @@ struct can_api final
 #if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
   template <typename Config> static consteval can_bit_timing initial_timing() noexcept
   {
-    can_bit_timing best{};
     if constexpr (requires { Config::binding::clock_hz; })
     {
-      constexpr std::uint64_t clock_hz = Config::binding::clock_hz;
-      constexpr std::uint64_t baudrate = Config::baudrate;
-      // BS1 must fit both propagation and phase 1, so the shortest representable bit is 1 + 2 + 1 quanta.
-      std::uint32_t best_error = 0U;
-      std::uint32_t best_quanta = 0U;
-      for (std::uint32_t total_quanta = 25U; total_quanta >= 4U; --total_quanta)
+      return select_timing<Config>();
+    }
+    return {};
+  }
+  template <typename Config> static consteval can_bit_timing select_timing() noexcept
+  {
+    can_bit_timing best{};
+    constexpr std::uint64_t clock_hz = Config::binding::clock_hz;
+    constexpr std::uint64_t baudrate = Config::baudrate;
+    // BS1 must fit both propagation and phase 1, so the shortest representable bit is 1 + 2 + 1 quanta.
+    std::uint32_t best_error = 0U;
+    std::uint32_t best_quanta = 0U;
+    for (std::uint32_t total_quanta = 25U; total_quanta >= 4U; --total_quanta)
+    {
+      const std::uint64_t divisor = baudrate * total_quanta;
+      if ((divisor == 0U) || (clock_hz % divisor != 0U))
       {
-        const std::uint64_t divisor = baudrate * total_quanta;
-        if ((divisor == 0U) || (clock_hz % divisor != 0U))
-          continue;
-        const std::uint64_t prescaler = clock_hz / divisor;
-        if ((prescaler == 0U) || (prescaler > 1'024U))
-          continue;
-        for (std::uint32_t phase2 = 1U; (phase2 <= 8U) && (phase2 + 3U <= total_quanta); ++phase2)
+        continue;
+      }
+      const std::uint64_t prescaler = clock_hz / divisor;
+      if ((prescaler == 0U) || (prescaler > 1'024U))
+      {
+        continue;
+      }
+      for (std::uint32_t phase2 = 1U; (phase2 <= 8U) && (phase2 + 3U <= total_quanta); ++phase2)
+      {
+        const std::uint32_t bs1 = total_quanta - 1U - phase2;
+        if (bs1 > 16U)
         {
-          const std::uint32_t bs1 = total_quanta - 1U - phase2;
-          if (bs1 > 16U)
-            continue;
-          // At an 87.5% sample point BS2 is 1/8 of the bit. Compare relative errors, keeping more quanta on ties.
-          const auto scaled_bs2 = 8U * phase2;
-          const auto error = scaled_bs2 > total_quanta ? scaled_bs2 - total_quanta : total_quanta - scaled_bs2;
-          if (best_quanta == 0U || error * best_quanta < best_error * total_quanta)
-          {
-            best = {static_cast<std::uint16_t>(prescaler), 1U, 1U, static_cast<std::uint8_t>(bs1 - 1U),
-                    static_cast<std::uint8_t>(phase2)};
-            best_error = error;
-            best_quanta = total_quanta;
-          }
+          continue;
+        }
+        // At an 87.5% sample point BS2 is 1/8 of the bit. Compare relative errors, keeping more quanta on ties.
+        const auto scaled_bs2 = 8U * phase2;
+        const auto error = scaled_bs2 > total_quanta ? scaled_bs2 - total_quanta : total_quanta - scaled_bs2;
+        if (best_quanta == 0U || error * best_quanta < best_error * total_quanta)
+        {
+          best = {static_cast<std::uint16_t>(prescaler), 1U, 1U, static_cast<std::uint8_t>(bs1 - 1U),
+                  static_cast<std::uint8_t>(phase2)};
+          best_error = error;
+          best_quanta = total_quanta;
         }
       }
     }
@@ -3450,13 +3508,21 @@ struct can_api final
   template <typename Config> static consteval std::uint32_t mode() noexcept
   {
     if constexpr (Config::mode == can_mode::normal)
+    {
       return CAN_MODE_NORMAL;
+    }
     else if constexpr (Config::mode == can_mode::loopback)
+    {
       return CAN_MODE_LOOPBACK;
+    }
     else if constexpr (Config::mode == can_mode::silent)
+    {
       return CAN_MODE_SILENT;
+    }
     else
+    {
       return CAN_MODE_SILENT_LOOPBACK;
+    }
   }
 
   static std::uint32_t sjw_value(const std::uint8_t quanta) noexcept
@@ -3552,8 +3618,10 @@ struct can_api final
   static status set_timing(CAN_HandleTypeDef& handle_storage, const can_bit_timing& timing) noexcept
   {
     if (!timing_supported(timing))
+    {
       return status::invalid_argument;
-    const std::uint8_t bs1 = static_cast<std::uint8_t>(timing.propagation_segment + timing.phase_segment1);
+    }
+    const auto bs1 = static_cast<std::uint8_t>(timing.propagation_segment + timing.phase_segment1);
     handle_storage.Init.Prescaler = timing.prescaler;
     handle_storage.Init.SyncJumpWidth = sjw_value(timing.synchronization_jump_width);
     handle_storage.Init.TimeSeg1 = bs1_value(bs1);
@@ -3583,7 +3651,9 @@ struct can_api final
     handle_storage.Instance = peripheral_instance<CAN_TypeDef, Config>();
     handle_storage.Init.Mode = mode<Config>();
     if (set_timing(handle_storage, timing) != status::ok)
+    {
       return false;
+    }
     handle_storage.Init.TimeTriggeredMode = DISABLE;
     handle_storage.Init.AutoBusOff = DISABLE;
     handle_storage.Init.AutoWakeUp = DISABLE;
@@ -3610,17 +3680,27 @@ struct can_api final
 #if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
     auto& handle_storage = handle<Config>();
     if (!timing_supported(timing))
+    {
       return status::invalid_argument;
+    }
     // RESET means the controller was never initialized. A READY (stopped) or ERROR (failed start) controller can be
     // re-initialized directly; HAL_CAN_Stop accepts only LISTENING.
     if (handle_storage.State == HAL_CAN_STATE_RESET)
+    {
       return status::error;
+    }
     if ((handle_storage.State == HAL_CAN_STATE_LISTENING) && (HAL_CAN_Stop(&handle_storage) != HAL_OK))
+    {
       return status::error;
+    }
     if (set_timing(handle_storage, timing) != status::ok)
+    {
       return status::invalid_argument;
+    }
     if (HAL_CAN_Init(&handle_storage) != HAL_OK)
+    {
       return status::error;
+    }
     return (HAL_CAN_Start(&handle_storage) == HAL_OK) ? status::ok : status::error;
 #else
     (void)timing;
@@ -3642,7 +3722,8 @@ struct can_api final
     header.TransmitGlobalTime = DISABLE;
 
     std::uint32_t mailbox = 0U;
-    if (HAL_CAN_AddTxMessage(&handle_storage, &header, hal_tx_buffer(msg.data), &mailbox) == HAL_OK) [[likely]]
+    if (HAL_CAN_AddTxMessage(&handle_storage, &header, hal_tx_buffer(std::data(msg.data)), &mailbox) == HAL_OK)
+        [[likely]]
     {
       return true;
     }
@@ -3676,12 +3757,16 @@ struct can_api final
 
   /// @copybrief microhal::can::bus::configure_filter
   template <typename Config>
-  static bool configure_filter(const std::uint32_t id, const std::uint32_t mask, const std::uint8_t fifo) noexcept
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  static bool configure_filter(const std::uint32_t identifier, const std::uint32_t mask,
+                               const std::uint8_t fifo) noexcept
   {
 #if MICROHAL_STM32_HAL_HAS_LEGACY_CAN
     auto& handle_storage = handle<Config>();
     CAN_FilterTypeDef filter{};
-    filter.FilterIdHigh = static_cast<std::uint16_t>(id << 5U);
+    filter.FilterIdHigh = static_cast<std::uint16_t>(identifier << 5U);
     filter.FilterIdLow = 0x0000U;
     filter.FilterMaskIdHigh = static_cast<std::uint16_t>(mask << 5U);
     filter.FilterMaskIdLow = 0x0000U;
@@ -3697,7 +3782,7 @@ struct can_api final
     }
     return false;
 #else
-    (void)id;
+    (void)identifier;
     (void)mask;
     (void)fifo;
     return false;
@@ -4140,6 +4225,9 @@ struct sd_api final
 
   /// @copybrief microhal::sd::card::erase_blocks
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
 #if (defined(SDIO) || defined(SDMMC1)) && defined(HAL_SD_MODULE_ENABLED) && MICROHAL_STM32_HAL_SD_RUNTIME
@@ -4242,6 +4330,9 @@ struct dma_api final
 
   /// @copybrief microhal::dma::controller::start_transfer
   template <typename Config, auto Handler>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool start_transfer(const std::uint32_t src_addr, const std::uint32_t dst_addr,
                              const std::uint32_t length) noexcept
   {
@@ -4312,13 +4403,21 @@ struct pwm_api final
   {
     static_assert(Config::channel >= 1U && Config::channel <= 4U, "microHAL: STM32 PWM channel must be 1 through 4.");
     if constexpr (Config::channel == 1U)
+    {
       return TIM_CHANNEL_1;
+    }
     else if constexpr (Config::channel == 2U)
+    {
       return TIM_CHANNEL_2;
+    }
     else if constexpr (Config::channel == 3U)
+    {
       return TIM_CHANNEL_3;
+    }
     else
+    {
       return TIM_CHANNEL_4;
+    }
   }
 
   /// @brief Returns the backend handle for the selected configuration.
@@ -4373,7 +4472,9 @@ struct pwm_api final
     // A full-duty compare of 65536 would truncate to 0 (0% duty) in a 16-bit CCR; saturate instead.
     if (IS_TIM_INSTANCE(handle_storage.Instance) && !IS_TIM_32B_COUNTER_INSTANCE(handle_storage.Instance) &&
         (compare_value > UINT16_MAX))
+    {
       compare_value = UINT16_MAX;
+    }
 #endif
     __HAL_TIM_SET_COMPARE(&handle_storage, channel<Config>(), compare_value);
 #else
@@ -4599,6 +4700,7 @@ struct i2s_api final
   /// @copybrief microhal::i2s::interface::initialize
   template <typename Config> static bool initialize() noexcept
   {
+    // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
     if constexpr (sai_block_config<Config>())
     {
 #if MICROHAL_STM32_HAL_HAS_SAI
@@ -4636,6 +4738,7 @@ struct i2s_api final
   /// @copybrief microhal::i2s::interface::transmit_blocking
   template <typename Config> static bool transmit_blocking(const std::span<const std::uint16_t> samples) noexcept
   {
+    // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
     if constexpr (sai_block_config<Config>())
     {
 #if MICROHAL_STM32_HAL_HAS_SAI
@@ -4666,6 +4769,7 @@ struct i2s_api final
   /// @copybrief microhal::i2s::interface::receive_blocking
   template <typename Config> static bool receive_blocking(const std::span<std::uint16_t> samples) noexcept
   {
+    // NOLINTNEXTLINE(bugprone-branch-clone) SDK feature guards remove the device-specific branch in this build.
     if constexpr (sai_block_config<Config>())
     {
 #if MICROHAL_STM32_HAL_HAS_SAI

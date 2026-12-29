@@ -54,7 +54,7 @@ struct clock_controller final
    * @brief Configures the system clock according to the compile-time clock configuration.
    * @return Backend clock-configuration status.
    */
-  [[nodiscard]] static inline status configure() noexcept
+  [[nodiscard]] static status configure() noexcept
   {
     return detail::as_status([] { return rcc_api_t<Backend>::template configure<Config>(); });
   }
@@ -64,7 +64,7 @@ struct clock_controller final
    * @return Configuration error if configuration fails, @ref microhal::status::ok when the measured frequency
    *         matches @c Config::system_clock_hz, or @ref microhal::status::io_error when it does not.
    */
-  [[nodiscard]] static inline status configure_and_verify() noexcept
+  [[nodiscard]] static status configure_and_verify() noexcept
   {
     const status configured = configure();
     if (configured != status::ok)
@@ -78,7 +78,7 @@ struct clock_controller final
    * @brief Reads the measured system clock frequency.
    * @return System clock frequency in hertz, not an operation status.
    */
-  [[nodiscard]] static inline std::uint32_t get_system_clock_hz() noexcept
+  [[nodiscard]] static std::uint32_t get_system_clock_hz() noexcept
   {
     return rcc_api_t<Backend>::template get_system_clock_hz<Config>();
   }
@@ -89,8 +89,8 @@ struct clock_controller final
    * @param[in] instance   Backend-specific peripheral instance index.
    * @return Backend clock-control status.
    */
-  [[nodiscard]] static inline status enable_peripheral_clock(const peripheral_kind peripheral,
-                                                             const std::uint8_t instance) noexcept
+  [[nodiscard]] static status enable_peripheral_clock(const peripheral_kind peripheral,
+                                                      const std::uint8_t instance) noexcept
   {
     return detail::as_status(
         [peripheral, instance]
@@ -103,8 +103,8 @@ struct clock_controller final
    * @param[in] instance   Backend-specific peripheral instance index.
    * @return Backend clock-control status.
    */
-  [[nodiscard]] static inline status disable_peripheral_clock(const peripheral_kind peripheral,
-                                                              const std::uint8_t instance) noexcept
+  [[nodiscard]] static status disable_peripheral_clock(const peripheral_kind peripheral,
+                                                       const std::uint8_t instance) noexcept
   {
     return detail::as_status(
         [peripheral, instance]

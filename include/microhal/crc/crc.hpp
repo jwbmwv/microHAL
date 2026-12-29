@@ -44,7 +44,7 @@ struct accelerator final
    * @brief Initializes the configured CRC/RNG peripheral.
    * @return Backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return crc_api_t<Backend>::template initialize<Config>(); });
   }
@@ -55,7 +55,7 @@ struct accelerator final
    * @return The computed checksum, not an operation status.
    * @note Available only when the backend advertises hardware CRC-32 support.
    */
-  [[nodiscard]] static inline std::uint32_t calculate(const std::span<const std::uint8_t> data) noexcept
+  [[nodiscard]] static std::uint32_t calculate(const std::span<const std::uint8_t> data) noexcept
     requires(has_hardware_crc)
   {
     return crc_api_t<Backend>::template calculate<Config>(data);
@@ -69,9 +69,12 @@ struct accelerator final
    * @param[in] final_xor  Value XORed with the accumulator before returning.
    * @return Computed CRC value; this operation does not report an error status.
    */
-  [[nodiscard]] static constexpr std::uint32_t calculate_software(const std::span<const std::uint8_t> data,
-                                                                  const std::uint32_t initial = 0xFFFF'FFFFU,
-                                                                  const std::uint32_t final_xor = 0U) noexcept
+  [[nodiscard]] static constexpr std::uint32_t
+  calculate_software(const std::span<const std::uint8_t> data,
+                     // Parameter order and scalar types follow the
+                     // existing API contract.
+                     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+                     const std::uint32_t initial = 0xFFFF'FFFFU, const std::uint32_t final_xor = 0U) noexcept
   {
     std::uint32_t crc = initial;
     for (const std::uint8_t byte : data)
@@ -89,7 +92,7 @@ struct accelerator final
    * @brief Resets backend CRC state when the selected implementation maintains such state.
    * @details Software CRC implementations may not require a reset.
    */
-  static inline void reset() noexcept
+  static void reset() noexcept
   {
     crc_api_t<Backend>::template reset<Config>();
   }
@@ -99,7 +102,7 @@ struct accelerator final
    * @return Random value; this convenience operation does not expose backend read errors.
    * @note Available only when the backend advertises an RNG.
    */
-  [[nodiscard]] static inline std::uint32_t get_random() noexcept
+  [[nodiscard]] static std::uint32_t get_random() noexcept
     requires(has_rng)
   {
     return crc_api_t<Backend>::template get_random<Config>();
@@ -115,9 +118,13 @@ struct accelerator final
     requires(has_rng)
   {
     if constexpr (requires { crc_api_t<Backend>::template read_random<Config>(); })
+    {
       return detail::as_result<std::uint32_t>([] { return crc_api_t<Backend>::template read_random<Config>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 };
 

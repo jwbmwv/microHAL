@@ -31,12 +31,6 @@ constexpr std::size_t num_channels = 3U;
 constexpr std::size_t samples_per_channel = 10U;
 constexpr std::array<std::uint8_t, num_channels> scan_channels{16U, 17U, 0U};
 
-// DMA writes one scan result set at a time into latest_scan.
-std::array<std::uint16_t, num_channels> latest_scan{};
-
-// Rolling sample window used to average 10 DMA scans.
-std::array<std::uint16_t, num_channels * samples_per_channel> adc_buffer{};
-
 // Averaged results
 struct sensor_readings
 {
@@ -49,65 +43,79 @@ struct sensor_readings
   float analog_in_volts;
 };
 
-sensor_readings latest_readings{};
+// The context-free completion callback signals the foreground loop.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 volatile bool scan_complete = false;
-std::size_t collected_scans = 0U;
-
-// DMA transfer complete callback
 void dma_transfer_complete_handler() noexcept
 {
   scan_complete = true;
 }
-
-// Store one completed DMA scan into the rolling averaging window.
-void store_latest_scan() noexcept
+struct sampling_window
 {
-  const std::size_t sample_index = collected_scans % samples_per_channel;
-  for (std::size_t channel_index = 0U; channel_index < num_channels; ++channel_index)
+  // DMA writes one scan result set at a time into latest_scan.
+  std::array<std::uint16_t, num_channels> latest_scan{};
+
+  // Rolling sample window used to average 10 DMA scans.
+  std::array<std::uint16_t, num_channels * samples_per_channel> adc_buffer{};
+
+  sensor_readings latest_readings{};
+  std::size_t collected_scans{};
+  // Store one completed DMA scan into the rolling averaging window.
+  void store_latest_scan() noexcept
   {
-    adc_buffer[sample_index * num_channels + channel_index] = latest_scan[channel_index];
+    const std::size_t sample_index = collected_scans % samples_per_channel;
+    for (std::size_t channel_index = 0U; channel_index < num_channels; ++channel_index)
+    {
+      std::span{adc_buffer}[sample_index * num_channels + channel_index] = std::span{latest_scan}[channel_index];
+    }
+
+    ++collected_scans;
   }
 
-  ++collected_scans;
-}
-
-// Calculate average for one channel from circular buffer
-std::uint16_t calculate_average(const std::size_t channel_index) noexcept
-{
-  std::uint32_t sum = 0U;
-  for (std::size_t i = 0U; i < samples_per_channel; ++i)
+  // Calculate average for one channel from circular buffer
+  std::uint16_t calculate_average(const std::size_t channel_index) noexcept
   {
-    sum += adc_buffer[i * num_channels + channel_index];
+    std::uint32_t sum = 0U;
+    for (std::size_t i = 0U; i < samples_per_channel; ++i)
+    {
+      sum += std::span{adc_buffer}[i * num_channels + channel_index];
+    }
+    return static_cast<std::uint16_t>(sum / samples_per_channel);
   }
-  return static_cast<std::uint16_t>(sum / samples_per_channel);
-}
 
-// Convert raw ADC values to physical units
-void process_readings() noexcept
-{
-  // Average raw values
-  latest_readings.temperature_raw = calculate_average(0U);
-  latest_readings.vrefint_raw = calculate_average(1U);
-  latest_readings.analog_in_raw = calculate_average(2U);
+  // Convert raw ADC values to physical units
+  [[nodiscard]] bool process_readings() noexcept
+  {
+    // Average raw values
+    latest_readings.temperature_raw = calculate_average(0U);
+    latest_readings.vrefint_raw = calculate_average(1U);
+    latest_readings.analog_in_raw = calculate_average(2U);
+    if (latest_readings.vrefint_raw == 0U)
+    {
+      return false; // A missing reference cannot yield a supply voltage.
+    }
 
-  // STM32 internal temperature sensor: 25°C = ~760, slope ~2.5 mV/°C
-  constexpr float temp_v25 = 0.76f;     // Voltage at 25°C
-  constexpr float temp_slope = 0.0025f; // 2.5 mV/°C
-  const float temp_voltage = (latest_readings.temperature_raw * 3.3f) / 4096.0f;
-  latest_readings.temperature_celsius = ((temp_voltage - temp_v25) / temp_slope) + 25.0f;
+    // STM32 internal temperature sensor: 25°C = ~760, slope ~2.5 mV/°C
+    constexpr float temp_v25 = 0.76F;     // Voltage at 25°C
+    constexpr float temp_slope = 0.0025F; // 2.5 mV/°C
+    const float temp_voltage = (static_cast<float>(latest_readings.temperature_raw) * 3.3F) / 4096.0F;
+    latest_readings.temperature_celsius = ((temp_voltage - temp_v25) / temp_slope) + 25.0F;
 
-  // Calculate VDDA from internal reference (typically 1.21V at 25°C)
-  constexpr float vrefint_cal = 1.21f;
-  latest_readings.vdda_volts = (vrefint_cal * 4096.0f) / latest_readings.vrefint_raw;
+    // Calculate VDDA from internal reference (typically 1.21V at 25°C)
+    constexpr float vrefint_cal = 1.21F;
+    latest_readings.vdda_volts = (vrefint_cal * 4096.0F) / static_cast<float>(latest_readings.vrefint_raw);
 
-  // Convert external analog input
-  latest_readings.analog_in_volts = (latest_readings.analog_in_raw * latest_readings.vdda_volts) / 4096.0f;
-}
-
+    // Convert external analog input
+    latest_readings.analog_in_volts =
+        (static_cast<float>(latest_readings.analog_in_raw) * latest_readings.vdda_volts) / 4096.0F;
+    return true;
+  }
+};
 } // namespace
 
 int main()
 {
+  static sampling_window window{};
   // Compile-time validation
   static_assert(microhal::AdcConcept<backend, adc_cfg>);
 
@@ -127,7 +135,7 @@ int main()
   // Start the first multi-channel DMA scan.
   if (!microhal::is_ok(
           microhal::adc::converter<backend, adc_cfg>::template start_dma_scan<dma_transfer_complete_handler>(
-              std::span{scan_channels}, std::span{latest_scan})))
+              std::span{scan_channels}, std::span{window.latest_scan})))
   {
     return 1;
   }
@@ -138,19 +146,22 @@ int main()
     if (scan_complete)
     {
       scan_complete = false;
-      store_latest_scan();
+      window.store_latest_scan();
 
-      if (collected_scans >= samples_per_channel)
+      if (window.collected_scans >= samples_per_channel)
       {
-        process_readings();
-        collected_scans = 0U;
+        if (!window.process_readings())
+        {
+          return 1;
+        }
+        window.collected_scans = 0U;
       }
 
       // Re-arm the DMA scan so the rolling average window keeps filling. A re-arm failure is
       // terminal for this example: without it no further conversions will ever complete.
       if (!microhal::is_ok(
               microhal::adc::converter<backend, adc_cfg>::template start_dma_scan<dma_transfer_complete_handler>(
-                  std::span{scan_channels}, std::span{latest_scan})))
+                  std::span{scan_channels}, std::span{window.latest_scan})))
       {
         return 1;
       }

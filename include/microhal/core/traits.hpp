@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <microutil/bit_field.hpp>
 #include <span>
 #include <string_view>
 
@@ -118,7 +119,9 @@ struct transfer_mode_capability
 template <typename Config> constexpr transfer_mode configured_transfer_mode() noexcept
 {
   if constexpr (requires { Config::transfer_mode_value; })
+  {
     return Config::transfer_mode_value;
+  }
   return transfer_mode::automatic;
 }
 
@@ -150,7 +153,9 @@ template <auto Handler> consteval bool valid_uart_receive_handler() noexcept
 template <typename Config> constexpr bool serial_slave_enabled() noexcept
 {
   if constexpr (requires { Config::is_slave; })
+  {
     return Config::is_slave;
+  }
   return false;
 }
 
@@ -162,9 +167,13 @@ template <typename Config> constexpr bool serial_slave_enabled() noexcept
 template <typename Config> constexpr bool serial_dma_enabled() noexcept
 {
   if constexpr (configured_transfer_mode<Config>() == transfer_mode::automatic)
+  {
     return Config::enable_dma;
+  }
   else
+  {
     return configured_transfer_mode<Config>() == transfer_mode::dma;
+  }
 }
 
 /**
@@ -175,9 +184,13 @@ template <typename Config> constexpr bool serial_dma_enabled() noexcept
 template <typename Config> constexpr bool serial_interrupt_enabled() noexcept
 {
   if constexpr (configured_transfer_mode<Config>() == transfer_mode::automatic)
+  {
     return Config::enable_interrupts;
+  }
   else
+  {
     return configured_transfer_mode<Config>() == transfer_mode::interrupt;
+  }
 }
 
 /**
@@ -195,7 +208,8 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @tparam Handler Compile-time completion handler.
    * @return @ref status::unsupported in the default implementation.
    */
-  template <typename Config, auto Handler> static status start_receive_to_idle(std::span<std::uint8_t>) noexcept
+  template <typename Config, auto Handler>
+  static status start_receive_to_idle(std::span<std::uint8_t> /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -205,7 +219,7 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @tparam Handler Compile-time completion handler.
    * @return @ref status::unsupported in the default implementation.
    */
-  template <typename Config, auto Handler> static status start_circular_rx(std::span<std::uint8_t>) noexcept
+  template <typename Config, auto Handler> static status start_circular_rx(std::span<std::uint8_t> /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -270,7 +284,7 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @return @ref status::unsupported in the default implementation.
    */
   template <typename Config, auto Handler>
-  static status write(std::span<const std::uint8_t>, std::uint16_t = 0U) noexcept
+  static status write(std::span<const std::uint8_t> /*unused*/, std::uint16_t /*unused*/ = 0U) noexcept
   {
     return status::unsupported;
   }
@@ -280,7 +294,8 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @tparam Handler Compile-time completion handler.
    * @return @ref status::unsupported in the default implementation.
    */
-  template <typename Config, auto Handler> static status read(std::span<std::uint8_t>, std::uint16_t = 0U) noexcept
+  template <typename Config, auto Handler>
+  static status read(std::span<std::uint8_t> /*unused*/, std::uint16_t /*unused*/ = 0U) noexcept
   {
     return status::unsupported;
   }
@@ -291,7 +306,7 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @return @ref status::unsupported in the default implementation.
    */
   template <typename Config, auto Handler>
-  static status transfer(std::span<const std::uint8_t>, std::span<std::uint8_t>) noexcept
+  static status transfer(std::span<const std::uint8_t> /*unused*/, std::span<std::uint8_t> /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -302,7 +317,8 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @return @ref status::unsupported in the default implementation.
    */
   template <typename Config, auto Handler>
-  static status write_read(std::span<const std::uint8_t>, std::span<std::uint8_t>, std::uint16_t) noexcept
+  static status write_read(std::span<const std::uint8_t> /*unused*/, std::span<std::uint8_t> /*unused*/,
+                           std::uint16_t /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -312,7 +328,7 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @tparam Handler Compile-time completion handler.
    * @return @ref status::unsupported in the default implementation.
    */
-  template <typename Config, auto Handler> static status transmit(std::span<const std::uint16_t>) noexcept
+  template <typename Config, auto Handler> static status transmit(std::span<const std::uint16_t> /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -322,7 +338,7 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @tparam Handler Compile-time completion handler.
    * @return @ref status::unsupported in the default implementation.
    */
-  template <typename Config, auto Handler> static status receive(std::span<std::uint16_t>) noexcept
+  template <typename Config, auto Handler> static status receive(std::span<std::uint16_t> /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -358,7 +374,7 @@ template <typename Backend, peripheral_kind Kind> struct serial_mode_api
    * @tparam Config Serial configuration type.
    * @return @ref status::unsupported in the default implementation.
    */
-  template <typename Config> static status probe(std::uint16_t) noexcept
+  template <typename Config> static status probe(std::uint16_t /*unused*/) noexcept
   {
     return status::unsupported;
   }
@@ -458,7 +474,7 @@ enum class uart_data_bits : std::uint8_t
 [[nodiscard]] constexpr std::uint16_t uart_data_bits_mask(const uart_data_bits bits) noexcept
 {
   const auto count = static_cast<std::uint8_t>(bits);
-  return ((count >= 5U) && (count <= 9U)) ? static_cast<std::uint16_t>(1U << (count - 5U)) : 0U;
+  return ((count >= 5U) && (count <= 9U)) ? micro::util::bit_mask<std::uint16_t>(count - 5U) : 0U;
 }
 
 enum class uart_stop_bits : std::uint8_t
@@ -613,6 +629,9 @@ namespace can
 struct message final
 {
   std::uint32_t id{0U};
+  // Keep the native SDK array layout and
+  // initializer syntax.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   std::uint8_t data[8]{};
   std::uint8_t dlc{0U};
   bool extended_id{false};
@@ -1183,7 +1202,7 @@ struct crc_capability
  */
 struct backend_descriptor final
 {
-  std::string_view name{};
+  std::string_view name;
   vendor_kind vendor{};
   backend_kind kind{};
 };

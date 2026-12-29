@@ -16,8 +16,8 @@ struct uarte_state
   bool rx_cancelled{};
   bool idle{};
   bool circular{};
-  std::span<std::uint8_t> buffer{};
-  std::span<std::uint8_t> received{};
+  std::span<std::uint8_t> buffer;
+  std::span<std::uint8_t> received;
   std::uint8_t next_half{};
   void (*receive)(status, std::span<std::uint8_t>) noexcept {};
   status rx_result{status::io_error};
@@ -33,6 +33,9 @@ struct uarte_state
 #endif
 #endif
 };
+// The SDK callbacks share this peripheral state with
+// the foreground driver.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline std::array<uarte_state, std::size(uarte_instances)> uarte_states{};
 
 /// @brief Releases the UARTE receive-timeout resources.
@@ -60,19 +63,37 @@ inline void uarte_timeout_release(uarte_state& state) noexcept
 #endif
 }
 
+inline void uarte_receive_done(uarte_state& state, nrfx_uarte_event_t const* event) noexcept
+{
+  state.received = {event->data.rx.p_buffer, event->data.rx.length};
+  if (state.circular && !state.rx_cancelled && !state.rx_error)
+  {
+    if (!state.received.empty() && state.receive != nullptr)
+    {
+      state.receive(status::ok, state.received);
+    }
+    state.received = {};
+  }
+  else
+  {
+    state.rx_result = state.idle || event->data.rx.length == state.rx_size ? status::ok : status::io_error;
+  }
+}
 /// @brief Handles an nrfx UARTE transmit or receive event.
 inline void uarte_handler(nrfx_uarte_event_t const* event, void* context) noexcept
 {
   auto& state = *static_cast<uarte_state*>(context);
   if (event->type == NRFX_UARTE_EVT_TX_DONE && state.tx.active.load())
   {
-    state.tx.finish(state.tx_cancelled || (event->data.tx.flags & NRFX_UARTE_TX_DONE_ABORTED) != 0U
-                        ? status::error
-                        : (event->data.tx.length == state.tx_size ? status::ok : status::io_error));
+    const auto completion = event->data.tx.length == state.tx_size ? status::ok : status::io_error;
+    state.tx.finish(state.tx_cancelled || (event->data.tx.flags & NRFX_UARTE_TX_DONE_ABORTED) != 0U ? status::error
+                                                                                                    : completion);
     return;
   }
   if (!state.rx.active.load())
+  {
     return;
+  }
   switch (event->type)
   {
   case NRFX_UARTE_EVT_RX_BUF_REQUEST:
@@ -89,15 +110,7 @@ inline void uarte_handler(nrfx_uarte_event_t const* event, void* context) noexce
     }
     break;
   case NRFX_UARTE_EVT_RX_DONE:
-    state.received = {event->data.rx.p_buffer, event->data.rx.length};
-    if (state.circular && !state.rx_cancelled && !state.rx_error)
-    {
-      if (!state.received.empty() && state.receive != nullptr)
-        state.receive(status::ok, state.received);
-      state.received = {};
-    }
-    else
-      state.rx_result = state.idle || event->data.rx.length == state.rx_size ? status::ok : status::io_error;
+    uarte_receive_done(state, event);
     break;
   case NRFX_UARTE_EVT_ERROR:
   case NRFX_UARTE_EVT_RX_BUF_TOO_LATE:
@@ -106,7 +119,8 @@ inline void uarte_handler(nrfx_uarte_event_t const* event, void* context) noexce
     break;
   case NRFX_UARTE_EVT_RX_DISABLED:
   {
-    const auto value = state.rx_cancelled ? status::error : (state.rx_error ? status::io_error : state.rx_result);
+    const auto received_status = state.rx_error ? status::io_error : state.rx_result;
+    const auto value = state.rx_cancelled ? status::error : received_status;
     const auto callback = state.receive;
     const auto bytes = state.received;
     state.receive = nullptr;
@@ -115,7 +129,9 @@ inline void uarte_handler(nrfx_uarte_event_t const* event, void* context) noexce
     uarte_timeout_release(state);
     state.rx.finish(value);
     if (callback != nullptr)
+    {
       callback(value, bytes);
+    }
     break;
   }
   default:
@@ -125,6 +141,9 @@ inline void uarte_handler(nrfx_uarte_event_t const* event, void* context) noexce
 
 #if MICROHAL_NORDIC_HAS_SERIAL_TIMEOUT
 #if !defined(NRF54H20_XXAA)
+// The SDK callbacks share this peripheral state with
+// the foreground driver.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline std::atomic<nrfx_gppi_t*> uarte_gppi_resource{};
 #endif
 /// @brief Handles an UARTE receive-timeout timer event.
@@ -135,10 +154,30 @@ inline void uarte_timeout_handler(nrf_timer_event_t event, void* context) noexce
   {
     const auto error = nrfx_uarte_rx_abort(state.instance, !state.circular, false);
     if (error != 0 && error != -EINPROGRESS)
+    {
       state.rx_error = true;
+    }
   }
 }
 
+template <typename Config> constexpr status validate_frame_timeout() noexcept
+{
+  if constexpr (requires {
+                  Config::baud_rate;
+                  Config::parity;
+                  Config::stop_bits;
+                })
+  {
+    constexpr auto bits = 1U + 8U + (Config::parity != uart_parity::none ? 1U : 0U) +
+                          (Config::stop_bits == uart_stop_bits::two ? 2U : 1U);
+    if (static_cast<std::uint64_t>(Config::binding::rx_timeout_us) * Config::baud_rate <
+        static_cast<std::uint64_t>(bits) * 1'000'000U)
+    {
+      return status::invalid_argument;
+    }
+  }
+  return status::ok;
+}
 /// @brief Acquires and configures the optional UARTE receive-timeout resources.
 template <typename Config> status uarte_timeout_acquire(uarte_state& state) noexcept
 {
@@ -173,29 +212,27 @@ template <typename Config> status uarte_timeout_acquire(uarte_state& state) noex
 #else
     auto* gppi = Config::binding::rx_timeout_gppi;
     if (timer == nullptr || gppi == nullptr || Config::binding::rx_timeout_us == 0U)
-      return status::invalid_argument;
-#endif
-    if constexpr (requires {
-                    Config::baud_rate;
-                    Config::parity;
-                    Config::stop_bits;
-                  })
     {
-      constexpr auto bits = 1U + 8U + (Config::parity != uart_parity::none ? 1U : 0U) +
-                            (Config::stop_bits == uart_stop_bits::two ? 2U : 1U);
-      if (static_cast<std::uint64_t>(Config::binding::rx_timeout_us) * Config::baud_rate <
-          static_cast<std::uint64_t>(bits) * 1'000'000U)
-        return status::invalid_argument;
+      return status::invalid_argument;
+    }
+#endif
+    if (const auto valid = validate_frame_timeout<Config>(); valid != status::ok)
+    {
+      return valid;
     }
 #if !defined(NRF54H20_XXAA)
     nrfx_gppi_t* expected = nullptr;
     if (!uarte_gppi_resource.compare_exchange_strong(expected, gppi) && expected != gppi)
+    {
       return status::busy;
+    }
     // Board-supplied masks/topology arbitrate real D(P)PI resources with other users.
     nrfx_gppi_init(gppi);
 #endif
     if (nrfx_timer_init_check(timer))
+    {
       return status::busy;
+    }
     nrfx_timer_config_t config{};
     config.frequency = 1'000'000U;
     config.mode = NRF_TIMER_MODE_TIMER;
@@ -204,7 +241,9 @@ template <typename Config> status uarte_timeout_acquire(uarte_state& state) noex
     config.p_context = &state;
     auto result = driver_result(nrfx_timer_init(timer, &config, uarte_timeout_handler));
     if (result != status::ok)
+    {
       return result;
+    }
 #if defined(NRF54H20_XXAA)
     // H20's generic GPPI backend requires platform IPC callbacks. Use an exclusively
     // board-reserved local-domain channel instead; no cross-domain routing is implied.

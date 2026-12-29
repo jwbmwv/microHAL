@@ -4,7 +4,7 @@
 #include "microhal/rtc/rtc.hpp"
 #include "microhal/usb/usb.hpp"
 
-#include <cstdio>
+#include <iostream>
 #include <limits>
 
 namespace
@@ -30,10 +30,15 @@ struct calendar_api
   template <typename Config> static microhal::result<microhal::rtc::date_time> get_date_time() noexcept
   {
     if (read_status != status::ok)
+    {
       return read_status;
+    }
     return current;
   }
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static status set_time(std::uint8_t hour, std::uint8_t minute, std::uint8_t second) noexcept
   {
     current.hour = hour;
@@ -48,7 +53,9 @@ struct calendar_api
   template <typename Config, auto Handler> static status enable_periodic_irq(std::uint32_t frequency) noexcept
   {
     if (frequency != 8U)
+    {
       return status::invalid_argument;
+    }
     Handler(status::ok);
     return status::ok;
   }
@@ -69,19 +76,21 @@ struct usb_api
   static inline status state{status::busy};
   static inline bool failed_abort{}, stalled{};
   static inline unsigned controls{};
-  template <typename Config> static status endpoint_status(std::uint8_t) noexcept
+  template <typename Config> static status endpoint_status(std::uint8_t /*unused*/) noexcept
   {
     return state;
   }
-  template <typename Config> static status endpoint_abort(std::uint8_t) noexcept
+  template <typename Config> static status endpoint_abort(std::uint8_t /*unused*/) noexcept
   {
     ++controls;
     if (failed_abort)
+    {
       return status::timeout;
+    }
     state = status::ok;
     return status::ok;
   }
-  template <typename Config> static status endpoint_stall(std::uint8_t, bool enabled) noexcept
+  template <typename Config> static status endpoint_stall(std::uint8_t /*unused*/, bool enabled) noexcept
   {
     ++controls;
     stalled = enabled;
@@ -100,16 +109,19 @@ struct differential_api
   static inline std::int16_t sample{};
   static inline status error{status::ok};
   static inline unsigned reads{};
-  template <typename Config> static microhal::result<std::uint16_t> read_blocking(std::uint8_t) noexcept
+  template <typename Config> static microhal::result<std::uint16_t> read_blocking(std::uint8_t /*unused*/) noexcept
   {
     ++reads;
     return status::error;
   }
-  template <typename Config> static microhal::result<std::int16_t> read_differential_blocking(std::uint8_t) noexcept
+  template <typename Config>
+  static microhal::result<std::int16_t> read_differential_blocking(std::uint8_t /*unused*/) noexcept
   {
     ++reads;
     if (error != status::ok)
+    {
       return error;
+    }
     return sample;
   }
 };
@@ -122,7 +134,9 @@ struct entropy_api
   template <typename Config> static microhal::result<std::uint32_t> read_random() noexcept
   {
     if (error != status::ok)
+    {
       return error;
+    }
     return 0U;
   }
 };
@@ -193,7 +207,7 @@ int main()
   {
     if (!condition)
     {
-      std::printf("FAIL: %s\n", message);
+      std::cout << "FAIL: " << message << '\n';
       ++failures;
     }
   };

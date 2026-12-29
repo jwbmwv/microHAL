@@ -8,12 +8,15 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <span>
 #include <string_view>
 
 // NuttX RTOS driver includes - conditional compilation when building for NuttX
@@ -148,8 +151,23 @@ static const char* runtime_device_path(char* storage, const std::size_t capacity
       }
       return 0U;
     }();
-    const int length = std::snprintf(storage, capacity, "/dev/%s%u", device_name, instance);
-    return ((length >= 0) && (static_cast<std::size_t>(length) < capacity)) ? storage : nullptr;
+    constexpr std::string_view prefix{"/dev/"};
+    const std::string_view name{device_name};
+    if (capacity <= prefix.size() + 1U || name.size() >= capacity - prefix.size() - 1U)
+    {
+      return nullptr;
+    }
+    std::span output{storage, capacity};
+    std::ranges::copy(prefix, output.begin());
+    std::ranges::copy(name, output.subspan(prefix.size()).begin());
+    auto digits = output.subspan(prefix.size() + name.size());
+    const auto result = std::to_chars(digits.data(), &digits.back(), instance);
+    if (result.ec != std::errc{})
+    {
+      return nullptr;
+    }
+    *result.ptr = '\0';
+    return storage;
   }
 }
 
@@ -607,6 +625,9 @@ struct spi_api final
 
   /// @brief Transfers data using the configured peripheral.
   template <typename Config>
+  // The receive contract requires writable storage even in builds
+  // without the driver.
+  // NOLINTNEXTLINE(readability-non-const-parameter)
   static status transfer(const std::uint8_t* tx_data, std::uint8_t* rx_data, const std::size_t length) noexcept
   {
 #if defined(__NUTTX__) && defined(CONFIG_SPI) && defined(CONFIG_SPI_DRIVER) && defined(CONFIG_SPI_EXCHANGE)
@@ -890,7 +911,7 @@ struct uart_api final
   }
 
   /// @brief Configures the selected backend resource.
-  template <typename Config> static status configure(const int fd) noexcept
+  template <typename Config> static status configure(const int descriptor) noexcept
   {
 #if defined(__NUTTX__) && (defined(CONFIG_SERIAL) || defined(CONFIG_USART3_SERIAL_CONSOLE))
     if constexpr (requires {
@@ -911,7 +932,7 @@ struct uart_api final
     struct termios settings
     {
     };
-    if (tcgetattr(fd, &settings) < 0)
+    if (tcgetattr(descriptor, &settings) < 0)
     {
       return status::error;
     }
@@ -945,14 +966,14 @@ struct uart_api final
     settings.c_cc[VMIN] = 0;
     settings.c_cc[VTIME] = 0;
     if ((cfsetispeed(&settings, speed) < 0) || (cfsetospeed(&settings, speed) < 0) ||
-        (tcsetattr(fd, TCSANOW, &settings) < 0))
+        (tcsetattr(descriptor, TCSANOW, &settings) < 0))
     {
       return status::error;
     }
     return status::ok;
 #else
     (void)sizeof(Config);
-    (void)fd;
+    (void)descriptor;
     return status::unsupported;
 #endif
   }
@@ -977,6 +998,9 @@ struct uart_api final
 
   /// @brief Transfers data using the configured peripheral.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static status transfer(const std::uint8_t* data, const std::size_t length, const short events,
                          const bool write_transfer) noexcept
   {
@@ -1117,6 +1141,9 @@ struct rtc_api final
 
   /// @brief Sets the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool set_time(const std::uint8_t hours, const std::uint8_t minutes, const std::uint8_t seconds) noexcept
   {
 #if defined(__NUTTX__) && defined(CONFIG_RTC) && defined(CONFIG_RTC_DRIVER)
@@ -1152,6 +1179,9 @@ struct rtc_api final
 
   /// @brief Returns the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool get_time(std::uint8_t& hours, std::uint8_t& minutes, std::uint8_t& seconds) noexcept
   {
 #if defined(__NUTTX__) && defined(CONFIG_RTC) && defined(CONFIG_RTC_DRIVER)
@@ -1305,6 +1335,9 @@ struct flash_api final
 #endif
 
   /// @brief Erases the requested storage range.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static status erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
   {
 #if defined(__NUTTX__) && defined(CONFIG_MTD)
@@ -1815,6 +1848,9 @@ struct dac_api final
   }
 
   /// @brief Writes data using the configured backend.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static status write(const std::uint16_t value, const std::uint8_t channel) noexcept
   {
 #if defined(__NUTTX__) && defined(CONFIG_DAC)
@@ -2047,6 +2083,9 @@ struct can_api final
   }
 
   /// @brief Reports that this operation is unsupported by the backend.
+  // The receive contract requires writable storage even in builds
+  // without the driver.
+  // NOLINTNEXTLINE(readability-non-const-parameter)
   template <typename Config> static status receive(std::uint8_t* data, std::size_t& length) noexcept
   {
     (void)sizeof(Config);
@@ -2057,10 +2096,14 @@ struct can_api final
 
   /// @brief Reports that this operation is unsupported by the backend.
   template <typename Config>
-  static status configure_filter(const std::uint32_t id, const std::uint32_t mask, const std::uint8_t fifo) noexcept
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  static status configure_filter(const std::uint32_t identifier, const std::uint32_t mask,
+                                 const std::uint8_t fifo) noexcept
   {
     (void)sizeof(Config);
-    (void)id;
+    (void)identifier;
     (void)mask;
     (void)fifo;
     return status::unsupported;
@@ -2465,6 +2508,9 @@ struct sd_api final
 
   /// @brief Returns false because this backend does not implement the operation.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
     (void)start_block;
@@ -2513,6 +2559,9 @@ struct dma_api final
 
   /// @brief Returns false because DMA transfers are not implemented.
   template <typename Config, auto Handler>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool start_transfer(const std::uint32_t src_addr, const std::uint32_t dst_addr,
                              const std::uint32_t length) noexcept
   {

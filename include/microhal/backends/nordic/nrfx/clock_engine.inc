@@ -9,19 +9,25 @@ struct rcc_api final
   template <typename Config> static constexpr bool owned() noexcept
   {
     if constexpr (requires { Config::binding::owns_clock; })
+    {
       return Config::binding::owns_clock;
+    }
     return false;
   }
   /// @copybrief microhal::rcc::clock_controller::configure
   template <typename Config> static status configure() noexcept
   {
     if constexpr (!owned<Config>())
+    {
       return status::unsupported;
+    }
     else
     {
       // Generic PLL M/N/P parameters have no meaning on Nordic clock hardware.
       if (Config::enable_pll || static_cast<std::uint8_t>(Config::source) > 1U)
+      {
         return status::unsupported;
+      }
 #if MICROHAL_NORDIC_HAS_CLOCK && (defined(NRF52840_XXAA) || defined(NRF5340_XXAA_APPLICATION))
 #if defined(NRF52840_XXAA)
       if (Config::system_clock_hz != 64000000U)
@@ -113,9 +119,13 @@ private:
   static status domain(peripheral_kind peripheral, std::uint8_t instance, bool enable) noexcept
   {
     if constexpr (!owned<Config>())
+    {
       return status::unsupported;
+    }
     if (instance != 0U)
+    {
       return status::invalid_argument;
+    }
 #if MICROHAL_NORDIC_HAS_CLOCK
     // Nordic has shared clock domains, not independently gateable peripheral bus clocks.
     // RTC is the only public peripheral mapped to an independently startable LF domain.

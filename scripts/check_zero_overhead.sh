@@ -36,7 +36,7 @@ object="${work_dir}/probe.o"
 
 "${compiler}" \
   -std=c++20 -O2 -fno-exceptions -fno-rtti \
-  -I "${repo_root}/include" \
+  -I "${repo_root}/include" ${MICROUTIL_INCLUDE_DIR:+-I "$MICROUTIL_INCLUDE_DIR"} \
   -DMICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1 \
   -c "${repo_root}/tests/zero_overhead_probe.cpp" \
   -o "${object}" \
@@ -45,13 +45,16 @@ object="${work_dir}/probe.o"
 # Extract one function's instructions, normalising away everything that is not the instruction
 # stream itself: addresses, raw opcode bytes, objdump's "# <symbol+offset>" annotations, and branch
 # target addresses (which necessarily differ because the two functions sit at different offsets).
+# Arm objdump annotates literal-pool loads with "@ (addr <symbol+offset>)"; "@" never appears
+# inside Arm instruction syntax, so the comment is stripped from the first whitespace-preceded "@"
+# without masking the "#" immediates that Arm instructions do contain.
 extract() {
-  "${objdump_tool}" --disassemble="$1" "${object}" \
+  "${objdump_tool}" --no-show-raw-insn --disassemble="$1" "${object}" \
     | sed -n '/>:$/,$p' \
     | tail -n +2 \
     | sed -E 's/^[[:space:]]*[0-9a-f]+:[[:space:]]*//' \
-    | sed -E 's/^(([0-9a-f]{2}|[0-9a-f]{4})[[:space:]]+)+//' \
-    | sed -E 's/#.*$//' \
+    | sed -E 's/[[:space:]]+# [0-9a-f]+ <.*$//' \
+    | sed -E 's/[[:space:]]+@ .*$//' \
     | sed -E 's/<[^>]*>//g' \
     | sed -E 's/[[:space:]]+/ /g' \
     | sed -E 's/^ //; s/ $//' \

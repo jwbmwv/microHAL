@@ -7,13 +7,15 @@ template <typename Config> static status tx_status() noexcept
 {
 #if MICROHAL_NORDIC_HAS_UARTE
   if (Config::instance_index >= std::size(detail::uarte_instances))
+  {
     return status::invalid_argument;
+  }
   if (!nrfx_uarte_init_check(&detail::uarte_instances[Config::instance_index]))
+  {
     return status::unsupported;
+  }
   auto& state = detail::uarte_states[Config::instance_index].tx;
-  return state.active.load(std::memory_order_acquire)
-             ? status::busy
-             : (state.complete.load(std::memory_order_acquire) ? state.result : status::ok);
+  return state.current_status();
 #else
   return status::unsupported;
 #endif
@@ -24,13 +26,15 @@ template <typename Config> static status rx_status() noexcept
 {
 #if MICROHAL_NORDIC_HAS_UARTE
   if (Config::instance_index >= std::size(detail::uarte_instances))
+  {
     return status::invalid_argument;
+  }
   if (!nrfx_uarte_init_check(&detail::uarte_instances[Config::instance_index]))
+  {
     return status::unsupported;
+  }
   auto& state = detail::uarte_states[Config::instance_index].rx;
-  return state.active.load(std::memory_order_acquire)
-             ? status::busy
-             : (state.complete.load(std::memory_order_acquire) ? state.result : status::ok);
+  return state.current_status();
 #else
   return status::unsupported;
 #endif
@@ -41,23 +45,33 @@ template <typename Config> static status abort_tx() noexcept
 {
 #if MICROHAL_NORDIC_HAS_UARTE
   if (Config::instance_index >= std::size(detail::uarte_instances))
+  {
     return status::invalid_argument;
+  }
   auto& state = detail::uarte_states[Config::instance_index];
   if (state.instance == nullptr || !nrfx_uarte_init_check(state.instance))
+  {
     return status::unsupported;
+  }
   if (!state.tx.active.load())
+  {
     return status::ok;
+  }
   const auto generation = state.tx.generation.load(std::memory_order_acquire);
   state.tx_cancelled = true;
   const auto error = nrfx_uarte_tx_abort(state.instance, true);
   if (error != 0)
   {
     if (state.tx.generation.load(std::memory_order_acquire) == generation)
+    {
       state.tx_cancelled = false;
+    }
     return detail::driver_result(error);
   }
   if (state.tx.active.load() && state.tx.generation.load(std::memory_order_acquire) == generation)
+  {
     state.tx.finish(status::error);
+  }
   return status::ok;
 #else
   return status::unsupported;
@@ -69,19 +83,27 @@ template <typename Config> static status abort_rx() noexcept
 {
 #if MICROHAL_NORDIC_HAS_UARTE
   if (Config::instance_index >= std::size(detail::uarte_instances))
+  {
     return status::invalid_argument;
+  }
   auto& state = detail::uarte_states[Config::instance_index];
   if (state.instance == nullptr || !nrfx_uarte_init_check(state.instance))
+  {
     return status::unsupported;
+  }
   if (!state.rx.active.load())
+  {
     return status::ok;
+  }
   const auto generation = state.rx.generation.load(std::memory_order_acquire);
   state.rx_cancelled = true;
   const auto error = nrfx_uarte_rx_abort(state.instance, true, true);
   if (error != 0)
   {
     if (state.rx.generation.load(std::memory_order_acquire) == generation)
+    {
       state.rx_cancelled = false;
+    }
     return detail::driver_result(error);
   }
   // Synchronous abort returns ownership even when the driver has no pending event.
@@ -94,7 +116,9 @@ template <typename Config> static status abort_rx() noexcept
     state.idle = false;
     state.rx.finish(status::error);
     if (callback != nullptr)
+    {
       callback(status::error, state.received);
+    }
   }
   return status::ok;
 #else
@@ -105,19 +129,21 @@ template <typename Config> static status abort_rx() noexcept
 /// @brief Attempts to cancel the active peripheral operation.
 template <typename Config> static status abort() noexcept
 {
-  const auto tx = abort_tx<Config>();
-  const auto rx = abort_rx<Config>();
-  return tx == status::ok ? rx : tx;
+  const auto transmit_buffer = abort_tx<Config>();
+  const auto receive_buffer = abort_rx<Config>();
+  return transmit_buffer == status::ok ? receive_buffer : transmit_buffer;
 }
 
 /// @brief Queries the current or most recently completed transfer status.
 template <typename Config> static status transfer_status() noexcept
 {
-  const auto tx = tx_status<Config>();
-  const auto rx = rx_status<Config>();
-  if (tx == status::busy || rx == status::busy)
+  const auto transmit_buffer = tx_status<Config>();
+  const auto receive_buffer = rx_status<Config>();
+  if (transmit_buffer == status::busy || receive_buffer == status::busy)
+  {
     return status::busy;
-  return tx == status::ok ? rx : tx;
+  }
+  return transmit_buffer == status::ok ? receive_buffer : transmit_buffer;
 }
 
 /// @brief Starts the configured receive operation.
@@ -127,13 +153,19 @@ static status start_receive(std::span<std::uint8_t> buffer) noexcept
 #if MICROHAL_NORDIC_HAS_UARTE
   if (Config::instance_index >= std::size(detail::uarte_instances) || buffer.empty() ||
       !detail::serial_count_valid(buffer.size()) || (Circular && (buffer.size() < 2U || buffer.size() % 2U != 0U)))
+  {
     return status::invalid_argument;
+  }
   auto& instance = detail::uarte_instances[Config::instance_index];
   if (!nrfx_uarte_init_check(&instance))
+  {
     return status::unsupported;
+  }
   auto& state = detail::uarte_states[Config::instance_index];
   if (!state.rx.begin(nullptr))
+  {
     return status::busy;
+  }
   state.rx_cancelled = false;
   state.rx_error = false;
   state.rx_result = status::ok;
@@ -147,20 +179,30 @@ static status start_receive(std::span<std::uint8_t> buffer) noexcept
   // Circular RX is double-buffered. An optional timeout additionally emits partial buffers.
   auto result = detail::uarte_timeout_acquire<Config>(state);
   if constexpr (Circular)
+  {
     if (result == status::unsupported)
+    {
       result = status::ok;
+    }
+  }
   if (result == status::ok)
+  {
     result = detail::driver_result(nrfx_uarte_rx_buffer_set(&instance, buffer.data(), state.rx_size));
+  }
   if (result == status::ok)
+  {
     result = detail::driver_result(
         nrfx_uarte_rx_enable(&instance, Circular ? NRFX_UARTE_RX_ENABLE_CONT : NRFX_UARTE_RX_ENABLE_STOP_ON_END));
+  }
   if (result != status::ok)
   {
     state.receive = nullptr;
     detail::uarte_timeout_release(state);
     (void)nrfx_uarte_rx_abort(&instance, true, true);
     if (state.rx.active.load())
+    {
       state.rx.finish(result);
+    }
   }
   return result;
 #else

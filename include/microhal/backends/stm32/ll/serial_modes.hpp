@@ -26,6 +26,11 @@ using detail::stream_dma;
 
 struct serial_guard
 {
+  serial_guard(const serial_guard&) = delete;
+  serial_guard& operator=(const serial_guard&) = delete;
+  serial_guard(serial_guard&&) = delete;
+  serial_guard& operator=(serial_guard&&) = delete;
+
 #if defined(__arm__) || defined(__thumb__)
   std::uint32_t mask{};
   /// @brief Creates a guard for the current interrupt state.
@@ -50,33 +55,49 @@ struct serial_guard
 template <typename Config> consteval std::uint32_t serial_identity() noexcept
 {
   if constexpr (requires { Config::instance_index; })
+  {
     return Config::instance_index;
+  }
   else if constexpr (requires { Config::base_address; })
+  {
     return static_cast<std::uint32_t>(Config::base_address);
+  }
   else if constexpr (requires { Config::binding::base_address; })
+  {
     return static_cast<std::uint32_t>(Config::binding::base_address);
+  }
   else
+  {
     static_assert(dependent_false_v<Config>, "STM32 LL serial requires an instance index or register binding");
+  }
 }
 /// @brief Names the board binding used by the serial backend.
 template <peripheral_kind Kind, typename Config> using serial_board = serial_binding<Kind, serial_identity<Config>()>;
 /// @brief Selects the DMA resource for the serial transfer.
-template <peripheral_kind Kind, typename Config> serial_dma_resource serial_dma(const bool tx) noexcept
+template <peripheral_kind Kind, typename Config> serial_dma_resource serial_dma(const bool is_transmit) noexcept
 {
   using board = serial_board<Kind, Config>;
-  if (tx)
+  if (is_transmit)
   {
     if constexpr (requires { board::tx_dma(); })
+    {
       return board::tx_dma();
+    }
     else if constexpr (requires { Config::binding::tx_dma(); })
+    {
       return Config::binding::tx_dma();
+    }
   }
   else
   {
     if constexpr (requires { board::rx_dma(); })
+    {
       return board::rx_dma();
+    }
     else if constexpr (requires { Config::binding::rx_dma(); })
+    {
       return Config::binding::rx_dma();
+    }
   }
   return {};
 }
@@ -84,13 +105,21 @@ template <peripheral_kind Kind, typename Config> serial_dma_resource serial_dma(
 template <peripheral_kind Kind, typename Config> std::uint32_t serial_clock() noexcept
 {
   if constexpr (requires { serial_board<Kind, Config>::source_clock_hz(); })
+  {
     return serial_board<Kind, Config>::source_clock_hz();
+  }
   else if constexpr (requires { Config::source_clock_hz; })
+  {
     return Config::source_clock_hz;
+  }
   else if constexpr (requires { Config::binding::source_clock_hz(); })
+  {
     return Config::binding::source_clock_hz();
+  }
   else
+  {
     return 0U;
+  }
 }
 /// @brief Reports whether the serial binding provides a time source.
 template <peripheral_kind Kind, typename Config>
@@ -100,51 +129,90 @@ constexpr bool serial_has_time =
 template <peripheral_kind Kind, typename Config> std::uint32_t serial_now() noexcept
 {
   if constexpr (requires { serial_board<Kind, Config>::now_ms(); })
+  {
     return serial_board<Kind, Config>::now_ms();
+  }
   else if constexpr (requires { Config::binding::now_ms(); })
+  {
     return Config::binding::now_ms();
+  }
   else
+  {
     return 0U;
+  }
 }
 /// @brief Reports whether the serial configuration selects slave mode.
 template <typename Config> constexpr bool serial_slave()
 {
   if constexpr (requires { Config::is_slave; })
+  {
     return Config::is_slave;
+  }
   else
+  {
     return false;
+  }
 }
 /// @brief Returns the serial timeout selected by the configuration.
 template <typename Config> constexpr std::uint32_t serial_timeout()
 {
   if constexpr (requires { Config::timeout_ms; })
+  {
     return Config::timeout_ms;
+  }
   else
+  {
     return 1000U;
+  }
 }
 /// @brief Returns the serial instance selected by the configuration.
 template <peripheral_kind Kind, typename Peripheral, typename Config> Peripheral* serial_instance() noexcept
 {
   if constexpr (requires { Config::instance(); })
+  {
     return Config::instance();
+  }
   else if constexpr (requires { Config::base_address; })
+  {
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     return reinterpret_cast<Peripheral*>(Config::base_address);
+  }
   else if constexpr (requires { Config::binding::base_address; })
+  {
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     return reinterpret_cast<Peripheral*>(Config::binding::base_address);
+  }
   else if constexpr (requires { serial_board<Kind, Config>::instance(); })
+  {
     return serial_board<Kind, Config>::instance();
+  }
   else if constexpr (requires { serial_board<Kind, Config>::base_address; })
+  {
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     return reinterpret_cast<Peripheral*>(serial_board<Kind, Config>::base_address);
+  }
   else
+  {
     static_assert(dependent_false_v<Config>, "STM32 LL serial requires a board peripheral register binding");
+  }
 }
 /// @brief Completes the active serial operation.
 template <auto Handler> void serial_complete(const status value) noexcept
 {
   if constexpr (requires { Handler(value); })
+  {
     Handler(value);
+  }
   else if constexpr (requires { Handler(); })
+  {
     Handler();
+  }
 }
 
 struct bus_dma_resources
@@ -156,8 +224,8 @@ template <peripheral_kind Kind> struct serial_operation
 {
   std::atomic<bool> active{false};
   std::atomic<status> result{status::ok};
-  std::span<const std::uint8_t> tx{};
-  std::span<std::uint8_t> rx{};
+  std::span<const std::uint8_t> tx;
+  std::span<std::uint8_t> rx;
   std::size_t written{}, received{}, reported{};
   std::uint32_t started{}, generation{};
   std::uint16_t address{};
@@ -170,7 +238,7 @@ template <peripheral_kind Kind> struct serial_operation
   dma_type* dma{};
 
   /// @brief Attempts to claim the associated backend resource.
-  bool claim(const serial_guard&) noexcept
+  bool claim(const serial_guard& /*unused*/) noexcept
   {
 #if defined(__arm__) || defined(__thumb__)
     if (active.load(std::memory_order_relaxed))
@@ -196,12 +264,16 @@ template <peripheral_kind Kind> struct serial_operation
     result.store(status::busy, std::memory_order_relaxed);
   }
   /// @brief Stops the DMA for the serial transfer.
-  bool stop_dma() const noexcept
+  [[nodiscard]] bool stop_dma() const noexcept
   {
     if (!dma)
+    {
       return true;
+    }
     if constexpr (Kind == peripheral_kind::uart)
+    {
       return dma->stop();
+    }
     else
     {
       const bool tx_stopped = dma->tx.stop();
@@ -221,16 +293,20 @@ template <peripheral_kind Kind> struct serial_operation
     completion = nullptr;
     data_completion = nullptr;
     active.store(false, std::memory_order_release);
-    if (callback)
+    if (callback != nullptr)
+    {
       callback(value);
-    if (data_callback)
+    }
+    if (data_callback != nullptr)
+    {
       data_callback(value, data);
+    }
   }
 };
 /// @brief Stores the state of a configured serial transfer.
 template <peripheral_kind Kind, std::uint32_t Instance> struct serial_storage
 {
-  static inline serial_operation<Kind> bus{}, tx{}, rx{};
+  static inline serial_operation<Kind> bus{}, transmit{}, receive{};
   // Ownership is shared across modes. Only DMA submissions instantiate the register descriptors.
   static inline bus_dma_resources bus_dma{};
   static inline serial_dma_resource tx_dma{}, rx_dma{};
@@ -246,12 +322,12 @@ template <> struct native_serial_engine<peripheral_kind::uart>
   /// @brief Returns the transmit state for the selected transfer.
   template <typename C> static auto& tx()
   {
-    return serial_storage<peripheral_kind::uart, serial_identity<C>()>::tx;
+    return serial_storage<peripheral_kind::uart, serial_identity<C>()>::transmit;
   }
   /// @brief Returns the receive state for the selected transfer.
   template <typename C> static auto& rx()
   {
-    return serial_storage<peripheral_kind::uart, serial_identity<C>()>::rx;
+    return serial_storage<peripheral_kind::uart, serial_identity<C>()>::receive;
   }
   /// @brief Returns the device selected by the configuration.
   template <typename C> static auto* device()
@@ -263,82 +339,104 @@ template <> struct native_serial_engine<peripheral_kind::uart>
   {
     serial_guard guard;
     if (tx<C>().active || rx<C>().active)
+    {
       return status::busy;
-    auto* p = device<C>();
+    }
+    auto* peripheral = device<C>();
     const auto clock = serial_clock<peripheral_kind::uart, C>();
     if (!clock)
+    {
       return status::unsupported;
+    }
     if (C::stop_bits != uart_stop_bits::one && C::stop_bits != uart_stop_bits::two)
+    {
       return status::unsupported;
+    }
     bool low_power = false;
 #if defined(LPUART1_BASE)
-    low_power = reinterpret_cast<std::uintptr_t>(p) == LPUART1_BASE;
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    low_power = reinterpret_cast<std::uintptr_t>(peripheral) == LPUART1_BASE;
 #endif
 #if defined(LPUART2_BASE)
-    low_power = low_power || reinterpret_cast<std::uintptr_t>(p) == LPUART2_BASE;
+    low_power = low_power || reinterpret_cast<std::uintptr_t>(peripheral) == LPUART2_BASE;
 #endif
     if constexpr (requires { C::require_lpuart; })
+    {
       if (C::require_lpuart && !low_power)
+      {
         return status::unsupported;
+      }
+    }
+#if !defined(USART_CR1_FIFOEN)
     if constexpr (requires { C::require_fifo; })
+    {
       if (C::require_fifo)
       {
-#if !defined(USART_CR1_FIFOEN)
         return status::unsupported;
-#endif
       }
+    }
+#endif
     if (C::baud_rate == 0U)
+    {
       return status::invalid_argument;
+    }
     const auto divider = low_power ? (static_cast<std::uint64_t>(clock) * 256U + C::baud_rate / 2U) / C::baud_rate
                                    : (clock + C::baud_rate / 2U) / C::baud_rate;
     if (low_power ? divider < 0x300U || divider > 0xFFFFFU : divider < 16U || divider > 65535U)
+    {
       return status::invalid_argument;
-    p->CR1 = 0U;
-    p->CR2 = (C::stop_bits == uart_stop_bits::two ? USART_CR2_STOP_1 : 0U);
-    p->CR3 = 0U;
-    p->BRR = static_cast<std::uint32_t>(divider);
+    }
+    peripheral->CR1 = 0U;
+    peripheral->CR2 = (C::stop_bits == uart_stop_bits::two ? USART_CR2_STOP_1 : 0U);
+    peripheral->CR3 = 0U;
+    peripheral->BRR = static_cast<std::uint32_t>(divider);
 #if defined(USART_PRESC_PRESCALER)
-    p->PRESC = 0U;
+    peripheral->PRESC = 0U;
 #endif
     // Byte payloads retain eight data bits when parity is enabled.
-    p->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE |
-             (C::parity == uart_parity::none
-                  ? 0U
-                  : USART_CR1_PCE | USART_CR1_M | (C::parity == uart_parity::odd ? USART_CR1_PS : 0U));
+    peripheral->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE |
+                      (C::parity == uart_parity::none
+                           ? 0U
+                           : USART_CR1_PCE | USART_CR1_M | (C::parity == uart_parity::odd ? USART_CR1_PS : 0U));
 #if defined(USART_CR1_FIFOEN)
     if constexpr (requires { C::require_fifo; })
       if (C::require_fifo)
-        p->CR1 = p->CR1 | USART_CR1_FIFOEN;
+        peripheral->CR1 = peripheral->CR1 | USART_CR1_FIFOEN;
 #endif
     return status::ok;
   }
   /// @brief Returns the flags associated with the selected transfer.
-  static volatile std::uint32_t& flags(USART_TypeDef* p) noexcept
+  static volatile std::uint32_t& flags(USART_TypeDef* peripheral) noexcept
   {
 #if defined(USART_ISR_RXNE) || defined(USART_ISR_RXNE_RXFNE)
-    return p->ISR;
+    return peripheral->ISR;
 #else
-    return p->SR;
+    return peripheral->SR;
 #endif
   }
   /// @brief Returns the peripheral data-register address used by DMA.
-  static std::uintptr_t data_address(USART_TypeDef* p, bool transmit) noexcept
+  static std::uintptr_t data_address(USART_TypeDef* peripheral, bool transmit) noexcept
   {
 #if defined(USART_ISR_RXNE) || defined(USART_ISR_RXNE_RXFNE)
-    return reinterpret_cast<std::uintptr_t>(transmit ? &p->TDR : &p->RDR);
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    return reinterpret_cast<std::uintptr_t>(transmit ? &peripheral->TDR : &peripheral->RDR);
 #else
     (void)transmit;
-    return reinterpret_cast<std::uintptr_t>(&p->DR);
+    return reinterpret_cast<std::uintptr_t>(&peripheral->DR);
 #endif
   }
   /// @brief Clears the flags for the UART peripheral.
-  static void clear_flags(USART_TypeDef* p, const std::uint32_t mask) noexcept
+  static void clear_flags(USART_TypeDef* peripheral, const std::uint32_t mask) noexcept
   {
 #if defined(USART_ICR_IDLECF)
-    p->ICR = mask;
+    peripheral->ICR = mask;
 #else
-    const volatile auto sr = p->SR;
-    const volatile auto dr = p->DR;
+    const volatile auto sr = peripheral->SR;
+    const volatile auto dr = peripheral->DR;
     (void)sr;
     (void)dr;
     (void)mask;
@@ -347,26 +445,31 @@ template <> struct native_serial_engine<peripheral_kind::uart>
   /// @brief Disables the selected backend resource.
   template <typename C> static void disable(const bool transmit) noexcept
   {
-    auto* p = device<C>();
-    p->CR1 = p->CR1 & ~(transmit ? ((1U << 7U) | USART_CR1_TCIE) : ((1U << 5U) | USART_CR1_IDLEIE | USART_CR1_PEIE));
-    p->CR3 = p->CR3 & ~(transmit ? USART_CR3_DMAT : USART_CR3_DMAR);
+    auto* peripheral = device<C>();
+    peripheral->CR1 = peripheral->CR1 &
+                      ~(transmit ? ((1U << 7U) | USART_CR1_TCIE) : ((1U << 5U) | USART_CR1_IDLEIE | USART_CR1_PEIE));
+    peripheral->CR3 = peripheral->CR3 & ~(transmit ? USART_CR3_DMAT : USART_CR3_DMAR);
     if (transmit ? !rx<C>().active : !tx<C>().active)
-      p->CR3 = p->CR3 & ~USART_CR3_EIE;
+    {
+      peripheral->CR3 = peripheral->CR3 & ~USART_CR3_EIE;
+    }
   }
   /// @brief Cancels the active transfer and updates its completion state.
   template <typename C> static status cancel(const bool transmit, const status reason) noexcept
   {
     serial_guard guard;
-    auto& s = transmit ? tx<C>() : rx<C>();
-    if (!s.active)
-      return status::ok;
-    disable<C>(transmit);
-    if (!s.stop_dma())
+    auto& session = transmit ? tx<C>() : rx<C>();
+    if (!session.active)
     {
-      s.result = status::io_error;
+      return status::ok;
+    }
+    disable<C>(transmit);
+    if (!session.stop_dma())
+    {
+      session.result = status::io_error;
       return status::io_error;
     }
-    s.finish(reason);
+    session.finish(reason);
     return status::ok;
   }
   /// @brief Attempts to abort the transmit for the UART peripheral.
@@ -382,8 +485,52 @@ template <> struct native_serial_engine<peripheral_kind::uart>
   /// @brief Attempts to cancel the active peripheral operation.
   template <typename C> static status abort() noexcept
   {
-    const auto a = abort_tx<C>(), b = abort_rx<C>();
-    return a == status::ok ? b : a;
+    const auto first = abort_tx<C>();
+    const auto second = abort_rx<C>();
+    return first == status::ok ? second : first;
+  }
+  template <typename C>
+  static status arm_uart_dma(std::span<const std::uint8_t> output, std::span<std::uint8_t> input,
+                             bool circular) noexcept
+  {
+    const bool transmit = !output.empty();
+    auto& session = transmit ? tx<C>() : rx<C>();
+    const auto size = transmit ? output.size() : input.size();
+    auto* peripheral = device<C>();
+    using storage = serial_storage<peripheral_kind::uart, serial_identity<C>()>;
+    auto& resource = transmit ? storage::tx_dma : storage::rx_dma;
+    resource = serial_dma<peripheral_kind::uart, C>(transmit);
+    auto& opposite = transmit ? rx<C>() : tx<C>();
+    if (opposite.active && opposite.dma && resource && resource.control == opposite.dma->control)
+    {
+      session.completion = nullptr;
+      session.data_completion = nullptr;
+      session.finish(status::invalid_argument);
+      return status::invalid_argument;
+    }
+    session.dma = &resource;
+    const auto result = resource.start(data_address(peripheral, transmit),
+                                       // The register
+                                       // interface encodes pointers as numeric addresses.
+                                       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                                       reinterpret_cast<std::uintptr_t>(transmit ? output.data() : input.data()), size,
+                                       transmit, circular);
+    if (result != status::ok)
+    {
+      session.completion = nullptr;
+      session.data_completion = nullptr;
+      if (session.stop_dma())
+      {
+        session.finish(result);
+      }
+      else
+      {
+        session.result = status::io_error;
+      }
+      return result;
+    }
+    peripheral->CR3 = peripheral->CR3 | (transmit ? USART_CR3_DMAT : USART_CR3_DMAR);
+    return status::ok;
   }
   /// @brief Submits the configured transfer to the backend driver.
   template <typename C, auto H>
@@ -391,77 +538,76 @@ template <> struct native_serial_engine<peripheral_kind::uart>
                        bool circular = false) noexcept
   {
     const bool transmit = !output.empty();
-    auto& s = transmit ? tx<C>() : rx<C>();
+    auto& session = transmit ? tx<C>() : rx<C>();
     const auto size = transmit ? output.size() : input.size();
     if (!size || size > 65535U || (circular && (size < 2U || size % 2U)))
+    {
       return status::invalid_argument;
+    }
     constexpr auto mode = configured_transfer_mode<C>();
     if (circular && mode != transfer_mode::dma)
+    {
       return status::unsupported;
+    }
     if constexpr (mode == transfer_mode::polled || std::is_same_v<decltype(H), std::nullptr_t>)
+    {
       if constexpr (!serial_has_time<peripheral_kind::uart, C>)
+      {
         return status::unsupported;
+      }
+    }
     serial_guard guard;
-    if (!s.claim(guard))
+    if (!session.claim(guard))
+    {
       return status::busy;
-    s.reset();
-    s.tx = output;
-    s.rx = input;
-    s.idle = to_idle;
-    s.circular = circular;
-    s.started = serial_now<peripheral_kind::uart, C>();
+    }
+    session.reset();
+    session.tx = output;
+    session.rx = input;
+    session.idle = to_idle;
+    session.circular = circular;
+    session.started = serial_now<peripheral_kind::uart, C>();
     if constexpr (requires { H(status::ok, input); })
-      s.data_completion = [](status v, std::span<std::uint8_t> data) noexcept { H(v, data); };
+    {
+      session.data_completion = [](status result_status, std::span<std::uint8_t> data) noexcept
+      { H(result_status, data); };
+    }
     else if constexpr (!std::is_same_v<decltype(H), std::nullptr_t>)
-      s.completion = serial_complete<H>;
-    auto* p = device<C>();
+    {
+      session.completion = serial_complete<H>;
+    }
+    auto* peripheral = device<C>();
     if constexpr (mode == transfer_mode::dma)
     {
-      using storage = serial_storage<peripheral_kind::uart, serial_identity<C>()>;
-      auto& resource = transmit ? storage::tx_dma : storage::rx_dma;
-      resource = serial_dma<peripheral_kind::uart, C>(transmit);
-      auto& opposite = transmit ? rx<C>() : tx<C>();
-      if (opposite.active && opposite.dma && resource && resource.control == opposite.dma->control)
+      if (const auto result = arm_uart_dma<C>(output, input, circular); result != status::ok)
       {
-        s.completion = nullptr;
-        s.data_completion = nullptr;
-        s.finish(status::invalid_argument);
-        return status::invalid_argument;
-      }
-      s.dma = &resource;
-      const auto result = resource.start(data_address(p, transmit),
-                                         reinterpret_cast<std::uintptr_t>(transmit ? output.data() : input.data()),
-                                         size, transmit, circular);
-      if (result != status::ok)
-      {
-        s.completion = nullptr;
-        s.data_completion = nullptr;
-        if (s.stop_dma())
-          s.finish(result);
-        else
-          s.result = status::io_error;
         return result;
       }
-      p->CR3 = p->CR3 | (transmit ? USART_CR3_DMAT : USART_CR3_DMAR);
     }
     else
-      p->CR1 = p->CR1 | (transmit ? (1U << 7U) : (1U << 5U) | USART_CR1_PEIE);
+    {
+      peripheral->CR1 = peripheral->CR1 | (transmit ? (1U << 7U) : (1U << 5U) | USART_CR1_PEIE);
+    }
     if (to_idle || circular)
     {
-      clear_flags(p, 1U << 4U);
-      p->CR1 = p->CR1 | USART_CR1_IDLEIE;
+      clear_flags(peripheral, 1U << 4U);
+      peripheral->CR1 = peripheral->CR1 | USART_CR1_IDLEIE;
     }
-    p->CR3 = p->CR3 | USART_CR3_EIE;
+    peripheral->CR3 = peripheral->CR3 | USART_CR3_EIE;
     return status::ok;
   }
   /// @brief Checks the deadline for the active operation.
   template <typename C>
-  static void check_deadline(serial_operation<peripheral_kind::uart>& s, const bool transmit) noexcept
+  static void check_deadline(serial_operation<peripheral_kind::uart>& session, const bool transmit) noexcept
   {
     if constexpr (serial_has_time<peripheral_kind::uart, C>)
-      if (s.active && !s.circular &&
-          static_cast<std::uint32_t>(serial_now<peripheral_kind::uart, C>() - s.started) >= serial_timeout<C>())
+    {
+      if (session.active && !session.circular &&
+          static_cast<std::uint32_t>(serial_now<peripheral_kind::uart, C>() - session.started) >= serial_timeout<C>())
+      {
         (void)cancel<C>(transmit, status::timeout);
+      }
+    }
   }
   /// @brief Queries the current or most recently completed transmit status.
   template <typename C> static status tx_status() noexcept
@@ -478,74 +624,91 @@ template <> struct native_serial_engine<peripheral_kind::uart>
   /// @brief Queries the current or most recently completed transfer status.
   template <typename C> static status transfer_status() noexcept
   {
-    const auto a = tx_status<C>(), b = rx_status<C>();
-    if (a == status::busy || b == status::busy)
+    const auto first = tx_status<C>();
+    const auto second = rx_status<C>();
+    if (first == status::busy || second == status::busy)
+    {
       return status::busy;
-    return a == status::ok ? b : a;
+    }
+    return first == status::ok ? second : first;
   }
   /// @brief Reports newly received UART bytes through the data-completion callback.
   template <typename C> static void report(const std::size_t end) noexcept
   {
-    auto& s = rx<C>();
-    if (end > s.reported)
+    auto& session = rx<C>();
+    if (end > session.reported)
     {
-      auto data = s.rx.subspan(s.reported, end - s.reported);
-      s.reported = end;
-      if (s.data_completion)
-        s.data_completion(status::ok, data);
+      auto data = session.rx.subspan(session.reported, end - session.reported);
+      session.reported = end;
+      if (session.data_completion)
+      {
+        session.data_completion(status::ok, data);
+      }
+    }
+  }
+  template <typename C> static void service_dma_direction(auto* session, bool transmit) noexcept
+  {
+    if (!session->active || !session->dma)
+    {
+      return;
+    }
+
+    const auto generation = session->generation;
+    const auto& resource = *session->dma;
+    const auto pending_flags = *resource.flags;
+    *resource.clear = pending_flags & (resource.complete_mask | resource.half_mask | resource.error_mask);
+    if (pending_flags & resource.error_mask)
+    {
+      (void)cancel<C>(transmit, status::io_error);
+      return;
+    }
+    if (!transmit && session->circular)
+    {
+      if (pending_flags & resource.half_mask)
+      {
+        report<C>(session->rx.size() / 2U);
+      }
+      if (!session->active || session->generation != generation)
+      {
+        return;
+      }
+      if (pending_flags & resource.complete_mask)
+      {
+        report<C>(session->rx.size());
+        if (session->active && session->generation == generation)
+        {
+          session->reported = 0U;
+        }
+      }
+    }
+    else if (pending_flags & resource.complete_mask)
+    {
+      if (!resource.stop())
+      {
+        session->result = status::io_error;
+        return;
+      }
+      if (transmit)
+      {
+        p_disable_dma_tx<C>();
+        device<C>()->CR1 = device<C>()->CR1 | USART_CR1_TCIE;
+      }
+      else
+      {
+        disable<C>(false);
+        session->finish(status::ok, session->rx.size());
+      }
     }
   }
   /// @brief Handles the DMA interrupt for the UART peripheral.
   template <typename C> static status handle_dma_interrupt() noexcept
   {
     serial_guard guard;
-    auto& r = rx<C>();
-    auto& t = tx<C>();
-    for (auto* s : {&t, &r})
+    auto& receiver = rx<C>();
+    auto& transmitter = tx<C>();
+    for (auto* session : {&transmitter, &receiver})
     {
-      if (!s->active || !s->dma)
-        continue;
-      const bool transmit = s == &t;
-      const auto generation = s->generation;
-      const auto& resource = *s->dma;
-      const auto f = *resource.flags;
-      *resource.clear = f & (resource.complete_mask | resource.half_mask | resource.error_mask);
-      if (f & resource.error_mask)
-      {
-        (void)cancel<C>(transmit, status::io_error);
-        continue;
-      }
-      if (!transmit && s->circular)
-      {
-        if (f & resource.half_mask)
-          report<C>(s->rx.size() / 2U);
-        if (!s->active || s->generation != generation)
-          continue;
-        if (f & resource.complete_mask)
-        {
-          report<C>(s->rx.size());
-          if (s->active && s->generation == generation)
-            s->reported = 0U;
-        }
-      }
-      else if (f & resource.complete_mask)
-      {
-        if (!resource.stop())
-        {
-          s->result = status::io_error;
-          continue;
-        }
-        if (transmit)
-        {
-          p_disable_dma_tx<C>();
-          device<C>()->CR1 = device<C>()->CR1 | USART_CR1_TCIE;
-        }
-        else
-        {
-          disable<C>(false);
-          s->finish(status::ok, s->rx.size());
-        }
-      }
+      service_dma_direction<C>(session, session == &transmitter);
     }
     return transfer_status<C>();
   }
@@ -554,109 +717,145 @@ template <> struct native_serial_engine<peripheral_kind::uart>
   {
     device<C>()->CR3 = device<C>()->CR3 & ~USART_CR3_DMAT;
   }
-  /// @brief Handles the interrupt for the UART peripheral.
-  template <typename C> static status handle_interrupt() noexcept
+  template <typename C> static void finish_idle_receive() noexcept
   {
-    serial_guard guard;
-    auto* p = device<C>();
-    auto& t = tx<C>();
-    auto& r = rx<C>();
-    auto f = flags(p);
-    if (f & 0xFU)
+    auto& receiver = rx<C>();
+    if (receiver.dma)
     {
-      clear_flags(p, f & 0xFU);
-      // Receiver errors must not cancel an independently owned transmitter.
-      if (r.active)
-        (void)cancel<C>(false, status::io_error);
-    }
-    if (r.active && !r.dma && (f & (1U << 5U)))
-    {
-      r.rx[r.received++] = *reinterpret_cast<volatile std::uint8_t*>(data_address(p, false));
-      if (r.received == r.rx.size())
+      if (receiver.circular)
       {
-        disable<C>(false);
-        r.finish(status::ok, r.received);
-      }
-    }
-    if (r.active && (r.idle || r.circular) && (f & (1U << 4U)))
-    {
-      clear_flags(p, 1U << 4U);
-      if (r.dma)
-      {
-        if (r.circular)
-          report<C>(r.rx.size() - r.dma->remaining());
-        else
-        {
-          disable<C>(false);
-          if (r.stop_dma())
-            r.finish(status::ok, r.rx.size() - r.dma->remaining());
-          else
-            r.result = status::io_error;
-        }
+        report<C>(receiver.rx.size() - receiver.dma->remaining());
       }
       else
       {
         disable<C>(false);
-        r.finish(status::ok, r.received);
+        if (receiver.stop_dma())
+        {
+          receiver.finish(status::ok, receiver.rx.size() - receiver.dma->remaining());
+        }
+        else
+        {
+          receiver.result = status::io_error;
+        }
       }
     }
-    if (t.active && !t.dma && (f & (1U << 7U)) && t.written < t.tx.size())
+    else
     {
-      *reinterpret_cast<volatile std::uint8_t*>(data_address(p, true)) = t.tx[t.written++];
-      if (t.written == t.tx.size())
-        p->CR1 = (p->CR1 & ~(1U << 7U)) | USART_CR1_TCIE;
-      // The sampled TC predates the last write.
-      f = f & ~(1U << 6U);
+      disable<C>(false);
+      receiver.finish(status::ok, receiver.received);
     }
-    if (t.active && (p->CR1 & USART_CR1_TCIE) && (f & (1U << 6U)))
+  }
+  /// @brief Handles the interrupt for the UART peripheral.
+  template <typename C> static status handle_interrupt() noexcept
+  {
+    serial_guard guard;
+    auto* peripheral = device<C>();
+    auto& current_transmitter = tx<C>();
+    auto& receiver = rx<C>();
+    auto pending_flags = flags(peripheral);
+    if (pending_flags & 0xFU)
+    {
+      clear_flags(peripheral, pending_flags & 0xFU);
+      // Receiver errors must not cancel an independently owned transmitter.
+      if (receiver.active)
+      {
+        (void)cancel<C>(false, status::io_error);
+      }
+    }
+    if (receiver.active && !receiver.dma && (pending_flags & (1U << 5U)))
+    {
+      // The register interface
+      // encodes pointers as numeric addresses.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+      receiver.rx[receiver.received++] = *reinterpret_cast<volatile std::uint8_t*>(data_address(peripheral, false));
+      if (receiver.received == receiver.rx.size())
+      {
+        disable<C>(false);
+        receiver.finish(status::ok, receiver.received);
+      }
+    }
+    if (receiver.active && (receiver.idle || receiver.circular) && (pending_flags & (1U << 4U)))
+    {
+      clear_flags(peripheral, 1U << 4U);
+      finish_idle_receive<C>();
+    }
+    if (current_transmitter.active && !current_transmitter.dma && (pending_flags & (1U << 7U)) &&
+        current_transmitter.written < current_transmitter.tx.size())
+    {
+      // The register interface
+      // encodes pointers as numeric addresses.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+      *reinterpret_cast<volatile std::uint8_t*>(data_address(peripheral, true)) =
+          current_transmitter.tx[current_transmitter.written++];
+      if (current_transmitter.written == current_transmitter.tx.size())
+      {
+        peripheral->CR1 = (peripheral->CR1 & ~(1U << 7U)) | USART_CR1_TCIE;
+      }
+      // The sampled TC predates the last write.
+      pending_flags = pending_flags & ~(1U << 6U);
+    }
+    if (current_transmitter.active && (peripheral->CR1 & USART_CR1_TCIE) && (pending_flags & (1U << 6U)))
     {
 #if defined(USART_ICR_TCCF)
-      p->ICR = USART_ICR_TCCF;
+      peripheral->ICR = USART_ICR_TCCF;
 #endif
       disable<C>(true);
-      t.finish(status::ok);
+      current_transmitter.finish(status::ok);
     }
     return transfer_status<C>();
   }
   /// @brief Writes data using the configured backend.
-  template <typename C, auto H> static status write(std::span<const std::uint8_t> data, std::uint16_t = 0U) noexcept
+  template <typename C, auto H>
+  static status write(std::span<const std::uint8_t> data, std::uint16_t /*unused*/ = 0U) noexcept
   {
     auto value = submit<C, H>(data, {});
     constexpr bool blocking =
         configured_transfer_mode<C>() == transfer_mode::polled || std::is_same_v<decltype(H), std::nullptr_t>;
     if constexpr (blocking)
+    {
       while (value == status::ok && tx<C>().active.load(std::memory_order_acquire) &&
              tx<C>().result.load(std::memory_order_acquire) == status::busy)
       {
         if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
+        {
           (void)handle_dma_interrupt<C>();
+        }
         (void)handle_interrupt<C>();
       }
+    }
     return value == status::ok && blocking ? tx<C>().result.load(std::memory_order_acquire) : value;
   }
   /// @brief Reads data using the configured backend.
-  template <typename C, auto H> static status read(std::span<std::uint8_t> data, std::uint16_t = 0U) noexcept
+  template <typename C, auto H> static status read(std::span<std::uint8_t> data, std::uint16_t /*unused*/ = 0U) noexcept
   {
     auto value = submit<C, H>({}, data);
     constexpr bool blocking =
         configured_transfer_mode<C>() == transfer_mode::polled || std::is_same_v<decltype(H), std::nullptr_t>;
     if constexpr (blocking)
+    {
       while (value == status::ok && rx<C>().active.load(std::memory_order_acquire) &&
              rx<C>().result.load(std::memory_order_acquire) == status::busy)
       {
         if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
+        {
           (void)handle_dma_interrupt<C>();
+        }
         (void)handle_interrupt<C>();
       }
+    }
     return value == status::ok && blocking ? rx<C>().result.load(std::memory_order_acquire) : value;
   }
   /// @brief Starts UART reception until the buffer fills or the line becomes idle.
   template <typename C, auto H> static status start_receive_to_idle(std::span<std::uint8_t> data) noexcept
   {
     if constexpr (configured_transfer_mode<C>() == transfer_mode::polled)
+    {
       return status::unsupported;
+    }
     else
+    {
       return submit<C, H>({}, data, true);
+    }
   }
   /// @brief Starts continuous reception into a circular buffer.
   template <typename C, auto H> static status start_circular_rx(std::span<std::uint8_t> data) noexcept
@@ -673,7 +872,9 @@ template <peripheral_kind Kind> struct native_bus_engine
   template <typename C> static bool stop_hardware(const bool reset = true) noexcept
   {
     if constexpr (std::is_same_v<decltype(hardware::template stop<C>(reset)), bool>)
+    {
       return hardware::template stop<C>(reset);
+    }
     else
     {
       hardware::template stop<C>(reset);
@@ -690,23 +891,27 @@ template <peripheral_kind Kind> struct native_bus_engine
   {
     serial_guard guard;
     if (state<C>().active)
+    {
       return status::busy;
+    }
     return hardware::template setup<C>();
   }
   /// @brief Cancels the active transfer and updates its completion state.
   template <typename C> static status cancel(const status reason) noexcept
   {
     serial_guard guard;
-    auto& s = state<C>();
-    if (!s.active)
-      return status::ok;
-    const bool idle = stop_hardware<C>();
-    if (!s.stop_dma() || !idle)
+    auto& session = state<C>();
+    if (!session.active)
     {
-      s.result = status::io_error;
+      return status::ok;
+    }
+    const bool idle = stop_hardware<C>();
+    if (!session.stop_dma() || !idle)
+    {
+      session.result = status::io_error;
       return status::io_error;
     }
-    s.finish(reason);
+    session.finish(reason);
     return status::ok;
   }
   /// @brief Attempts to cancel the active peripheral operation.
@@ -717,71 +922,108 @@ template <peripheral_kind Kind> struct native_bus_engine
   /// @brief Queries the current or most recently completed transfer status.
   template <typename C> static status transfer_status() noexcept
   {
-    auto& s = state<C>();
+    auto& session = state<C>();
     if constexpr (serial_has_time<Kind, C>)
-      if (s.active && static_cast<std::uint32_t>(serial_now<Kind, C>() - s.started) >= serial_timeout<C>())
+    {
+      if (session.active && static_cast<std::uint32_t>(serial_now<Kind, C>() - session.started) >= serial_timeout<C>())
+      {
         (void)cancel<C>(status::timeout);
-    return s.result.load(std::memory_order_acquire);
+      }
+    }
+    return session.result.load(std::memory_order_acquire);
   }
   /// @brief Completes the active transfer and updates its state.
   template <typename C> static status complete(const status value) noexcept
   {
-    auto& s = state<C>();
+    auto& session = state<C>();
     const bool idle = stop_hardware<C>(value != status::ok);
-    if (!s.stop_dma() || !idle)
+    if (!session.stop_dma() || !idle)
     {
-      s.result = status::io_error;
+      session.result = status::io_error;
       return status::io_error;
     }
-    s.finish(value);
+    session.finish(value);
     return value;
+  }
+  template <typename C>
+  static status validate_transfer(std::span<const std::uint8_t> transmit_buffer, std::span<std::uint8_t> receive_buffer,
+                                  [[maybe_unused]] std::uint16_t address, bool probe) noexcept
+  {
+    if ((!probe && transmit_buffer.empty() && receive_buffer.empty()) || transmit_buffer.size() > 65535U ||
+        receive_buffer.size() > 65535U)
+    {
+      return status::invalid_argument;
+    }
+    if constexpr (Kind == peripheral_kind::spi)
+    {
+      if (!transmit_buffer.empty() && !receive_buffer.empty() && transmit_buffer.size() != receive_buffer.size())
+      {
+        return status::invalid_argument;
+      }
+    }
+    if constexpr (Kind == peripheral_kind::i2c)
+    {
+      if (address > (C::address_mode == i2c_address_mode::seven_bit ? 127U : 1023U))
+      {
+        return status::invalid_argument;
+      }
+    }
+    return status::ok;
   }
   /// @brief Submits the configured transfer to the backend driver.
   template <typename C, auto H>
-  static status submit(std::span<const std::uint8_t> tx, std::span<std::uint8_t> rx, std::uint16_t address = 0U,
-                       bool repeated = false, bool probe = false) noexcept
+  static status submit(std::span<const std::uint8_t> transmit_buffer, std::span<std::uint8_t> receive_buffer,
+                       std::uint16_t address = 0U, bool repeated = false, bool probe = false) noexcept
   {
-    if ((!probe && tx.empty() && rx.empty()) || tx.size() > 65535U || rx.size() > 65535U)
-      return status::invalid_argument;
-    if constexpr (Kind == peripheral_kind::spi)
-      if (!tx.empty() && !rx.empty() && tx.size() != rx.size())
-        return status::invalid_argument;
-    if constexpr (Kind == peripheral_kind::i2c)
-      if (address > (C::address_mode == i2c_address_mode::seven_bit ? 127U : 1023U))
-        return status::invalid_argument;
+    if (const auto result = validate_transfer<C>(transmit_buffer, receive_buffer, address, probe); result != status::ok)
+    {
+      return result;
+    }
     constexpr bool blocking =
         configured_transfer_mode<C>() == transfer_mode::polled || std::is_same_v<decltype(H), std::nullptr_t>;
     if constexpr (blocking)
+    {
       if constexpr (!serial_has_time<Kind, C>)
+      {
         return status::unsupported;
-    status value;
+      }
+    }
+    status value{status::busy};
     {
       serial_guard guard;
-      auto& s = state<C>();
-      if (!s.claim(guard))
+      auto& session = state<C>();
+      if (!session.claim(guard))
+      {
         return status::busy;
-      s.reset();
-      s.tx = tx;
-      s.rx = rx;
-      s.address = address;
-      s.repeated = repeated;
+      }
+      session.reset();
+      session.tx = transmit_buffer;
+      session.rx = receive_buffer;
+      session.address = address;
+      session.repeated = repeated;
       if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
       {
-        s.dma = &serial_storage<Kind, serial_identity<C>()>::bus_dma;
-        *s.dma = {};
+        session.dma = &serial_storage<Kind, serial_identity<C>()>::bus_dma;
+        *session.dma = {};
       }
-      s.started = serial_now<Kind, C>();
+      session.started = serial_now<Kind, C>();
       if constexpr (!std::is_same_v<decltype(H), std::nullptr_t>)
-        s.completion = serial_complete<H>;
+      {
+        session.completion = serial_complete<H>;
+      }
       value = hardware::template start<C>();
       if (value != status::ok)
       {
-        s.completion = nullptr;
+        session.completion = nullptr;
         // A failed rollback retains ownership until a later abort can stop DMA.
-        if (s.stop_dma())
-          s.finish(value);
+        if (session.stop_dma())
+        {
+          session.finish(value);
+        }
         else
-          s.result = status::io_error;
+        {
+          session.result = status::io_error;
+        }
         return value;
       }
     }
@@ -791,7 +1033,9 @@ template <peripheral_kind Kind> struct native_bus_engine
              state<C>().result.load(std::memory_order_acquire) == status::busy)
       {
         if constexpr (configured_transfer_mode<C>() == transfer_mode::dma)
+        {
           (void)handle_dma_interrupt<C>();
+        }
         (void)handle_interrupt<C>();
       }
       return state<C>().result.load(std::memory_order_acquire);
@@ -799,86 +1043,107 @@ template <peripheral_kind Kind> struct native_bus_engine
     return value;
   }
   /// @brief Writes data using the configured backend.
-  template <typename C, auto H> static status write(std::span<const std::uint8_t> tx, std::uint16_t a = 0U) noexcept
+  template <typename C, auto H>
+  static status write(std::span<const std::uint8_t> transmit_buffer, std::uint16_t first = 0U) noexcept
   {
-    return submit<C, H>(tx, {}, a);
+    return submit<C, H>(transmit_buffer, {}, first);
   }
   /// @brief Reads data using the configured backend.
-  template <typename C, auto H> static status read(std::span<std::uint8_t> rx, std::uint16_t a = 0U) noexcept
+  template <typename C, auto H>
+  static status read(std::span<std::uint8_t> receive_buffer, std::uint16_t first = 0U) noexcept
   {
-    return submit<C, H>({}, rx, a);
+    return submit<C, H>({}, receive_buffer, first);
   }
   /// @brief Transfers data using the configured peripheral.
   template <typename C, auto H>
-  static status transfer(std::span<const std::uint8_t> tx, std::span<std::uint8_t> rx) noexcept
+  static status transfer(std::span<const std::uint8_t> transmit_buffer, std::span<std::uint8_t> receive_buffer) noexcept
   {
-    return submit<C, H>(tx, rx);
+    return submit<C, H>(transmit_buffer, receive_buffer);
   }
   /// @brief Starts a write followed by a read using the configured backend.
   template <typename C, auto H>
-  static status write_read(std::span<const std::uint8_t> tx, std::span<std::uint8_t> rx, std::uint16_t a) noexcept
+  static status write_read(std::span<const std::uint8_t> transmit_buffer, std::span<std::uint8_t> receive_buffer,
+                           std::uint16_t first) noexcept
   {
-    if (tx.empty() || rx.empty())
+    if (transmit_buffer.empty() || receive_buffer.empty())
+    {
       return status::invalid_argument;
-    return submit<C, H>(tx, rx, a, true);
+    }
+    return submit<C, H>(transmit_buffer, receive_buffer, first, true);
   }
   /// @brief Probes the addressed device.
   template <typename C> static status probe(std::uint16_t address) noexcept
   {
     if constexpr (serial_slave<C>())
+    {
       return status::unsupported;
+    }
     else
+    {
       return submit<C, nullptr>({}, {}, address, false, true);
+    }
   }
   /// @brief Handles the interrupt for the serial transfer.
   template <typename C> static status handle_interrupt() noexcept
   {
     serial_guard guard;
     if (state<C>().active)
+    {
       hardware::template service<C>();
+    }
     return transfer_status<C>();
   }
   /// @brief Handles the DMA interrupt for the serial transfer.
   template <typename C> static status handle_dma_interrupt() noexcept
   {
     serial_guard guard;
-    auto& s = state<C>();
-    if (!s.active || !s.dma)
+    auto& session = state<C>();
+    if (!session.active || !session.dma)
+    {
       return transfer_status<C>();
-    const auto generation = s.generation;
+    }
+    const auto generation = session.generation;
     for (const bool transmit : {false, true})
     {
-      const auto& resource = transmit ? s.dma->tx : s.dma->rx;
+      const auto& resource = transmit ? session.dma->tx : session.dma->rx;
       if (!resource)
+      {
         continue;
+      }
       const auto flags = *resource.flags;
       *resource.clear = flags & (resource.complete_mask | resource.half_mask | resource.error_mask);
       if (flags & resource.error_mask)
+      {
         return complete<C>(status::io_error);
+      }
       if (flags & resource.complete_mask)
       {
         if (!resource.stop())
         {
-          s.result = status::io_error;
+          session.result = status::io_error;
           return status::io_error;
         }
         if (transmit)
         {
-          s.tx_done = true;
-          s.written = s.tx.size();
+          session.tx_done = true;
+          session.written = session.tx.size();
         }
         else
         {
-          s.rx_done = true;
-          s.received = s.rx.size();
+          session.rx_done = true;
+          session.received = session.rx.size();
         }
         hardware::template dma_complete<C>(transmit);
-        if (!s.active || s.generation != generation)
-          return s.result;
+        if (!session.active || session.generation != generation)
+        {
+          return session.result;
+        }
       }
     }
-    if (s.active)
+    if (session.active)
+    {
       hardware::template service<C>();
+    }
     return transfer_status<C>();
   }
 };
@@ -895,102 +1160,150 @@ template <> struct native_serial_engine<peripheral_kind::spi> : native_bus_engin
   /// @brief Sets up the selected peripheral or transfer resource.
   template <typename C> static status setup() noexcept
   {
-    auto* p = device<C>();
+    auto* peripheral = device<C>();
     const auto clock = serial_clock<peripheral_kind::spi, C>();
     unsigned divisor = 0U;
     if constexpr (!serial_slave<C>())
     {
       if (!clock)
+      {
         return status::unsupported;
+      }
       if (C::clock_hz == 0U || C::clock_hz < clock / 256U)
+      {
         return status::invalid_argument;
+      }
       while (divisor < 7U && (clock >> (divisor + 1U)) > C::clock_hz)
+      {
         ++divisor;
+      }
     }
     if (C::duplex_mode != spi_duplex_mode::full && C::duplex_mode != spi_duplex_mode::half &&
         C::duplex_mode != spi_duplex_mode::simplex_rx && C::duplex_mode != spi_duplex_mode::simplex_tx)
+    {
       return status::invalid_argument;
-    p->CR1 = 0U;
+    }
+    peripheral->CR1 = 0U;
 #if defined(SPI_CFG1_DSIZE)
-    p->CFG1 = 7U | (divisor << 28U);
-    p->CFG2 = SPI_CFG2_SSM | (serial_slave<C>() ? 0U : SPI_CFG2_MASTER) |
-              (C::clock_polarity == spi_clock_polarity::idle_high ? SPI_CFG2_CPOL : 0U) |
-              (C::clock_phase == spi_clock_phase::second_edge ? SPI_CFG2_CPHA : 0U) |
-              (C::bit_order == spi_bit_order::lsb_first ? SPI_CFG2_LSBFRST : 0U);
+    peripheral->CFG1 = 7U | (divisor << 28U);
+    peripheral->CFG2 = SPI_CFG2_SSM | (serial_slave<C>() ? 0U : SPI_CFG2_MASTER) |
+                       (C::clock_polarity == spi_clock_polarity::idle_high ? SPI_CFG2_CPOL : 0U) |
+                       (C::clock_phase == spi_clock_phase::second_edge ? SPI_CFG2_CPHA : 0U) |
+                       (C::bit_order == spi_bit_order::lsb_first ? SPI_CFG2_LSBFRST : 0U);
     if constexpr (serial_slave<C>())
-      p->CFG2 = p->CFG2 & ~SPI_CFG2_SSM;
-    p->CFG2 = p->CFG2 | (C::duplex_mode == spi_duplex_mode::half         ? SPI_CFG2_COMM
-                         : C::duplex_mode == spi_duplex_mode::simplex_tx ? SPI_CFG2_COMM_0
-                         : C::duplex_mode == spi_duplex_mode::simplex_rx ? SPI_CFG2_COMM_1
-                                                                         : 0U);
-    p->CR1 = SPI_CR1_SSI;
+    {
+      peripheral->CFG2 = peripheral->CFG2 & ~SPI_CFG2_SSM;
+    }
+    constexpr auto direction_bits = []() -> std::uint32_t
+    {
+      switch (C::duplex_mode)
+      {
+      case spi_duplex_mode::half:
+        return SPI_CFG2_COMM;
+      case spi_duplex_mode::simplex_tx:
+        return SPI_CFG2_COMM_0;
+      case spi_duplex_mode::simplex_rx:
+        return SPI_CFG2_COMM_1;
+      default:
+        return 0U;
+      }
+    }();
+    peripheral->CFG2 = peripheral->CFG2 | direction_bits;
+    peripheral->CR1 = SPI_CR1_SSI;
 #else
-    p->CR1 = (serial_slave<C>() ? 0U : SPI_CR1_MSTR | SPI_CR1_SSM | SPI_CR1_SSI) | (divisor << 3U) |
-             (C::clock_polarity == spi_clock_polarity::idle_high ? SPI_CR1_CPOL : 0U) |
-             (C::clock_phase == spi_clock_phase::second_edge ? SPI_CR1_CPHA : 0U) |
-             (C::bit_order == spi_bit_order::lsb_first ? SPI_CR1_LSBFIRST : 0U);
-    p->CR1 = p->CR1 | (C::duplex_mode == spi_duplex_mode::half         ? SPI_CR1_BIDIMODE
-                       : C::duplex_mode == spi_duplex_mode::simplex_tx ? SPI_CR1_BIDIMODE | SPI_CR1_BIDIOE
-                       : C::duplex_mode == spi_duplex_mode::simplex_rx ? SPI_CR1_RXONLY
-                                                                       : 0U);
-    p->CR2 = 0U;
+    peripheral->CR1 = (serial_slave<C>() ? 0U : SPI_CR1_MSTR | SPI_CR1_SSM | SPI_CR1_SSI) | (divisor << 3U) |
+                      (C::clock_polarity == spi_clock_polarity::idle_high ? SPI_CR1_CPOL : 0U) |
+                      (C::clock_phase == spi_clock_phase::second_edge ? SPI_CR1_CPHA : 0U) |
+                      (C::bit_order == spi_bit_order::lsb_first ? SPI_CR1_LSBFIRST : 0U);
+    constexpr auto direction_bits = []() -> std::uint32_t
+    {
+      switch (C::duplex_mode)
+      {
+      case spi_duplex_mode::half:
+        return SPI_CR1_BIDIMODE;
+      case spi_duplex_mode::simplex_tx:
+        return SPI_CR1_BIDIMODE | SPI_CR1_BIDIOE;
+      case spi_duplex_mode::simplex_rx:
+        return SPI_CR1_RXONLY;
+      default:
+        return 0U;
+      }
+    }();
+    peripheral->CR1 = peripheral->CR1 | direction_bits;
+    peripheral->CR2 = 0U;
 #if defined(SPI_CR2_DS)
-    p->CR2 = (7U << 8U) | SPI_CR2_FRXTH;
+    peripheral->CR2 = (7U << 8U) | SPI_CR2_FRXTH;
 #endif
 #endif
     return status::ok;
   }
   /// @brief Returns the peripheral data-register address used by DMA.
-  template <typename C> static std::uintptr_t data_address(const bool tx) noexcept
+  template <typename C> static std::uintptr_t data_address(const bool is_transmit) noexcept
   {
-    auto* p = device<C>();
+    auto* peripheral = device<C>();
 #if defined(SPI_CFG1_DSIZE)
-    return reinterpret_cast<std::uintptr_t>(tx ? &p->TXDR : &p->RXDR);
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    return reinterpret_cast<std::uintptr_t>(is_transmit ? &peripheral->TXDR : &peripheral->RXDR);
 #else
-    (void)tx;
-    return reinterpret_cast<std::uintptr_t>(&p->DR);
+    (void)is_transmit;
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    return reinterpret_cast<std::uintptr_t>(&peripheral->DR);
 #endif
   }
 #if !defined(SPI_CFG1_DSIZE)
   /// @brief Checks whether the serial bus is idle.
   template <typename C> static bool wire_idle() noexcept
   {
-    auto* p = device<C>();
+    auto* peripheral = device<C>();
     // Classic master RXONLY does not provide a usable end-of-transfer BSY indication.
     if constexpr (!serial_slave<C>() && C::duplex_mode == spi_duplex_mode::simplex_rx)
-      return !(p->CR1 & SPI_CR1_SPE) && !(p->SR & SPI_SR_RXNE);
+    {
+      return !(peripheral->CR1 & SPI_CR1_SPE) && !(peripheral->SR & SPI_SR_RXNE);
+    }
     else
-      return !(p->SR & SPI_SR_BSY);
+    {
+      return !(peripheral->SR & SPI_SR_BSY);
+    }
   }
 #endif
   /// @brief Stops the active peripheral operation.
-  template <typename C> static bool stop(bool = true) noexcept
+  template <typename C> static bool stop(bool /*unused*/ = true) noexcept
   {
-    auto* p = device<C>();
+    auto* peripheral = device<C>();
 #if defined(SPI_CFG1_DSIZE)
-    p->IER = 0U;
-    p->CFG1 = p->CFG1 & ~(SPI_CFG1_RXDMAEN | SPI_CFG1_TXDMAEN);
+    peripheral->IER = 0U;
+    peripheral->CFG1 = peripheral->CFG1 & ~(SPI_CFG1_RXDMAEN | SPI_CFG1_TXDMAEN);
     if constexpr (!serial_slave<C>())
     {
-      if ((p->CR1 & SPI_CR1_CSTART) && !(p->SR & (SPI_SR_EOT | SPI_SR_SUSP)))
+      if ((peripheral->CR1 & SPI_CR1_CSTART) && !(peripheral->SR & (SPI_SR_EOT | SPI_SR_SUSP)))
       {
-        p->CR1 = p->CR1 | SPI_CR1_CSUSP;
+        peripheral->CR1 = peripheral->CR1 | SPI_CR1_CSUSP;
         unsigned budget = 1024U;
-        while (!(p->SR & (SPI_SR_SUSP | SPI_SR_EOT)) && --budget)
+        while (!(peripheral->SR & (SPI_SR_SUSP | SPI_SR_EOT)) && --budget)
         {
         }
         if (!budget)
+        {
           return false;
+        }
       }
     }
-    p->CR1 = p->CR1 & ~SPI_CR1_SPE;
-    p->IFCR = 0xFFFFFFFFU;
+    peripheral->CR1 = peripheral->CR1 & ~SPI_CR1_SPE;
+    peripheral->IFCR = 0xFFFFFFFFU;
 #else
-    p->CR2 = p->CR2 & ~(SPI_CR2_TXEIE | SPI_CR2_RXNEIE | SPI_CR2_ERRIE | SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN);
-    p->CR1 = p->CR1 & ~SPI_CR1_SPE;
+    peripheral->CR2 =
+        peripheral->CR2 & ~(SPI_CR2_TXEIE | SPI_CR2_RXNEIE | SPI_CR2_ERRIE | SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN);
+    peripheral->CR1 = peripheral->CR1 & ~SPI_CR1_SPE;
     // Four byte reads drain the largest classic SPI RX FIFO, including a late receive-only frame.
-    for (unsigned n = 0; n < 4U; ++n)
+    for (unsigned sample_index = 0; sample_index < 4U; ++sample_index)
     {
+      // The register interface
+      // encodes pointers as numeric addresses.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
       const volatile auto data = *reinterpret_cast<volatile std::uint8_t*>(data_address<C>(false));
       (void)data;
     }
@@ -999,12 +1312,14 @@ template <> struct native_serial_engine<peripheral_kind::spi> : native_bus_engin
     {
     }
     if (!budget)
+    {
       return false;
+    }
     // Clear OVR by DR then SR reads, never by writing the status register.
-    const volatile auto dr = p->DR;
-    const volatile auto sr = p->SR;
-    (void)dr;
-    (void)sr;
+    const volatile auto data_register = peripheral->DR;
+    const volatile auto status_register = peripheral->SR;
+    (void)data_register;
+    (void)status_register;
 #endif
     return true;
   }
@@ -1018,97 +1333,181 @@ template <> struct native_serial_engine<peripheral_kind::spi> : native_bus_engin
   {
     return C::duplex_mode == spi_duplex_mode::full || !state<C>().rx.empty();
   }
+  template <typename C> static status arm_spi_dma(std::size_t count) noexcept
+  {
+    auto& session = state<C>();
+    const bool transmit = needs_tx<C>();
+    const bool receive = needs_rx<C>();
+    if (transmit)
+    {
+      session.dma->tx = serial_dma<peripheral_kind::spi, C>(true);
+    }
+    if (receive)
+    {
+      session.dma->rx = serial_dma<peripheral_kind::spi, C>(false);
+    }
+    if (transmit && receive && session.dma->tx && session.dma->tx.control == session.dma->rx.control)
+    {
+      return status::invalid_argument;
+    }
+    if (receive)
+    {
+      auto value = session.dma->rx.start(
+          data_address<C>(false),
+          // The register interface encodes pointers as
+          // numeric addresses.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+          reinterpret_cast<std::uintptr_t>(session.rx.empty() ? &session.dummy : session.rx.data()), count, false,
+          false, !session.rx.empty());
+      if (value != status::ok)
+      {
+        return value;
+      }
+    }
+    if (transmit)
+    {
+      auto value = session.dma->tx.start(
+          data_address<C>(true),
+          // The register interface encodes pointers as
+          // numeric addresses.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+          reinterpret_cast<std::uintptr_t>(session.tx.empty() ? &session.dummy : session.tx.data()), count, true, false,
+          !session.tx.empty());
+      if (value != status::ok)
+      {
+        return value;
+      }
+    }
+    return status::ok;
+  }
   /// @brief Starts the configured peripheral operation.
   template <typename C> static status start() noexcept
   {
-    auto& s = state<C>();
-    auto* p = device<C>();
-    if ((C::duplex_mode != spi_duplex_mode::full && !s.tx.empty() && !s.rx.empty()) ||
-        (C::duplex_mode == spi_duplex_mode::simplex_tx && s.tx.empty()) ||
-        (C::duplex_mode == spi_duplex_mode::simplex_rx && s.rx.empty()))
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    if ((C::duplex_mode != spi_duplex_mode::full && !session.tx.empty() && !session.rx.empty()) ||
+        (C::duplex_mode == spi_duplex_mode::simplex_tx && session.tx.empty()) ||
+        (C::duplex_mode == spi_duplex_mode::simplex_rx && session.rx.empty()))
+    {
       return status::invalid_argument;
-    const bool transmit = needs_tx<C>(), receive = needs_rx<C>();
-    if (p->CR1 & SPI_CR1_SPE)
+    }
+    const bool transmit = needs_tx<C>();
+    const bool receive = needs_rx<C>();
+    if (peripheral->CR1 & SPI_CR1_SPE)
+    {
       return status::busy;
+    }
 #if defined(SPI_CFG1_DSIZE)
     if (C::duplex_mode == spi_duplex_mode::half)
-      p->CR1 = transmit ? p->CR1 | SPI_CR1_HDDIR : p->CR1 & ~SPI_CR1_HDDIR;
+    {
+      peripheral->CR1 = transmit ? peripheral->CR1 | SPI_CR1_HDDIR : peripheral->CR1 & ~SPI_CR1_HDDIR;
+    }
 #else
     if (C::duplex_mode == spi_duplex_mode::half)
-      p->CR1 = transmit ? p->CR1 | SPI_CR1_BIDIOE : p->CR1 & ~SPI_CR1_BIDIOE;
+    {
+      peripheral->CR1 = transmit ? peripheral->CR1 | SPI_CR1_BIDIOE : peripheral->CR1 & ~SPI_CR1_BIDIOE;
+    }
 #endif
-    const auto count = s.tx.empty() ? s.rx.size() : s.tx.size();
+    const auto count = session.tx.empty() ? session.rx.size() : session.tx.size();
     constexpr bool dma = configured_transfer_mode<C>() == transfer_mode::dma;
     if constexpr (dma)
     {
-      if (transmit)
-        s.dma->tx = serial_dma<peripheral_kind::spi, C>(true);
-      if (receive)
-        s.dma->rx = serial_dma<peripheral_kind::spi, C>(false);
-      if (transmit && receive && s.dma->tx && s.dma->tx.control == s.dma->rx.control)
-        return status::invalid_argument;
-      if (receive)
+      if (const auto result = arm_spi_dma<C>(count); result != status::ok)
       {
-        auto v = s.dma->rx.start(data_address<C>(false),
-                                 reinterpret_cast<std::uintptr_t>(s.rx.empty() ? &s.dummy : s.rx.data()), count, false,
-                                 false, !s.rx.empty());
-        if (v != status::ok)
-          return v;
-      }
-      if (transmit)
-      {
-        auto v = s.dma->tx.start(data_address<C>(true),
-                                 reinterpret_cast<std::uintptr_t>(s.tx.empty() ? &s.dummy : s.tx.data()), count, true,
-                                 false, !s.tx.empty());
-        if (v != status::ok)
-          return v;
+        return result;
       }
     }
 #if defined(SPI_CFG1_DSIZE)
-    p->IFCR = 0xFFFFFFFFU;
-    p->CR2 = static_cast<std::uint32_t>(count);
-    p->IER = SPI_IER_EOTIE | SPI_IER_OVRIE | SPI_IER_MODFIE | SPI_IER_UDRIE |
-             (dma ? 0U : (receive ? SPI_IER_RXPIE : 0U) | (transmit ? SPI_IER_TXPIE : 0U));
+    peripheral->IFCR = 0xFFFFFFFFU;
+    peripheral->CR2 = static_cast<std::uint32_t>(count);
+    peripheral->IER = SPI_IER_EOTIE | SPI_IER_OVRIE | SPI_IER_MODFIE | SPI_IER_UDRIE |
+                      (dma ? 0U : (receive ? SPI_IER_RXPIE : 0U) | (transmit ? SPI_IER_TXPIE : 0U));
     if constexpr (dma)
-      p->CFG1 = p->CFG1 | (transmit ? SPI_CFG1_TXDMAEN : 0U) | (receive ? SPI_CFG1_RXDMAEN : 0U);
-    p->CR1 = p->CR1 | SPI_CR1_SPE;
+    {
+      peripheral->CFG1 = peripheral->CFG1 | (transmit ? SPI_CFG1_TXDMAEN : 0U) | (receive ? SPI_CFG1_RXDMAEN : 0U);
+    }
+    peripheral->CR1 = peripheral->CR1 | SPI_CR1_SPE;
     if constexpr (!serial_slave<C>())
-      p->CR1 = p->CR1 | SPI_CR1_CSTART;
+    {
+      peripheral->CR1 = peripheral->CR1 | SPI_CR1_CSTART;
+    }
 #else
-    p->CR2 = p->CR2 | SPI_CR2_ERRIE |
-             (dma ? (transmit ? SPI_CR2_TXDMAEN : 0U) | (receive ? SPI_CR2_RXDMAEN : 0U)
-                  : (transmit ? SPI_CR2_TXEIE : 0U) | (receive ? SPI_CR2_RXNEIE : 0U));
-    p->CR1 = p->CR1 | SPI_CR1_SPE;
+    peripheral->CR2 = peripheral->CR2 | SPI_CR2_ERRIE |
+                      (dma ? (transmit ? SPI_CR2_TXDMAEN : 0U) | (receive ? SPI_CR2_RXDMAEN : 0U)
+                           : (transmit ? SPI_CR2_TXEIE : 0U) | (receive ? SPI_CR2_RXNEIE : 0U));
+    peripheral->CR1 = peripheral->CR1 | SPI_CR1_SPE;
 #endif
     return status::ok;
   }
   /// @brief Handles completion of a DMA transfer.
   template <typename C> static void dma_complete(bool transmit) noexcept
   {
-    auto* p = device<C>();
+    auto* peripheral = device<C>();
 #if defined(SPI_CFG1_DSIZE)
-    p->CFG1 = p->CFG1 & ~(transmit ? SPI_CFG1_TXDMAEN : SPI_CFG1_RXDMAEN);
+    peripheral->CFG1 = peripheral->CFG1 & ~(transmit ? SPI_CFG1_TXDMAEN : SPI_CFG1_RXDMAEN);
 #else
-    p->CR2 = p->CR2 & ~(transmit ? SPI_CR2_TXDMAEN : SPI_CR2_RXDMAEN);
+    peripheral->CR2 = peripheral->CR2 & ~(transmit ? SPI_CR2_TXDMAEN : SPI_CR2_RXDMAEN);
     // TXE is the drain interrupt until BSY drops; callback is never emitted by DMA TC alone.
     if (!transmit && !needs_tx<C>() && !serial_slave<C>())
-      p->CR1 = p->CR1 & ~SPI_CR1_SPE;
+    {
+      peripheral->CR1 = peripheral->CR1 & ~SPI_CR1_SPE;
+    }
     if ((!needs_tx<C>() || state<C>().tx_done) && (!needs_rx<C>() || state<C>().rx_done))
-      p->CR2 = p->CR2 | SPI_CR2_TXEIE;
+    {
+      peripheral->CR2 = peripheral->CR2 | SPI_CR2_TXEIE;
+    }
 #endif
+  }
+  template <typename C> static void service_fifo(std::uint32_t flags, std::size_t count) noexcept
+  {
+    auto& session = state<C>();
+#if defined(SPI_CFG1_DSIZE)
+    constexpr auto rx_ready = SPI_SR_RXP;
+    constexpr auto tx_ready = SPI_SR_TXP;
+#else
+    auto* peripheral = device<C>();
+    constexpr auto rx_ready = SPI_SR_RXNE;
+    constexpr auto tx_ready = SPI_SR_TXE;
+#endif
+    if (needs_rx<C>() && (flags & rx_ready) && session.received < count)
+    {
+#if !defined(SPI_CFG1_DSIZE)
+      // Receive-only masters have no TSIZE: stop clocks before consuming the final DR byte.
+      if (!needs_tx<C>() && !serial_slave<C>() && session.received + 1U == count)
+      {
+        peripheral->CR1 = peripheral->CR1 & ~SPI_CR1_SPE;
+      }
+#endif
+      // The register interface
+      // encodes pointers as numeric addresses.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+      const auto value = *reinterpret_cast<volatile std::uint8_t*>(data_address<C>(false));
+      if (!session.rx.empty())
+      {
+        session.rx[session.received] = value;
+      }
+      ++session.received;
+    }
+    if (needs_tx<C>() && (flags & tx_ready) && session.written < count)
+    {
+      // The register interface
+      // encodes pointers as numeric addresses.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+      *reinterpret_cast<volatile std::uint8_t*>(data_address<C>(true)) =
+          session.tx.empty() ? 0xFFU : session.tx[session.written];
+      ++session.written;
+    }
   }
   /// @brief Services the active serial transfer.
   template <typename C> static void service() noexcept
   {
-    auto& s = state<C>();
-    auto* p = device<C>();
-    const auto flags = p->SR;
-    const auto count = s.tx.empty() ? s.rx.size() : s.tx.size();
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    const auto flags = peripheral->SR;
+    const auto count = session.tx.empty() ? session.rx.size() : session.tx.size();
 #if defined(SPI_CFG1_DSIZE)
-    constexpr auto rx_ready = SPI_SR_RXP, tx_ready = SPI_SR_TXP;
     constexpr auto errors = SPI_SR_OVR | SPI_SR_MODF | SPI_SR_UDR;
 #else
-    constexpr auto rx_ready = SPI_SR_RXNE, tx_ready = SPI_SR_TXE;
     constexpr auto errors = SPI_SR_OVR | SPI_SR_MODF;
 #endif
     if (flags & errors)
@@ -1116,42 +1515,40 @@ template <> struct native_serial_engine<peripheral_kind::spi> : native_bus_engin
       (void)complete<C>(status::io_error);
       return;
     }
-    if (!s.dma)
+    if (!session.dma)
     {
-      if (needs_rx<C>() && (flags & rx_ready) && s.received < count)
-      {
-#if !defined(SPI_CFG1_DSIZE)
-        // Receive-only masters have no TSIZE: stop clocks before consuming the final DR byte.
-        if (!needs_tx<C>() && !serial_slave<C>() && s.received + 1U == count)
-          p->CR1 = p->CR1 & ~SPI_CR1_SPE;
-#endif
-        const auto value = *reinterpret_cast<volatile std::uint8_t*>(data_address<C>(false));
-        if (!s.rx.empty())
-          s.rx[s.received] = value;
-        ++s.received;
-      }
-      if (needs_tx<C>() && (flags & tx_ready) && s.written < count)
-      {
-        *reinterpret_cast<volatile std::uint8_t*>(data_address<C>(true)) = s.tx.empty() ? 0xFFU : s.tx[s.written];
-        ++s.written;
-      }
+      service_fifo<C>(flags, count);
     }
-    const bool drained = (!needs_tx<C>() || (s.dma ? s.tx_done || s.dma->tx.remaining() == 0U : s.written == count)) &&
-                         (!needs_rx<C>() || (s.dma ? s.rx_done || s.dma->rx.remaining() == 0U : s.received == count));
+    const bool drained =
+        (!needs_tx<C>() ||
+         (session.dma ? session.tx_done || session.dma->tx.remaining() == 0U : session.written == count)) &&
+        (!needs_rx<C>() ||
+         (session.dma ? session.rx_done || session.dma->rx.remaining() == 0U : session.received == count));
 #if defined(SPI_CFG1_DSIZE)
     if (drained && (flags & SPI_SR_EOT))
+    {
       (void)complete<C>(status::ok);
+    }
 #else
     if constexpr (!serial_slave<C>() && C::duplex_mode == spi_duplex_mode::simplex_rx)
-      if (drained && (p->SR & SPI_SR_RXNE))
+    {
+      if (drained && (peripheral->SR & SPI_SR_RXNE))
       {
+        // The register interface
+        // encodes pointers as numeric addresses.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
         const volatile auto data = *reinterpret_cast<volatile std::uint8_t*>(data_address<C>(false));
         (void)data;
       }
+    }
     if (drained && wire_idle<C>())
+    {
       (void)complete<C>(status::ok);
-    else if (!s.dma && (!needs_tx<C>() || s.written == count))
-      p->CR2 = drained ? p->CR2 | SPI_CR2_TXEIE : p->CR2 & ~SPI_CR2_TXEIE;
+    }
+    else if (!session.dma && (!needs_tx<C>() || session.written == count))
+    {
+      peripheral->CR2 = drained ? peripheral->CR2 | SPI_CR2_TXEIE : peripheral->CR2 & ~SPI_CR2_TXEIE;
+    }
 #endif
   }
 };
@@ -1169,116 +1566,170 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
   /// @brief Sets up the selected peripheral or transfer resource.
   template <typename C> static status setup() noexcept
   {
-    auto* p = device<C>();
-    p->CR1 = 0U;
+    auto* peripheral = device<C>();
+    peripheral->CR1 = 0U;
 #if defined(I2C_CR2_NBYTES)
     if constexpr (requires { C::timing; })
-      p->TIMINGR = C::timing;
+    {
+      peripheral->TIMINGR = C::timing;
+    }
     else if constexpr (requires { C::binding::timing; })
-      p->TIMINGR = C::binding::timing;
+    {
+      peripheral->TIMINGR = C::binding::timing;
+    }
     else if constexpr (requires { serial_board<peripheral_kind::i2c, C>::timing(); })
-      p->TIMINGR = serial_board<peripheral_kind::i2c, C>::timing();
+    {
+      peripheral->TIMINGR = serial_board<peripheral_kind::i2c, C>::timing();
+    }
     else
+    {
       return status::unsupported; // Timing depends on board rise/fall times and analog filtering.
-    p->CR2 = 0U;
+    }
+    peripheral->CR2 = 0U;
     if constexpr (serial_slave<C>())
     {
       if (C::own_address > (C::address_mode == i2c_address_mode::seven_bit ? 127U : 1023U))
+      {
         return status::invalid_argument;
-      p->OAR1 = I2C_OAR1_OA1EN | (C::address_mode == i2c_address_mode::seven_bit ? C::own_address << 1U
-                                                                                 : C::own_address | I2C_OAR1_OA1MODE);
+      }
+      peripheral->OAR1 =
+          I2C_OAR1_OA1EN |
+          (C::address_mode == i2c_address_mode::seven_bit ? C::own_address << 1U : C::own_address | I2C_OAR1_OA1MODE);
     }
     else
-      p->OAR1 = 0U;
-    p->CR1 = I2C_CR1_PE;
+    {
+      peripheral->OAR1 = 0U;
+    }
+    peripheral->CR1 = I2C_CR1_PE;
 #else
     const auto clock = serial_clock<peripheral_kind::i2c, C>();
     if (clock < 2000000U || clock > 50000000U)
+    {
       return status::unsupported;
+    }
     if constexpr (serial_slave<C>())
+    {
       if (C::own_address > (C::address_mode == i2c_address_mode::seven_bit ? 127U : 1023U))
+      {
         return status::invalid_argument;
+      }
+    }
     if (C::clock_hz == 0U || C::clock_hz > 400000U)
+    {
       return status::invalid_argument;
-    p->CR2 = clock / 1000000U;
+    }
+    peripheral->CR2 = clock / 1000000U;
     if (C::clock_hz <= 100000U)
     {
       auto divider = clock / (2U * C::clock_hz);
       if (divider < 4U)
+      {
         divider = 4U;
+      }
       if (divider > 0xFFFU)
+      {
         return status::invalid_argument;
-      p->CCR = divider;
-      p->TRISE = clock / 1000000U + 1U;
+      }
+      peripheral->CCR = divider;
+      peripheral->TRISE = clock / 1000000U + 1U;
     }
     else
     {
-      p->CCR = I2C_CCR_FS | clock / (3U * C::clock_hz);
-      p->TRISE = ((clock / 1000000U) * 300U) / 1000U + 1U;
+      peripheral->CCR = I2C_CCR_FS | clock / (3U * C::clock_hz);
+      peripheral->TRISE = ((clock / 1000000U) * 300U) / 1000U + 1U;
     }
     if constexpr (serial_slave<C>())
-      p->OAR1 = (1U << 14U) |
-                (C::address_mode == i2c_address_mode::seven_bit ? C::own_address << 1U : 0x8000U | C::own_address);
+    {
+      peripheral->OAR1 = (1U << 14U) | (C::address_mode == i2c_address_mode::seven_bit ? C::own_address << 1U
+                                                                                       : 0x8000U | C::own_address);
+    }
     else
-      p->OAR1 = 1U << 14U;
-    p->CR1 = I2C_CR1_PE | I2C_CR1_ACK;
+    {
+      peripheral->OAR1 = 1U << 14U;
+    }
+    peripheral->CR1 = I2C_CR1_PE | I2C_CR1_ACK;
 #endif
     return status::ok;
   }
   /// @brief Returns the peripheral data-register address used by DMA.
-  template <typename C> static std::uintptr_t data_address(const bool tx) noexcept
+  template <typename C> static std::uintptr_t data_address(const bool is_transmit) noexcept
   {
-    auto* p = device<C>();
+    auto* peripheral = device<C>();
 #if defined(I2C_CR2_NBYTES)
-    return reinterpret_cast<std::uintptr_t>(tx ? &p->TXDR : &p->RXDR);
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    return reinterpret_cast<std::uintptr_t>(is_transmit ? &peripheral->TXDR : &peripheral->RXDR);
 #else
-    (void)tx;
-    return reinterpret_cast<std::uintptr_t>(&p->DR);
+    (void)is_transmit;
+    // The register interface encodes pointers as numeric
+    // addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    return reinterpret_cast<std::uintptr_t>(&peripheral->DR);
 #endif
   }
   /// @brief Stops the active peripheral operation.
   template <typename C> static void stop(bool reset = true) noexcept
   {
-    auto* p = device<C>();
+    auto* peripheral = device<C>();
 #if defined(I2C_CR2_NBYTES)
-    p->CR1 = p->CR1 & ~(I2C_CR1_TXIE | I2C_CR1_RXIE | I2C_CR1_ADDRIE | I2C_CR1_NACKIE | I2C_CR1_STOPIE | I2C_CR1_TCIE |
-                        I2C_CR1_ERRIE | I2C_CR1_TXDMAEN | I2C_CR1_RXDMAEN);
+    peripheral->CR1 =
+        peripheral->CR1 & ~(I2C_CR1_TXIE | I2C_CR1_RXIE | I2C_CR1_ADDRIE | I2C_CR1_NACKIE | I2C_CR1_STOPIE |
+                            I2C_CR1_TCIE | I2C_CR1_ERRIE | I2C_CR1_TXDMAEN | I2C_CR1_RXDMAEN);
     if constexpr (!serial_slave<C>())
-      if ((p->ISR & I2C_ISR_BUSY) && !(p->ISR & I2C_ISR_ARLO))
-        p->CR2 = p->CR2 | I2C_CR2_STOP;
+    {
+      if ((peripheral->ISR & I2C_ISR_BUSY) && !(peripheral->ISR & I2C_ISR_ARLO))
+      {
+        peripheral->CR2 = peripheral->CR2 | I2C_CR2_STOP;
+      }
+    }
     // Cycling PE also releases a stretched clock after cancellation.
     if (reset)
-      p->CR1 = p->CR1 & ~I2C_CR1_PE;
-    p->ICR = 0x3F38U;
+    {
+      peripheral->CR1 = peripheral->CR1 & ~I2C_CR1_PE;
+    }
+    peripheral->ICR = 0x3F38U;
     if constexpr (serial_slave<C>())
-      p->CR2 = p->CR2 & ~I2C_CR2_NACK;
-    p->CR1 = p->CR1 | I2C_CR1_PE;
+    {
+      peripheral->CR2 = peripheral->CR2 & ~I2C_CR2_NACK;
+    }
+    peripheral->CR1 = peripheral->CR1 | I2C_CR1_PE;
 #else
-    p->CR2 = p->CR2 & ~(I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN | I2C_CR2_ITERREN | I2C_CR2_DMAEN | I2C_CR2_LAST);
+    peripheral->CR2 =
+        peripheral->CR2 & ~(I2C_CR2_ITEVTEN | I2C_CR2_ITBUFEN | I2C_CR2_ITERREN | I2C_CR2_DMAEN | I2C_CR2_LAST);
     if constexpr (!serial_slave<C>())
-      if (p->SR2 & I2C_SR2_MSL)
-        p->CR1 = p->CR1 | I2C_CR1_STOP;
-    p->CR1 = (p->CR1 & ~(I2C_CR1_POS | (reset ? I2C_CR1_PE : 0U))) | I2C_CR1_ACK;
-    p->SR1 = 0U;
-    p->CR1 = p->CR1 | I2C_CR1_PE;
+    {
+      if (peripheral->SR2 & I2C_SR2_MSL)
+      {
+        peripheral->CR1 = peripheral->CR1 | I2C_CR1_STOP;
+      }
+    }
+    peripheral->CR1 = (peripheral->CR1 & ~(I2C_CR1_POS | (reset ? I2C_CR1_PE : 0U))) | I2C_CR1_ACK;
+    peripheral->SR1 = 0U;
+    peripheral->CR1 = peripheral->CR1 | I2C_CR1_PE;
 #endif
   }
   /// @brief Arms the configured DMA transfer.
   template <typename C> static status arm_dma(const bool transmit) noexcept
   {
-    auto& s = state<C>();
-    auto& resource = transmit ? s.dma->tx : s.dma->rx;
+    auto& session = state<C>();
+    auto& resource = transmit ? session.dma->tx : session.dma->rx;
     resource = serial_dma<peripheral_kind::i2c, C>(transmit);
-    const auto value = resource.start(data_address<C>(transmit),
-                                      reinterpret_cast<std::uintptr_t>(transmit ? s.tx.data() : s.rx.data()),
-                                      transmit ? s.tx.size() : s.rx.size(), transmit);
+    const auto value = resource.start(
+        // The register interface encodes pointers as
+        // numeric addresses.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+        data_address<C>(transmit), reinterpret_cast<std::uintptr_t>(transmit ? session.tx.data() : session.rx.data()),
+        transmit ? session.tx.size() : session.rx.size(), transmit);
     if (value != status::ok)
+    {
       return value;
+    }
 #if defined(I2C_CR2_NBYTES)
     device<C>()->CR1 = device<C>()->CR1 | (transmit ? I2C_CR1_TXDMAEN : I2C_CR1_RXDMAEN);
 #else
     device<C>()->CR2 = (device<C>()->CR2 & ~I2C_CR2_LAST) | I2C_CR2_DMAEN |
-                       (!serial_slave<C>() && !transmit && s.rx.size() > 1U ? I2C_CR2_LAST : 0U);
+                       (!serial_slave<C>() && !transmit && session.rx.size() > 1U ? I2C_CR2_LAST : 0U);
 #endif
     return status::ok;
   }
@@ -1286,47 +1737,63 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
   /// @brief Configures the next frame of the active I2C transfer.
   template <typename C> static void frame(const bool first) noexcept
   {
-    auto& s = state<C>();
-    auto* p = device<C>();
-    const auto remaining = s.reading ? s.rx.size() - s.received : s.tx.size() - s.written;
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    const auto remaining = session.reading ? session.rx.size() - session.received : session.tx.size() - session.written;
     const auto bytes = remaining > 255U ? 255U : remaining;
-    const auto address = C::address_mode == i2c_address_mode::seven_bit ? s.address << 1U : s.address;
-    p->CR2 = static_cast<std::uint32_t>(address) | (C::address_mode == i2c_address_mode::ten_bit ? I2C_CR2_ADD10 : 0U) |
-             (s.reading ? I2C_CR2_RD_WRN : 0U) | (static_cast<std::uint32_t>(bytes) << 16U) |
-             (remaining > 255U ? I2C_CR2_RELOAD : (s.repeated && !s.reading ? 0U : I2C_CR2_AUTOEND)) |
-             (first ? I2C_CR2_START : 0U);
+    const auto address = C::address_mode == i2c_address_mode::seven_bit ? session.address << 1U : session.address;
+    const auto end_mode = session.repeated && !session.reading ? 0U : I2C_CR2_AUTOEND;
+    peripheral->CR2 = static_cast<std::uint32_t>(address) |
+                      (C::address_mode == i2c_address_mode::ten_bit ? I2C_CR2_ADD10 : 0U) |
+                      (session.reading ? I2C_CR2_RD_WRN : 0U) | (static_cast<std::uint32_t>(bytes) << 16U) |
+                      (remaining > 255U ? I2C_CR2_RELOAD : end_mode) | (first ? I2C_CR2_START : 0U);
   }
 #endif
   /// @brief Starts the configured peripheral operation.
   template <typename C> static status start() noexcept
   {
-    auto& s = state<C>();
-    auto* p = device<C>();
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
     constexpr bool dma = configured_transfer_mode<C>() == transfer_mode::dma;
-    s.reading = s.tx.empty() && !s.rx.empty();
+    session.reading = session.tx.empty() && !session.rx.empty();
     if constexpr (serial_slave<C>())
-      if (s.repeated)
+    {
+      if (session.repeated)
+      {
         return status::unsupported;
+      }
+    }
 #if defined(I2C_CR2_NBYTES)
     if constexpr (!serial_slave<C>())
-      if (p->ISR & I2C_ISR_BUSY)
+    {
+      if (peripheral->ISR & I2C_ISR_BUSY)
+      {
         return status::busy;
-    p->ICR = 0x3F38U;
-    p->CR1 = p->CR1 | I2C_CR1_PE | I2C_CR1_ERRIE | I2C_CR1_STOPIE | I2C_CR1_NACKIE | I2C_CR1_ADDRIE | I2C_CR1_TCIE;
+      }
+    }
+    peripheral->ICR = 0x3F38U;
+    peripheral->CR1 =
+        peripheral->CR1 | I2C_CR1_PE | I2C_CR1_ERRIE | I2C_CR1_STOPIE | I2C_CR1_NACKIE | I2C_CR1_ADDRIE | I2C_CR1_TCIE;
     if constexpr (!dma)
-      p->CR1 = p->CR1 | (s.reading ? I2C_CR1_RXIE : I2C_CR1_TXIE);
+    {
+      peripheral->CR1 = peripheral->CR1 | (session.reading ? I2C_CR1_RXIE : I2C_CR1_TXIE);
+    }
 #else
     if constexpr (!serial_slave<C>())
-      if (p->SR2 & I2C_SR2_BUSY)
+    {
+      if (peripheral->SR2 & I2C_SR2_BUSY)
+      {
         return status::busy;
-    p->CR1 = (p->CR1 & ~I2C_CR1_POS) | I2C_CR1_PE | I2C_CR1_ACK;
-    p->CR2 = p->CR2 | I2C_CR2_ITEVTEN | I2C_CR2_ITERREN | (dma ? 0U : I2C_CR2_ITBUFEN);
+      }
+    }
+    peripheral->CR1 = (peripheral->CR1 & ~I2C_CR1_POS) | I2C_CR1_PE | I2C_CR1_ACK;
+    peripheral->CR2 = peripheral->CR2 | I2C_CR2_ITEVTEN | I2C_CR2_ITERREN | (dma ? 0U : I2C_CR2_ITBUFEN);
 #endif
     if constexpr (dma)
     {
-      if (!s.tx.empty() || !s.rx.empty())
+      if (!session.tx.empty() || !session.rx.empty())
       {
-        const auto value = arm_dma<C>(!s.reading);
+        const auto value = arm_dma<C>(!session.reading);
         if (value != status::ok)
         {
           stop<C>();
@@ -1339,7 +1806,7 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
 #if defined(I2C_CR2_NBYTES)
       frame<C>(true);
 #else
-      p->CR1 = p->CR1 | I2C_CR1_START;
+      peripheral->CR1 = peripheral->CR1 | I2C_CR1_START;
 #endif
     }
     return status::ok;
@@ -1350,275 +1817,386 @@ template <> struct native_serial_engine<peripheral_kind::i2c> : native_bus_engin
 #if defined(I2C_CR2_NBYTES)
     device<C>()->CR1 = device<C>()->CR1 & ~(transmit ? I2C_CR1_TXDMAEN : I2C_CR1_RXDMAEN);
     if constexpr (serial_slave<C>())
+    {
       if (!transmit)
+      {
         device<C>()->CR2 = device<C>()->CR2 | I2C_CR2_NACK;
+      }
+    }
 #else
-    auto* p = device<C>();
-    p->CR2 = p->CR2 & ~I2C_CR2_DMAEN;
+    auto* peripheral = device<C>();
+    peripheral->CR2 = peripheral->CR2 & ~I2C_CR2_DMAEN;
     if (!transmit && !serial_slave<C>())
     {
-      p->CR1 = p->CR1 | I2C_CR1_STOP;
+      peripheral->CR1 = peripheral->CR1 | I2C_CR1_STOP;
       (void)complete<C>(status::ok);
     }
     if constexpr (serial_slave<C>())
+    {
       if (!transmit)
-        p->CR1 = p->CR1 & ~I2C_CR1_ACK;
+      {
+        peripheral->CR1 = peripheral->CR1 & ~I2C_CR1_ACK;
+      }
+    }
 #endif
   }
-  /// @brief Services the active serial transfer.
-  template <typename C> static void service() noexcept
-  {
-    auto& s = state<C>();
-    auto* p = device<C>();
+  // Each phase sees the same interrupt snapshot. A true result ends this service pass.
 #if defined(I2C_CR2_NBYTES)
-    const auto flags = p->ISR;
+  template <typename C> static bool handle_bus_flags(std::uint32_t flags) noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
     if (flags & (I2C_ISR_BERR | I2C_ISR_ARLO | I2C_ISR_OVR))
     {
       (void)complete<C>(status::io_error);
-      return;
+      return true;
     }
     if (flags & I2C_ISR_ADDR)
     {
       if constexpr (serial_slave<C>())
       {
-        if (((flags & I2C_ISR_DIR) != 0U) == s.reading)
+        if (((flags & I2C_ISR_DIR) != 0U) == session.reading)
         {
           (void)complete<C>(status::io_error);
-          return;
+          return true;
         }
-        s.addressed = true;
+        session.addressed = true;
       }
-      p->ICR = I2C_ICR_ADDRCF;
+      peripheral->ICR = I2C_ICR_ADDRCF;
     }
     if ((flags & I2C_ISR_NACKF) &&
-        !(serial_slave<C>() && !s.reading && (s.dma ? s.dma->tx.remaining() == 0U : s.written == s.tx.size())))
+        !(serial_slave<C>() && !session.reading &&
+          (session.dma ? session.dma->tx.remaining() == 0U : session.written == session.tx.size())))
     {
       (void)complete<C>(status::io_error);
-      return;
+      return true;
     }
-    if (!s.dma)
+    return false;
+  }
+  template <typename C> static void move_bytes(std::uint32_t flags) noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    if ((flags & I2C_ISR_RXNE) && session.received < session.rx.size())
     {
-      if ((flags & I2C_ISR_RXNE) && s.received < s.rx.size())
+      session.rx[session.received++] = static_cast<std::uint8_t>(peripheral->RXDR);
+      if constexpr (serial_slave<C>())
       {
-        s.rx[s.received++] = static_cast<std::uint8_t>(p->RXDR);
-        if constexpr (serial_slave<C>())
-          if (s.received == s.rx.size())
-            p->CR2 = p->CR2 | I2C_CR2_NACK;
-      }
-      if ((flags & I2C_ISR_TXIS) && s.written < s.tx.size())
-        p->TXDR = s.tx[s.written++];
-    }
-    if constexpr (!serial_slave<C>())
-    {
-      if (flags & I2C_ISR_TCR)
-      {
-        // In DMA mode counters advance in hardware, including at a reload boundary.
-        if (s.dma)
+        if (session.received == session.rx.size())
         {
-          if (s.reading)
-            s.received = s.rx.size() - s.dma->rx.remaining();
-          else
-            s.written = s.tx.size() - s.dma->tx.remaining();
+          peripheral->CR2 = peripheral->CR2 | I2C_CR2_NACK;
         }
-        frame<C>(false);
       }
-      if ((flags & I2C_ISR_TC) && s.repeated && !s.reading)
+    }
+    if ((flags & I2C_ISR_TXIS) && session.written < session.tx.size())
+    {
+      peripheral->TXDR = session.tx[session.written++];
+    }
+  }
+  template <typename C> static bool advance_frame(std::uint32_t flags) noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    if (flags & I2C_ISR_TCR)
+    {
+      // In DMA mode counters advance in hardware, including at a reload boundary.
+      if (session.dma)
       {
-        s.reading = true;
-        if (s.dma)
+        if (session.reading)
         {
-          if (!s.dma->tx.stop())
-          {
-            s.result = status::io_error;
-            return;
-          }
-          p->CR1 = p->CR1 & ~I2C_CR1_TXDMAEN;
-          auto value = arm_dma<C>(false);
-          if (value != status::ok)
-          {
-            (void)complete<C>(value);
-            return;
-          }
+          session.received = session.rx.size() - session.dma->rx.remaining();
         }
         else
-          p->CR1 = (p->CR1 & ~I2C_CR1_TXIE) | I2C_CR1_RXIE;
-        frame<C>(true);
+        {
+          session.written = session.tx.size() - session.dma->tx.remaining();
+        }
       }
+      frame<C>(false);
     }
-    if (flags & I2C_ISR_STOPF)
+    if ((flags & I2C_ISR_TC) && session.repeated && !session.reading)
     {
-      bool done = s.dma ? (s.tx.empty() || s.dma->tx.remaining() == 0U) && (s.rx.empty() || s.dma->rx.remaining() == 0U)
-                        : s.written == s.tx.size() && s.received == s.rx.size();
-      (void)complete<C>(done ? status::ok : status::io_error);
+      session.reading = true;
+      if (session.dma)
+      {
+        if (!session.dma->tx.stop())
+        {
+          session.result = status::io_error;
+          return true;
+        }
+        peripheral->CR1 = peripheral->CR1 & ~I2C_CR1_TXDMAEN;
+        auto value = arm_dma<C>(false);
+        if (value != status::ok)
+        {
+          (void)complete<C>(value);
+          return true;
+        }
+      }
+      else
+      {
+        peripheral->CR1 = (peripheral->CR1 & ~I2C_CR1_TXIE) | I2C_CR1_RXIE;
+      }
+      frame<C>(true);
     }
+    return false;
+  }
 #else
-    const auto flags = p->SR1;
+  template <typename C> static bool handle_bus_flags(std::uint32_t flags) noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
     if (flags & (I2C_SR1_BERR | I2C_SR1_ARLO | I2C_SR1_OVR))
     {
       (void)complete<C>(status::io_error);
-      return;
+      return true;
     }
     if (flags & I2C_SR1_AF)
     {
-      const bool done =
-          serial_slave<C>() && !s.reading && (s.dma ? s.dma->tx.remaining() == 0U : s.written == s.tx.size());
+      const bool done = serial_slave<C>() && !session.reading &&
+                        (session.dma ? session.dma->tx.remaining() == 0U : session.written == session.tx.size());
       (void)complete<C>(done ? status::ok : status::io_error);
-      return;
+      return true;
     }
     if (flags & I2C_SR1_SB)
     {
       if (C::address_mode == i2c_address_mode::seven_bit)
-        p->DR = static_cast<std::uint32_t>((s.address << 1U) | (s.reading ? 1U : 0U));
+      {
+        peripheral->DR = static_cast<std::uint32_t>((session.address << 1U) | (session.reading ? 1U : 0U));
+      }
       else
-        p->DR = 0xF0U | ((s.address >> 7U) & 6U) | (s.reading && s.address_stage >= 2U ? 1U : 0U);
+      {
+        peripheral->DR =
+            0xF0U | ((session.address >> 7U) & 6U) | (session.reading && session.address_stage >= 2U ? 1U : 0U);
+      }
     }
     if (flags & I2C_SR1_ADD10)
     {
-      p->DR = s.address & 0xFFU;
-      s.address_stage = 1U;
+      peripheral->DR = session.address & 0xFFU;
+      session.address_stage = 1U;
     }
-    if (flags & I2C_SR1_ADDR)
+    return false;
+  }
+  template <typename C> static void prepare_short_read() noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    if (session.rx.size() == 1U)
+    {
+      peripheral->CR1 = peripheral->CR1 & ~I2C_CR1_ACK;
+    }
+    if (session.rx.size() == 2U)
+    {
+      peripheral->CR1 = (peripheral->CR1 | I2C_CR1_POS) & ~I2C_CR1_ACK;
+    }
+    if (!session.dma && (session.rx.size() == 2U || session.rx.size() == 3U))
+    {
+      peripheral->CR2 = peripheral->CR2 & ~I2C_CR2_ITBUFEN;
+    }
+  }
+  template <typename C> static bool accept_address() noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    if constexpr (!serial_slave<C>())
+    {
+      if (C::address_mode == i2c_address_mode::ten_bit && session.reading && session.address_stage == 1U)
+      {
+        const volatile auto sr1 = peripheral->SR1;
+        const volatile auto sr2 = peripheral->SR2;
+        (void)sr1;
+        (void)sr2;
+        session.address_stage = 2U;
+        peripheral->CR1 = peripheral->CR1 | I2C_CR1_START;
+        return true;
+      }
+      if (session.reading)
+      {
+        prepare_short_read<C>();
+      }
+    }
+    const volatile auto sr1 = peripheral->SR1;
+    const volatile auto sr2 = peripheral->SR2;
+    (void)sr1;
+    if constexpr (serial_slave<C>())
+    {
+      if (((sr2 & I2C_SR2_TRA) != 0U) == session.reading)
+      {
+        (void)complete<C>(status::io_error);
+        return true;
+      }
+    }
+    session.addressed = true;
+    if constexpr (!serial_slave<C>())
+    {
+      if (session.reading && session.rx.size() == 1U)
+      {
+        peripheral->CR1 = peripheral->CR1 | I2C_CR1_STOP;
+      }
+      if (session.tx.empty() && session.rx.empty())
+      {
+        peripheral->CR1 = peripheral->CR1 | I2C_CR1_STOP;
+        (void)complete<C>(status::ok);
+        return true;
+      }
+    }
+    return false;
+  }
+  template <typename C> static bool transmit_bytes(std::uint32_t flags) noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    if (!session.dma && (flags & I2C_SR1_TXE) && session.written < session.tx.size())
+    {
+      peripheral->DR = session.tx[session.written++];
+    }
+    if ((flags & I2C_SR1_BTF) &&
+        (session.dma ? session.dma->tx.remaining() == 0U : session.written == session.tx.size()))
     {
       if constexpr (!serial_slave<C>())
       {
-        if (C::address_mode == i2c_address_mode::ten_bit && s.reading && s.address_stage == 1U)
+        if (session.repeated)
         {
-          const volatile auto sr1 = p->SR1;
-          const volatile auto sr2 = p->SR2;
-          (void)sr1;
-          (void)sr2;
-          s.address_stage = 2U;
-          p->CR1 = p->CR1 | I2C_CR1_START;
-          return;
-        }
-        if (s.reading)
-        {
-          if (s.rx.size() == 1U)
-            p->CR1 = p->CR1 & ~I2C_CR1_ACK;
-          if (s.rx.size() == 2U)
-            p->CR1 = (p->CR1 | I2C_CR1_POS) & ~I2C_CR1_ACK;
-          if (!s.dma && (s.rx.size() == 2U || s.rx.size() == 3U))
-            p->CR2 = p->CR2 & ~I2C_CR2_ITBUFEN;
-        }
-      }
-      const volatile auto sr1 = p->SR1;
-      const volatile auto sr2 = p->SR2;
-      (void)sr1;
-      if constexpr (serial_slave<C>())
-      {
-        if (((sr2 & I2C_SR2_TRA) != 0U) == s.reading)
-        {
-          (void)complete<C>(status::io_error);
-          return;
-        }
-      }
-      s.addressed = true;
-      if constexpr (!serial_slave<C>())
-      {
-        if (s.reading && s.rx.size() == 1U)
-          p->CR1 = p->CR1 | I2C_CR1_STOP;
-        if (s.tx.empty() && s.rx.empty())
-        {
-          p->CR1 = p->CR1 | I2C_CR1_STOP;
-          (void)complete<C>(status::ok);
-          return;
-        }
-      }
-    }
-    if (s.addressed && !s.reading)
-    {
-      if (!s.dma && (flags & I2C_SR1_TXE) && s.written < s.tx.size())
-        p->DR = s.tx[s.written++];
-      if ((flags & I2C_SR1_BTF) && (s.dma ? s.dma->tx.remaining() == 0U : s.written == s.tx.size()))
-      {
-        if constexpr (!serial_slave<C>())
-        {
-          if (s.repeated)
+          peripheral->CR2 = peripheral->CR2 & ~I2C_CR2_DMAEN;
+          if (session.dma)
           {
-            p->CR2 = p->CR2 & ~I2C_CR2_DMAEN;
-            if (s.dma)
+            if (!session.dma->tx.stop())
             {
-              if (!s.dma->tx.stop())
-              {
-                s.result = status::io_error;
-                return;
-              }
-              const auto value = arm_dma<C>(false);
-              if (value != status::ok)
-              {
-                (void)complete<C>(value);
-                return;
-              }
+              session.result = status::io_error;
+              return true;
             }
-            s.reading = true;
-            s.addressed = false;
-            s.address_stage = 2U;
-            p->CR1 = p->CR1 | I2C_CR1_START;
+            const auto value = arm_dma<C>(false);
+            if (value != status::ok)
+            {
+              (void)complete<C>(value);
+              return true;
+            }
           }
-          else
-          {
-            p->CR1 = p->CR1 | I2C_CR1_STOP;
-            (void)complete<C>(status::ok);
-            return;
-          }
+          session.reading = true;
+          session.addressed = false;
+          session.address_stage = 2U;
+          peripheral->CR1 = peripheral->CR1 | I2C_CR1_START;
+        }
+        else
+        {
+          peripheral->CR1 = peripheral->CR1 | I2C_CR1_STOP;
+          (void)complete<C>(status::ok);
+          return true;
         }
       }
     }
-    if (s.addressed && s.reading && !s.dma)
+    return false;
+  }
+  template <typename C> static bool receive_bytes(std::uint32_t flags) noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+    auto remaining = session.rx.size() - session.received;
+    if constexpr (serial_slave<C>())
     {
-      auto remaining = s.rx.size() - s.received;
-      if constexpr (serial_slave<C>())
+      if ((flags & I2C_SR1_RXNE) && remaining)
       {
-        if ((flags & I2C_SR1_RXNE) && remaining)
+        session.rx[session.received++] = static_cast<std::uint8_t>(peripheral->DR);
+        if (session.received == session.rx.size())
         {
-          s.rx[s.received++] = static_cast<std::uint8_t>(p->DR);
-          if (s.received == s.rx.size())
-            p->CR1 = p->CR1 & ~I2C_CR1_ACK;
+          peripheral->CR1 = peripheral->CR1 & ~I2C_CR1_ACK;
         }
       }
-      else
+    }
+    else
+    {
+      if (remaining > 3U && (flags & I2C_SR1_RXNE))
       {
-        if (remaining > 3U && (flags & I2C_SR1_RXNE))
+        session.rx[session.received++] = static_cast<std::uint8_t>(peripheral->DR);
+        if (session.rx.size() - session.received == 3U)
         {
-          s.rx[s.received++] = static_cast<std::uint8_t>(p->DR);
-          if (s.rx.size() - s.received == 3U)
-            p->CR2 = p->CR2 & ~I2C_CR2_ITBUFEN;
-        }
-        else if (remaining == 3U && (flags & I2C_SR1_BTF))
-        {
-          p->CR1 = p->CR1 & ~I2C_CR1_ACK;
-          s.rx[s.received++] = static_cast<std::uint8_t>(p->DR);
-        }
-        else if (remaining == 2U && (flags & I2C_SR1_BTF))
-        {
-          p->CR1 = p->CR1 | I2C_CR1_STOP;
-          s.rx[s.received++] = static_cast<std::uint8_t>(p->DR);
-          s.rx[s.received++] = static_cast<std::uint8_t>(p->DR);
-          (void)complete<C>(status::ok);
-          return;
-        }
-        else if (remaining == 1U && (flags & I2C_SR1_RXNE))
-        {
-          s.rx[s.received++] = static_cast<std::uint8_t>(p->DR);
-          (void)complete<C>(status::ok);
-          return;
+          peripheral->CR2 = peripheral->CR2 & ~I2C_CR2_ITBUFEN;
         }
       }
+      else if (remaining == 3U && (flags & I2C_SR1_BTF))
+      {
+        peripheral->CR1 = peripheral->CR1 & ~I2C_CR1_ACK;
+        session.rx[session.received++] = static_cast<std::uint8_t>(peripheral->DR);
+      }
+      else if (remaining == 2U && (flags & I2C_SR1_BTF))
+      {
+        peripheral->CR1 = peripheral->CR1 | I2C_CR1_STOP;
+        session.rx[session.received++] = static_cast<std::uint8_t>(peripheral->DR);
+        session.rx[session.received++] = static_cast<std::uint8_t>(peripheral->DR);
+        (void)complete<C>(status::ok);
+        return true;
+      }
+      else if (remaining == 1U && (flags & I2C_SR1_RXNE))
+      {
+        session.rx[session.received++] = static_cast<std::uint8_t>(peripheral->DR);
+        (void)complete<C>(status::ok);
+        return true;
+      }
+    }
+    return false;
+  }
+#endif
+  /// @brief Services the active serial transfer.
+  template <typename C> static void service() noexcept
+  {
+    auto& session = state<C>();
+    auto* peripheral = device<C>();
+#if defined(I2C_CR2_NBYTES)
+    const auto flags = peripheral->ISR;
+    if (handle_bus_flags<C>(flags))
+    {
+      return;
+    }
+    if (!session.dma)
+    {
+      move_bytes<C>(flags);
+    }
+    if constexpr (!serial_slave<C>())
+    {
+      if (advance_frame<C>(flags))
+      {
+        return;
+      }
+    }
+    if (flags & I2C_ISR_STOPF)
+    {
+      bool done = session.dma ? (session.tx.empty() || session.dma->tx.remaining() == 0U) &&
+                                    (session.rx.empty() || session.dma->rx.remaining() == 0U)
+                              : session.written == session.tx.size() && session.received == session.rx.size();
+      (void)complete<C>(done ? status::ok : status::io_error);
+    }
+#else
+    const auto flags = peripheral->SR1;
+    if (handle_bus_flags<C>(flags))
+    {
+      return;
+    }
+    if ((flags & I2C_SR1_ADDR) && accept_address<C>())
+    {
+      return;
+    }
+    if ((session.addressed && !session.reading) && transmit_bytes<C>(flags))
+    {
+      return;
+    }
+    if ((session.addressed && session.reading && !session.dma) && receive_bytes<C>(flags))
+    {
+      return;
     }
     if constexpr (serial_slave<C>())
     {
       if (flags & I2C_SR1_STOPF)
       {
-        const volatile auto sr1 = p->SR1;
+        const volatile auto sr1 = peripheral->SR1;
         (void)sr1;
-        p->CR1 = p->CR1;
-        const bool done = s.dma ? (s.reading ? s.dma->rx.remaining() == 0U : s.dma->tx.remaining() == 0U)
-                                : s.received == s.rx.size() && s.written == s.tx.size();
+        peripheral->CR1 = peripheral->CR1;
+        const bool done = session.dma ? (session.reading ? session.dma->rx : session.dma->tx).remaining() == 0U
+                                      : session.received == session.rx.size() && session.written == session.tx.size();
         (void)complete<C>(done ? status::ok : status::io_error);
       }
     }
-    else if (s.dma && s.reading && s.rx_done && !(p->CR1 & I2C_CR1_STOP))
+    else if (session.dma && session.reading && session.rx_done && !(peripheral->CR1 & I2C_CR1_STOP))
+    {
       (void)complete<C>(status::ok);
+    }
 #endif
   }
 };

@@ -9,9 +9,12 @@ namespace
 {
 using namespace microhal;
 using namespace microhal::backends::stm32::ll;
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 USART_TypeDef uart_registers{};
 SPI_TypeDef spi_registers{};
 I2C_TypeDef i2c_registers{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 struct dma_channel
 {
   volatile std::uint32_t CCR{}, CNDTR{}, CPAR{}, CMAR{};
@@ -20,12 +23,17 @@ struct dma_controller
 {
   volatile std::uint32_t ISR{}, IFCR{};
 };
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 dma_channel dma_tx{}, dma_rx{};
 dma_controller dma_registers{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 struct gpdma_channel
 {
   volatile std::uint32_t CCR{}, CBR1{}, CSAR{}, CDAR{}, CSR{}, CFCR{}, CTR1{}, CTR2{}, CLBAR{}, CLLR{};
 };
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 gpdma_channel gpdma_registers{};
 serial_gpdma_node gpdma_node{};
 std::uint32_t now{};
@@ -34,25 +42,26 @@ int tx_calls{}, rx_calls{}, bus_calls{}, range_calls{};
 status tx_result{}, rx_result{}, bus_result{}, range_result{};
 std::size_t range_size{};
 std::uint8_t* range_begin{};
-void tx_complete(status v) noexcept
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+void tx_complete(status result_status) noexcept
 {
   ++tx_calls;
-  tx_result = v;
+  tx_result = result_status;
 }
-void rx_complete(status v) noexcept
+void rx_complete(status result_status) noexcept
 {
   ++rx_calls;
-  rx_result = v;
+  rx_result = result_status;
 }
-void bus_complete(status v) noexcept
+void bus_complete(status result_status) noexcept
 {
   ++bus_calls;
-  bus_result = v;
+  bus_result = result_status;
 }
-void range_complete(status v, std::span<std::uint8_t> data) noexcept
+void range_complete(status result_status, std::span<std::uint8_t> data) noexcept
 {
   ++range_calls;
-  range_result = v;
+  range_result = result_status;
   range_size = data.size();
   range_begin = data.data();
 }
@@ -65,7 +74,9 @@ template <peripheral_kind Kind> struct board
   static auto now_ms() noexcept
   {
     if (ticking)
+    {
       ++now;
+    }
     return now;
   }
   static auto tx_dma() noexcept
@@ -119,7 +130,9 @@ struct binding_only_uart_binding
   static auto now_ms() noexcept
   {
     if (ticking)
+    {
       ++now;
+    }
     return now;
   }
 };
@@ -224,20 +237,22 @@ template <> struct serial_binding<peripheral_kind::uart, 3> : board<peripheral_k
 };
 } // namespace microhal::backends::stm32::ll
 
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 template <microhal::spi_duplex_mode Direction, microhal::transfer_mode Mode, bool Slave> void exercise_spi_direction()
 {
   using spi = serial_mode_api<stm32_ll_tag, peripheral_kind::spi>;
   using config = spi_config<Mode, Slave, Direction>;
-  std::uint8_t output[1]{0xA7}, input[1]{};
+  std::array<std::uint8_t, 1> output{0xA7};
+  std::array<std::uint8_t, 1> input{};
   spi_registers.SR = 0U;
   dma_tx.CCR = 0U;
   dma_rx.CCR = 0U;
   dma_registers.ISR = 0U;
   assert(spi::initialize<config>() == status::ok);
 #if defined(MICROHAL_TEST_SPI_MODERN)
-  const auto communication = Direction == spi_duplex_mode::half         ? SPI_CFG2_COMM
-                             : Direction == spi_duplex_mode::simplex_tx ? SPI_CFG2_COMM_0
-                                                                        : SPI_CFG2_COMM_1;
+  const auto simplex = Direction == spi_duplex_mode::simplex_tx ? SPI_CFG2_COMM_0 : SPI_CFG2_COMM_1;
+  const auto communication = Direction == spi_duplex_mode::half ? SPI_CFG2_COMM : simplex;
   assert((spi_registers.CFG2 & SPI_CFG2_COMM) == communication);
 #else
   const auto communication = Direction == spi_duplex_mode::simplex_rx ? SPI_CR1_RXONLY : SPI_CR1_BIDIMODE;
@@ -245,9 +260,13 @@ template <microhal::spi_duplex_mode Direction, microhal::transfer_mode Mode, boo
 #endif
   assert((spi::transfer<config, bus_complete>(output, input) == status::invalid_argument));
   if constexpr (Direction == spi_duplex_mode::simplex_tx)
+  {
     assert((spi::read<config, bus_complete>(input) == status::invalid_argument));
+  }
   if constexpr (Direction == spi_duplex_mode::simplex_rx)
+  {
     assert((spi::write<config, bus_complete>(output) == status::invalid_argument));
+  }
   if constexpr (Direction != spi_duplex_mode::simplex_rx)
   {
     const auto calls = bus_calls;
@@ -255,7 +274,9 @@ template <microhal::spi_duplex_mode Direction, microhal::transfer_mode Mode, boo
     assert(!(dma_rx.CCR & 1U));
 #if defined(MICROHAL_TEST_SPI_MODERN)
     if constexpr (Direction == spi_duplex_mode::half)
+    {
       assert(spi_registers.CR1 & SPI_CR1_HDDIR);
+    }
     spi_registers.SR = SPI_SR_TXP;
 #else
     assert(spi_registers.CR1 & SPI_CR1_BIDIOE);
@@ -294,7 +315,9 @@ template <microhal::spi_duplex_mode Direction, microhal::transfer_mode Mode, boo
     assert(!(dma_tx.CCR & 1U));
 #if defined(MICROHAL_TEST_SPI_MODERN)
     if constexpr (Direction == spi_duplex_mode::half)
+    {
       assert(!(spi_registers.CR1 & SPI_CR1_HDDIR));
+    }
     spi_registers.RXDR = 0x31U;
     spi_registers.SR = SPI_SR_RXP;
 #else
@@ -310,13 +333,17 @@ template <microhal::spi_duplex_mode Direction, microhal::transfer_mode Mode, boo
       (void)spi::handle_dma_interrupt<config>();
     }
     else
+    {
       (void)spi::handle_interrupt<config>();
+    }
     assert(bus_calls == calls && spi::transfer_status<config>() == status::busy);
 #if defined(MICROHAL_TEST_SPI_MODERN)
     spi_registers.SR = SPI_SR_EOT;
 #else
     if constexpr (!Slave)
+    {
       assert(!(spi_registers.CR1 & SPI_CR1_SPE));
+    }
     spi_registers.SR = SPI_SR_TXE;
 #endif
     (void)spi::handle_interrupt<config>();
@@ -352,16 +379,20 @@ template <bool Transmit> void exercise_one_way_spi_binding()
 {
   using spi = serial_mode_api<stm32_ll_tag, peripheral_kind::spi>;
   using config = one_way_spi_config<Transmit>;
-  std::uint8_t data[1]{};
+  std::array<std::uint8_t, 1> data{};
   spi_registers.SR = 0U;
   dma_tx.CCR = 0U;
   dma_rx.CCR = 0U;
   dma_registers.ISR = 0U;
   assert(spi::initialize<config>() == status::ok);
   if constexpr (Transmit)
+  {
     assert((spi::write<config, bus_complete>(data) == status::ok));
+  }
   else
+  {
     assert((spi::read<config, bus_complete>(data) == status::ok));
+  }
   assert(((Transmit ? dma_tx.CCR : dma_rx.CCR) & 1U) != 0U);
   assert(((Transmit ? dma_rx.CCR : dma_tx.CCR) & 1U) == 0U);
   dma_tx.CNDTR = 0U;
@@ -376,6 +407,8 @@ template <bool Transmit> void exercise_one_way_spi_binding()
   assert(spi::transfer_status<config>() == status::ok);
 }
 
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int main()
 {
   {
@@ -424,7 +457,8 @@ int main()
 #endif
   using i = i2c_config<>;
   using id = i2c_config<transfer_mode::dma>;
-  std::uint8_t output[2]{0xA5, 0x5A}, input[4]{};
+  std::array<std::uint8_t, 2> output{0xA5, 0x5A};
+  std::array<std::uint8_t, 4> input{};
   assert(uart::initialize<u>() == status::ok);
   assert(uart_registers.BRR == 139U);
   assert(uart::initialize<lpuart_config>() == status::ok);
@@ -433,7 +467,7 @@ int main()
   assert(uart::initialize<unsupported_fifo_config>() == status::unsupported);
   assert(uart::initialize<binding_only_uart_config>() == status::ok);
   assert((uart::write<u, tx_complete>(output) == status::ok));
-  assert((uart::read<u, rx_complete>(std::span{input, 2}) == status::ok));
+  assert((uart::read<u, rx_complete>(std::span{input}.first(2)) == status::ok));
   assert((uart::write<u, tx_complete>(output) == status::busy));
   assert(uart::initialize<u>() == status::busy);
   uart_registers.ISR = (1U << 7) | (1U << 5);
@@ -472,7 +506,7 @@ int main()
   (void)uart::handle_interrupt<u>();
   uart_registers.ISR = 1U << 4;
   (void)uart::handle_interrupt<u>();
-  assert(range_calls == 1 && range_size == 1 && range_begin == input);
+  assert(range_calls == 1 && range_size == 1 && range_begin == input.data());
   assert((uart::start_receive_to_idle<ud, range_complete>(input) == status::ok));
   assert((dma_rx.CCR & 1U) != 0U && dma_rx.CNDTR == 4U);
   dma_rx.CNDTR = 2U;
@@ -482,10 +516,10 @@ int main()
   assert((uart::read<u, rx_complete>(input) == status::busy));
   dma_registers.ISR = 4U << 4;
   (void)uart::handle_dma_interrupt<ud>();
-  assert(range_size == 2 && range_begin == input);
+  assert(range_size == 2 && range_begin == input.data());
   dma_registers.ISR = 2U << 4;
   (void)uart::handle_dma_interrupt<ud>();
-  assert(range_size == 2 && range_begin == input + 2 && uart::rx_status<ud>() == status::busy);
+  assert(range_size == 2 && range_begin == std::span{input}.subspan(2).data() && uart::rx_status<ud>() == status::busy);
   dma_registers.ISR = 8U << 4;
   (void)uart::handle_dma_interrupt<ud>();
   assert(range_result == status::io_error && range_size == 0 && uart::rx_status<ud>() == status::io_error);
@@ -502,6 +536,9 @@ int main()
   assert((uart::start_circular_rx<gpdma_uart_config, range_complete>(input) == status::ok));
   assert(gpdma_node.count == sizeof(input) && (gpdma_node.link & 0xF8010000U) == 0xF8010000U);
   assert(gpdma_registers.CLBAR ==
+         // The register interface encodes pointers as
+         // numeric addresses.
+         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
          (static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&gpdma_node)) & 0xFFFF0000U));
   assert(uart::abort_rx<gpdma_uart_config>() == status::io_error);
   gpdma_registers.CCR = 0U;
@@ -523,8 +560,8 @@ int main()
 #if !defined(MICROHAL_TEST_SPI_MODERN)
   assert(spi::initialize<s>() == status::ok);
   assert((spi_registers.CR1 & (SPI_CR1_CPOL | SPI_CR1_CPHA | SPI_CR1_LSBFIRST)) != 0U);
-  assert((spi::transfer<s, bus_complete>(output, std::span{input, 1}) == status::invalid_argument));
-  assert((spi::transfer<s, bus_complete>(output, std::span{input, 2}) == status::ok));
+  assert((spi::transfer<s, bus_complete>(output, std::span{input}.first(1)) == status::invalid_argument));
+  assert((spi::transfer<s, bus_complete>(output, std::span{input}.first(2)) == status::ok));
   assert((spi::read<sd, bus_complete>(input) == status::busy));
   spi_registers.SR = SPI_SR_TXE;
   (void)spi::handle_interrupt<s>();
@@ -556,7 +593,7 @@ int main()
   using spi_slave = spi_config<transfer_mode::interrupt, true>;
   assert(spi::initialize<spi_slave>() == status::ok);
   assert(!(spi_registers.CR1 & SPI_CR1_MSTR));
-  assert((spi::transfer<spi_slave, bus_complete>(std::span{output, 1}, std::span{input, 1}) == status::ok));
+  assert((spi::transfer<spi_slave, bus_complete>(std::span{output}.first(1), std::span{input}.first(1)) == status::ok));
   spi_registers.SR = SPI_SR_TXE;
   (void)spi::handle_interrupt<spi_slave>();
   spi_registers.DR = 0x66;
@@ -572,7 +609,7 @@ int main()
   exercise_one_way_spi_binding<false>();
   assert(i2c::initialize<i>() == status::ok);
 #if defined(MICROHAL_TEST_I2C_LEGACY)
-  assert((i2c::write_read<i, bus_complete>(output, std::span{input, 2}, 0x52) == status::ok));
+  assert((i2c::write_read<i, bus_complete>(output, std::span{input}.first(2), 0x52) == status::ok));
   i2c_registers.SR1 = I2C_SR1_SB;
   (void)i2c::handle_interrupt<i>();
   assert(i2c_registers.DR == 0xA4U);
@@ -595,7 +632,7 @@ int main()
   (void)i2c::handle_interrupt<i>();
   assert(i2c::transfer_status<i>() == status::ok && input[0] == 0x77 && input[1] == 0x77);
   assert(i2c::initialize<i>() == status::ok);
-  assert((i2c::read<i, bus_complete>(std::span{input, 1}, 0x52) == status::ok));
+  assert((i2c::read<i, bus_complete>(std::span{input}.first(1), 0x52) == status::ok));
   i2c_registers.SR1 = I2C_SR1_ADDR;
   (void)i2c::handle_interrupt<i>();
   assert(!(i2c_registers.CR1 & (I2C_CR1_ACK | I2C_CR1_POS)));
@@ -606,13 +643,13 @@ int main()
   assert(i2c::transfer_status<i>() == status::ok && input[0] == 0x11);
   for (const std::size_t length : {3U, 5U})
   {
-    std::uint8_t buffer[5]{};
+    std::array<std::uint8_t, 5> buffer{};
     assert(i2c::initialize<i>() == status::ok);
-    assert((i2c::read<i, bus_complete>(std::span{buffer, length}, 0x52) == status::ok));
+    assert((i2c::read<i, bus_complete>(std::span{buffer}.first(length), 0x52) == status::ok));
     i2c_registers.SR1 = I2C_SR1_ADDR;
     (void)i2c::handle_interrupt<i>();
     assert((i2c_registers.CR1 & I2C_CR1_ACK) && !(i2c_registers.CR1 & I2C_CR1_POS));
-    for (std::size_t n = 0; n < length - 3U; ++n)
+    for (std::size_t sample_index = 0; sample_index < length - 3U; ++sample_index)
     {
       i2c_registers.SR1 = I2C_SR1_RXNE;
       i2c_registers.DR = 0x22;
@@ -628,14 +665,18 @@ int main()
   for (const std::size_t length : {1U, 2U, 4U})
   {
     assert(i2c::initialize<id>() == status::ok);
-    assert((i2c::read<id, bus_complete>(std::span{input, length}, 0x52) == status::ok));
+    assert((i2c::read<id, bus_complete>(std::span{input}.first(length), 0x52) == status::ok));
     assert((i2c_registers.CR2 & I2C_CR2_LAST) == (length > 1U ? I2C_CR2_LAST : 0U));
     i2c_registers.SR1 = I2C_SR1_ADDR;
     (void)i2c::handle_interrupt<id>();
     if (length == 1U)
+    {
       assert((i2c_registers.CR1 & I2C_CR1_STOP) && !(i2c_registers.CR1 & I2C_CR1_ACK));
+    }
     if (length == 2U)
+    {
       assert((i2c_registers.CR1 & I2C_CR1_POS) && !(i2c_registers.CR1 & I2C_CR1_ACK));
+    }
     dma_rx.CNDTR = 0U;
     dma_registers.ISR = 2U << 4;
     i2c_registers.SR1 = 0U;
@@ -644,7 +685,7 @@ int main()
     assert(!(i2c_registers.CR2 & (I2C_CR2_LAST | I2C_CR2_DMAEN)));
   }
   assert(i2c::initialize<ten_bit_i2c_config>() == status::ok);
-  assert((i2c::read<ten_bit_i2c_config, bus_complete>(std::span{input, 2}, 0x2A5) == status::ok));
+  assert((i2c::read<ten_bit_i2c_config, bus_complete>(std::span{input}.first(2), 0x2A5) == status::ok));
   i2c_registers.SR1 = I2C_SR1_SB;
   (void)i2c::handle_interrupt<ten_bit_i2c_config>();
   assert(i2c_registers.DR == 0xF4U);
@@ -676,7 +717,7 @@ int main()
   (void)i2c::handle_interrupt<slave>();
   assert(i2c::transfer_status<slave>() == status::io_error);
 #else
-  assert((i2c::write_read<i, bus_complete>(output, std::span{input, 2}, 0x52) == status::ok));
+  assert((i2c::write_read<i, bus_complete>(output, std::span{input}.first(2), 0x52) == status::ok));
   assert((i2c_registers.CR2 & 0x3FFU) == 0xA4U && !(i2c_registers.CR2 & I2C_CR2_AUTOEND));
   i2c_registers.ISR = I2C_ISR_TXIS;
   (void)i2c::handle_interrupt<i>();
@@ -701,7 +742,7 @@ int main()
   using slave = i2c_config<transfer_mode::interrupt, true>;
   assert(i2c::initialize<slave>() == status::ok);
   assert((i2c_registers.OAR1 & 0xFEU) == 0x84U);
-  assert((i2c::read<slave, bus_complete>(std::span{input, 1}) == status::ok));
+  assert((i2c::read<slave, bus_complete>(std::span{input}.first(1)) == status::ok));
   i2c_registers.ISR = I2C_ISR_ADDR;
   (void)i2c::handle_interrupt<slave>();
   i2c_registers.ISR = I2C_ISR_RXNE;
@@ -753,20 +794,24 @@ int main()
   (void)i2c::handle_interrupt<id>();
   assert(i2c::transfer_status<id>() == status::ok);
   // Reload does not generate an unwanted STOP or a second START.
-  std::uint8_t long_output[260]{};
+  std::array<std::uint8_t, 260> long_output{};
   i2c_registers.ISR = 0U;
   assert((i2c::write<i, bus_complete>(long_output, 0x52) == status::ok));
   assert((i2c_registers.CR2 & I2C_CR2_NBYTES) == 255U << 16);
   i2c_registers.ISR = I2C_ISR_TXIS;
-  for (unsigned n = 0; n < 255U; ++n)
+  for (unsigned sample_index = 0; sample_index < 255U; ++sample_index)
+  {
     (void)i2c::handle_interrupt<i>();
+  }
   i2c_registers.ISR = I2C_ISR_TCR;
   (void)i2c::handle_interrupt<i>();
   assert((i2c_registers.CR2 & I2C_CR2_NBYTES) == 5U << 16);
   assert(!(i2c_registers.CR2 & (I2C_CR2_START | I2C_CR2_RELOAD)));
   i2c_registers.ISR = I2C_ISR_TXIS;
-  for (unsigned n = 0; n < 5U; ++n)
+  for (unsigned sample_index = 0; sample_index < 5U; ++sample_index)
+  {
     (void)i2c::handle_interrupt<i>();
+  }
   i2c_registers.ISR = I2C_ISR_STOPF;
   (void)i2c::handle_interrupt<i>();
   assert(i2c::transfer_status<i>() == status::ok);

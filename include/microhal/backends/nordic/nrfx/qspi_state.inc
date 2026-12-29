@@ -8,25 +8,35 @@ constexpr bool qspi_range_valid(const std::uint32_t address, const std::size_t s
                                 const std::size_t max_count) noexcept
 {
   if ((address_bytes != 3U && address_bytes != 4U) || size == 0U || size > max_count)
+  {
     return false;
+  }
   const std::uint64_t limit = std::uint64_t{1U} << (address_bytes * 8U);
   return address < limit && size <= limit - address;
 }
 #if MICROHAL_NORDIC_HAS_QSPI
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The SDK callbacks share this peripheral state with
+// the foreground driver.
 inline nrfx_qspi_config_t qspi_configuration{};
 inline std::atomic<bool> qspi_active{false};
 inline bool qspi_mapped{false};
 inline const void* qspi_owner{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 /// @brief Provides an identity token for the QSPI configuration.
 template <typename Config> inline constexpr std::uint8_t qspi_owner_token{};
 struct qspi_operation
 {
+  qspi_operation(qspi_operation&&) = delete;
+  qspi_operation& operator=(qspi_operation&&) = delete;
+
   const bool acquired{!qspi_active.exchange(true)};
   /// @brief Releases resources owned by this guard when it is destroyed.
   ~qspi_operation()
   {
     if (acquired)
+    {
       qspi_active.store(false);
+    }
   }
   /// @brief Creates a guard that attempts to claim the QSPI operation.
   qspi_operation() = default;
@@ -45,7 +55,9 @@ template <typename Config> constexpr bool qspi_window_owned() noexcept
 {
   // The binding owns the aperture; transitions run internally with mapped bus masters quiesced.
   if constexpr (requires { Config::binding::owns_xip_window; })
+  {
     return Config::binding::owns_xip_window;
+  }
   return false;
 }
 /// @brief Synchronizes memory and cache state after a QSPI mapping change.
@@ -54,7 +66,9 @@ inline void qspi_sync_mapping() noexcept
   __DSB();
 #if MICROHAL_NORDIC_QSPI_HAS_CACHE
   if (nrf_cache_enable_check(NRF_CACHE))
+  {
     nrf_cache_invalidate(NRF_CACHE);
+  }
 #endif
   __DSB();
   __ISB();
@@ -66,11 +80,15 @@ inline bool qspi_memory_command(const qspi_command& command, const bool write) n
   const auto address_bytes = config.prot_if.addrmode == NRF_QSPI_ADDRMODE_24BIT ? 3U : 4U;
   if (command.instruction_mode != qspi_io_mode::single || command.address_size_bytes != address_bytes ||
       (address_bytes == 3U && command.address > 0xFFFFFFU))
+  {
     return false;
+  }
   if (write)
   {
     if (command.dummy_cycles != 0U)
+    {
       return false;
+    }
     switch (config.prot_if.writeoc)
     {
     case NRF_QSPI_WRITEOC_PP:

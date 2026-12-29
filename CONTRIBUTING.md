@@ -4,7 +4,9 @@
 
 Use a C++20 compiler, CMake 3.25 or newer, Ninja, and Bash for the shared
 micrOSAL, microLA, and microHAL contributor workflow. microHAL's hosted presets
-exercise all backends without requiring vendor SDKs.
+exercise all backends without requiring vendor SDKs. First [install microUtil
+core](README.md#using-it) and set `CMAKE_PREFIX_PATH` and `MICROUTIL_INCLUDE_DIR`
+as shown there.
 
 The manual library configuration still supports CMake 3.24 or newer; presets
 do not raise the downstream library requirement.

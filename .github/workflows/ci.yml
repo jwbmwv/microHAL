@@ -42,6 +42,7 @@ jobs:
             standard: 26
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install toolchain
         run: bash ./scripts/ci_apt_install.sh ${{ matrix.package }} cmake ninja-build
@@ -93,6 +94,7 @@ jobs:
         backend: [STM32_HAL, STM32_LL, KINETIS_ESPRESSO, ZEPHYR, NUTTX, NORDIC_NRFX, MOCK]
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install toolchain
         run: bash ./scripts/ci_apt_install.sh cmake ninja-build
@@ -133,6 +135,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install Arm GNU toolchain
         run: bash ./scripts/ci_apt_install.sh gcc-arm-none-eabi
@@ -149,13 +152,14 @@ jobs:
             -DMICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1 \
             -DMICROHAL_BACKENDS_EXPLICIT=1 -DMICROHAL_ENABLE_MOCK=1 \
             -DMICROHAL_EXPECTED_BACKEND_COUNT=1 \
-            -I include -fsyntax-only tests/backend_selection_test.cpp
+            -I include -I "$MICROUTIL_INCLUDE_DIR" -fsyntax-only tests/backend_selection_test.cpp
 
   zero-overhead:
     name: Zero-overhead evidence
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install toolchains
         run: bash ./scripts/ci_apt_install.sh g++ gcc-arm-none-eabi binutils-arm-none-eabi
@@ -206,6 +210,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install clang-tidy
         run: bash ./scripts/ci_apt_install.sh clang-tidy-18 cmake ninja-build
@@ -229,6 +234,7 @@ jobs:
         target: [nrf52, nrf53, nrf54, nrf54l15]
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install Arm GNU toolchain
         run: |
@@ -245,6 +251,7 @@ jobs:
     if: ${{ vars.MICROHAL_NORDIC_INCLUDE_DIRS != '' && vars.MICROHAL_NORDIC_SUPPORT_ROOT == '' }}
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install toolchain
         run: |
@@ -279,6 +286,7 @@ jobs:
     if: ${{ vars.MICROHAL_NUTTX_INCLUDE_DIRS != '' }}
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Install build tools
         run: bash ./scripts/ci_apt_install.sh cmake

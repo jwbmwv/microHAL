@@ -51,7 +51,7 @@ struct converter final
    * @brief Initializes the DAC channel selected by @p Config.
    * @return @ref status::ok on success; otherwise the backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return dac_api_t<Backend>::template initialize<Config>(); });
   }
@@ -62,7 +62,7 @@ struct converter final
    * @return @ref status::ok on success; otherwise the backend status. This call has no facade timeout parameter
    *         and must not be made from interrupt context.
    */
-  [[nodiscard]] static inline status write_blocking(const std::uint16_t value) noexcept
+  [[nodiscard]] static status write_blocking(const std::uint16_t value) noexcept
   {
     return detail::as_status([value] { return dac_api_t<Backend>::template write_blocking<Config>(value); });
   }
@@ -75,7 +75,7 @@ struct converter final
    *         error. Earlier samples may already have been written on failure. Writes block, have no facade timeout
    *         parameter, and must not be called from interrupt context.
    */
-  [[nodiscard]] static inline status write_sequence_blocking(const std::span<const std::uint16_t> samples) noexcept
+  [[nodiscard]] static status write_sequence_blocking(const std::span<const std::uint16_t> samples) noexcept
   {
     for (const std::uint16_t sample : samples)
     {
@@ -96,15 +96,15 @@ struct converter final
    *         the rounded DAC code. The write blocks, has no facade timeout parameter, and must not be called from
    *         interrupt context.
    */
-  [[nodiscard]] static inline status write_millivolts(const std::uint32_t millivolts,
-                                                      const std::uint32_t reference_mv) noexcept
+  [[nodiscard]] static status write_millivolts(const std::uint32_t millivolts,
+                                               const std::uint32_t reference_mv) noexcept
   {
     if ((reference_mv == 0U) || (millivolts > reference_mv))
     {
       return status::invalid_argument;
     }
 
-    constexpr std::uint32_t bits = static_cast<std::uint32_t>(Config::resolution);
+    constexpr auto bits = static_cast<std::uint32_t>(Config::resolution);
     static_assert((bits > 0U) && (bits <= 16U), "microHAL: unsupported DAC resolution.");
     constexpr std::uint32_t max_code = (1U << bits) - 1U;
     const std::uint64_t numerator = (static_cast<std::uint64_t>(millivolts) * max_code) + (reference_mv / 2U);
@@ -121,7 +121,7 @@ struct converter final
    * @note This is a synchronous backend operation with no facade timeout parameter; do not call it from interrupt
    *       context.
    */
-  [[nodiscard]] static inline status write_dual(const std::uint16_t value1, const std::uint16_t value2) noexcept
+  [[nodiscard]] static status write_dual(const std::uint16_t value1, const std::uint16_t value2) noexcept
     requires(has_dual_mode)
   {
     return detail::as_status([value1, value2]
@@ -138,7 +138,7 @@ struct converter final
    *       must be noexcept, bounded, and non-blocking.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
+  [[nodiscard]] static status start_dma_waveform(const std::span<const std::uint16_t> samples) noexcept
     requires DmaCapableConcept<Backend, peripheral_kind::dac>
   {
     return detail::as_status(

@@ -11,6 +11,7 @@
 
 #include "microhal/flash/flash.hpp"
 #include "microhal/rtc/rtc.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -58,19 +59,17 @@ struct flash_logger
   bool initialized = false;
 };
 
-flash_logger logger{};
-
 // Simple CRC32 calculation (replace with hardware CRC if available)
 std::uint32_t calculate_crc32(const std::uint8_t* data, const std::size_t length) noexcept
 {
   std::uint32_t crc = 0xFFFFFFFFU;
 
-  for (std::size_t i = 0U; i < length; ++i)
+  for (const auto byte : std::span{data, length})
   {
-    crc ^= data[i];
+    crc ^= byte;
     for (std::uint8_t bit = 0U; bit < 8U; ++bit)
     {
-      if (crc & 1U)
+      if ((crc & 1U) != 0U)
       {
         crc = (crc >> 1U) ^ 0xEDB88320U;
       }
@@ -85,7 +84,7 @@ std::uint32_t calculate_crc32(const std::uint8_t* data, const std::size_t length
 }
 
 // Find last written entry in Flash (for initialization after reset)
-bool find_last_entry() noexcept
+bool find_last_entry(flash_logger& logger) noexcept
 {
   // Scan both sectors to find the last valid entry
   std::uint32_t last_valid_addr = log_sector_0_addr;
@@ -93,6 +92,9 @@ bool find_last_entry() noexcept
 
   for (std::uint32_t addr = log_sector_0_addr; addr < log_sector_0_addr + log_total_size; addr += log_entry::size_bytes)
   {
+    // The register interface
+    // encodes pointers as numeric addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
     const auto* entry = reinterpret_cast<const log_entry*>(addr);
 
     // Check if entry is valid (not erased)
@@ -100,6 +102,9 @@ bool find_last_entry() noexcept
     {
       // Verify CRC
       const std::uint32_t calc_crc =
+          // The SDK and application use different element
+          // types for the same buffer.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
           calculate_crc32(reinterpret_cast<const std::uint8_t*>(entry), log_entry::size_bytes - sizeof(std::uint32_t));
       if (calc_crc == entry->crc)
       {
@@ -129,7 +134,7 @@ bool find_last_entry() noexcept
 }
 
 // Erase sector when full
-bool erase_oldest_sector() noexcept
+bool erase_oldest_sector(flash_logger& logger) noexcept
 {
   // Determine which sector to erase (implement circular buffer)
   const std::uint32_t sector_to_erase = (logger.current_sector == 0U) ? log_sector_1_addr : log_sector_0_addr;
@@ -149,7 +154,8 @@ bool erase_oldest_sector() noexcept
 }
 
 // Write log entry to Flash
-bool write_log_entry(const std::uint16_t event_id, const std::span<const std::uint8_t> data) noexcept
+bool write_log_entry(flash_logger& logger, const std::uint16_t event_id,
+                     const std::span<const std::uint8_t> data) noexcept
 {
   if (!logger.initialized)
   {
@@ -162,7 +168,7 @@ bool write_log_entry(const std::uint16_t event_id, const std::span<const std::ui
 
   if (logger.current_write_addr + log_entry::size_bytes > sector_end)
   {
-    if (!erase_oldest_sector())
+    if (!erase_oldest_sector(logger))
     {
       return false;
     }
@@ -180,16 +186,19 @@ bool write_log_entry(const std::uint16_t event_id, const std::span<const std::ui
   entry.data_length = static_cast<std::uint16_t>(data.size() > entry.data.size() ? entry.data.size() : data.size());
 
   // Copy data
-  for (std::size_t i = 0U; i < entry.data_length; ++i)
-  {
-    entry.data[i] = data[i];
-  }
+  std::ranges::copy(data.first(entry.data_length), entry.data.begin());
 
   // Calculate CRC
   entry.crc =
+      // The SDK and application use different element types
+      // for the same buffer.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       calculate_crc32(reinterpret_cast<const std::uint8_t*>(&entry), log_entry::size_bytes - sizeof(std::uint32_t));
 
   // Program to Flash
+  // The SDK and application use different element types for
+  // the same buffer.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   const std::span<const std::uint8_t> entry_bytes{reinterpret_cast<const std::uint8_t*>(&entry), log_entry::size_bytes};
 
   if (!microhal::is_ok(
@@ -209,6 +218,9 @@ void read_all_logs() noexcept
 {
   for (std::uint32_t addr = log_sector_0_addr; addr < log_sector_0_addr + log_total_size; addr += log_entry::size_bytes)
   {
+    // The register interface
+    // encodes pointers as numeric addresses.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
     const auto* entry = reinterpret_cast<const log_entry*>(addr);
 
     if (entry->timestamp == 0xFFFFFFFFU)
@@ -218,6 +230,9 @@ void read_all_logs() noexcept
 
     // Verify CRC
     const std::uint32_t calc_crc =
+        // The SDK and application use different element
+        // types for the same buffer.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         calculate_crc32(reinterpret_cast<const std::uint8_t*>(entry), log_entry::size_bytes - sizeof(std::uint32_t));
     if (calc_crc == entry->crc)
     {
@@ -227,10 +242,10 @@ void read_all_logs() noexcept
 }
 
 // Initialize logger
-bool initialize_logger() noexcept
+bool initialize_logger(flash_logger& logger) noexcept
 {
   // Find last entry in Flash
-  find_last_entry();
+  find_last_entry(logger);
 
   logger.initialized = true;
   return true;
@@ -240,6 +255,7 @@ bool initialize_logger() noexcept
 
 int main()
 {
+  flash_logger logger{};
   // Compile-time validation
   static_assert(microhal::FlashConcept<backend, flash_cfg>);
   static_assert(microhal::RtcConcept<backend, rtc_cfg>);
@@ -253,7 +269,7 @@ int main()
   }
 
   // Initialize Flash logger
-  if (!initialize_logger())
+  if (!initialize_logger(logger))
   {
     return 1;
   }
@@ -265,7 +281,7 @@ int main()
 
   // Log system boot
   std::array<std::uint8_t, 4U> boot_data{0x01, 0x02, 0x03, 0x04};
-  write_log_entry(event_system_boot, boot_data);
+  write_log_entry(logger, event_system_boot, boot_data);
 
   // Simulate periodic sensor readings
   for (std::uint32_t i = 0U; i < 100U; ++i)
@@ -278,7 +294,7 @@ int main()
     sensor_data[4] = 0x56; // Pressure
     sensor_data[5] = 0x78;
 
-    write_log_entry(event_sensor_reading, sensor_data);
+    write_log_entry(logger, event_sensor_reading, sensor_data);
 
     // Simulate delay between readings
     for (std::uint32_t delay = 0U; delay < 100000U; ++delay)
@@ -288,7 +304,7 @@ int main()
 
   // Log an error condition
   std::array<std::uint8_t, 4U> error_data{0xFF, 0xEE, 0xDD, 0xCC};
-  write_log_entry(event_error, error_data);
+  write_log_entry(logger, event_error, error_data);
 
   // Read back all logs (for analysis)
   read_all_logs();

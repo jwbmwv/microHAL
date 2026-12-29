@@ -3,10 +3,11 @@
 // releases an EXTI line only while the de-initialised port still owns it, as the vendor driver does. The backend must
 // then restore the configured input, discard a pending flag only once the line is masked, and report the binding's
 // disable status.
+#include <array>
 #include <cstdint>
-#include <cstdio>
+#include <iostream>
 
-enum GPIO_PinState
+enum GPIO_PinState : std::uint8_t
 {
   GPIO_PIN_RESET = 0,
   GPIO_PIN_SET
@@ -15,8 +16,8 @@ enum GPIO_PinState
 struct GPIO_TypeDef
 {
   std::uint8_t index;
-  std::uint32_t mode[16];
-  std::uint32_t pull[16];
+  std::array<std::uint32_t, 16> mode;
+  std::array<std::uint32_t, 16> pull;
   std::uint32_t odr;
 };
 struct GPIO_InitTypeDef
@@ -26,38 +27,51 @@ struct GPIO_InitTypeDef
 struct EXTI_TypeDef
 {
   std::uint32_t IMR1, RTSR1, FTSR1, RPR1, FPR1;
-  std::uint8_t owner[16];
+  std::array<std::uint8_t, 16> owner;
 };
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 inline GPIO_TypeDef gpioa_registers{0U, {}, {}, 0U};
 inline GPIO_TypeDef gpiob_registers{1U, {}, {}, 0U};
 inline EXTI_TypeDef exti_registers{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #define GPIOA (&gpioa_registers)
 #define GPIOB (&gpiob_registers)
 #define EXTI (&exti_registers)
 #define EXTI_IMR1_IM0 (1UL << 0U)
 
-#define GPIO_MODE_INPUT 0x0U
-#define GPIO_MODE_OUTPUT_PP 0x1U
-#define GPIO_MODE_AF_PP 0x2U
-#define GPIO_MODE_ANALOG 0x3U
+inline constexpr auto GPIO_MODE_INPUT = 0x0U;
+inline constexpr auto GPIO_MODE_OUTPUT_PP = 0x1U;
+inline constexpr auto GPIO_MODE_AF_PP = 0x2U;
+inline constexpr auto GPIO_MODE_ANALOG = 0x3U;
+// NOLINTBEGIN(cppcoreguidelines-macro-to-enum,cppcoreguidelines-macro-usage,modernize-macro-to-enum) Feature selection
+// is evaluated by the preprocessor.
 #define GPIO_MODE_IT_RISING 0x10110000U
 #define GPIO_MODE_IT_FALLING 0x10210000U
 #define GPIO_MODE_IT_RISING_FALLING 0x10310000U
-#define GPIO_EXTI_MODE_BIT 0x10000000U
-#define GPIO_NOPULL 0x0U
-#define GPIO_PULLUP 0x1U
-#define GPIO_PULLDOWN 0x2U
-#define GPIO_SPEED_FREQ_LOW 0x0U
-#define GPIO_SPEED_FREQ_MEDIUM 0x1U
-#define GPIO_SPEED_FREQ_HIGH 0x2U
+// NOLINTEND(cppcoreguidelines-macro-to-enum,cppcoreguidelines-macro-usage,modernize-macro-to-enum)
+inline constexpr auto GPIO_EXTI_MODE_BIT = 0x10000000U;
+inline constexpr auto GPIO_NOPULL = 0x0U;
+inline constexpr auto GPIO_PULLUP = 0x1U;
+inline constexpr auto GPIO_PULLDOWN = 0x2U;
+inline constexpr auto GPIO_SPEED_FREQ_LOW = 0x0U;
+inline constexpr auto GPIO_SPEED_FREQ_MEDIUM = 0x1U;
+inline constexpr auto GPIO_SPEED_FREQ_HIGH = 0x2U;
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define GPIO_SPEED_FREQ_VERY_HIGH 0x3U
 
 // Like the U5 macro: clears both edge-pending flags of the line.
+// Match the SDK
+// macro interface used by the driver.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
 #define __HAL_GPIO_EXTI_CLEAR_IT(line) (EXTI->RPR1 &= ~(line), EXTI->FPR1 &= ~(line))
 
 namespace fake
 {
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline int deinit_calls{};
 } // namespace fake
 
@@ -67,12 +81,14 @@ inline void HAL_GPIO_Init(GPIO_TypeDef* port, const GPIO_InitTypeDef* init)
   {
     const std::uint32_t line = 1UL << pin;
     if ((init->Pin & line) == 0U)
+    {
       continue;
-    port->mode[pin] = init->Mode;
-    port->pull[pin] = init->Pull;
+    }
+    port->mode.at(pin) = init->Mode;
+    port->pull.at(pin) = init->Pull;
     if ((init->Mode & GPIO_EXTI_MODE_BIT) != 0U)
     {
-      EXTI->owner[pin] = port->index;
+      EXTI->owner.at(pin) = port->index;
       EXTI->IMR1 = EXTI->IMR1 | line;
       EXTI->RTSR1 = (init->Mode != GPIO_MODE_IT_FALLING) ? (EXTI->RTSR1 | line) : (EXTI->RTSR1 & ~line);
       EXTI->FTSR1 = (init->Mode != GPIO_MODE_IT_RISING) ? (EXTI->FTSR1 | line) : (EXTI->FTSR1 & ~line);
@@ -87,16 +103,18 @@ inline void HAL_GPIO_DeInit(GPIO_TypeDef* port, const std::uint32_t pins)
   {
     const std::uint32_t line = 1UL << pin;
     if ((pins & line) == 0U)
+    {
       continue;
-    if (EXTI->owner[pin] == port->index)
+    }
+    if (EXTI->owner.at(pin) == port->index)
     {
       EXTI->IMR1 = EXTI->IMR1 & ~line;
       EXTI->RTSR1 = EXTI->RTSR1 & ~line;
       EXTI->FTSR1 = EXTI->FTSR1 & ~line;
-      EXTI->owner[pin] = 0U;
+      EXTI->owner.at(pin) = 0U;
     }
-    port->mode[pin] = GPIO_MODE_ANALOG;
-    port->pull[pin] = GPIO_NOPULL;
+    port->mode.at(pin) = GPIO_MODE_ANALOG;
+    port->pull.at(pin) = GPIO_NOPULL;
   }
 }
 
@@ -120,13 +138,16 @@ namespace
 using microhal::status;
 using gpio = microhal::backends::stm32::hal::gpio_api;
 
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int failures = 0;
 
 void check(const bool condition, const char* message)
 {
   if (!condition)
   {
-    std::printf("FAIL: %s\n", message);
+    std::cout << "FAIL: " << message << '\n';
     ++failures;
   }
 }
@@ -240,9 +261,9 @@ int main()
   binding_status_is_reported();
   if (failures != 0)
   {
-    std::printf("%d failure(s)\n", failures);
+    std::cout << "" << failures << " failure(s)\n";
     return 1;
   }
-  std::printf("stm32 HAL GPIO EXTI disable: all checks passed\n");
+  std::cout << "stm32 HAL GPIO EXTI disable: all checks passed\n";
   return 0;
 }

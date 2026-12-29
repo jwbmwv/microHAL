@@ -41,16 +41,17 @@ struct peripheral_binding_contract final
     return true;
   }
   template <typename Config>
-  static bool command_read(const microhal::qspi::command&, const std::span<std::uint8_t>) noexcept
+  static bool command_read(const microhal::qspi::command& /*unused*/, const std::span<std::uint8_t> /*unused*/) noexcept
   {
     return true;
   }
   template <typename Config>
-  static bool command_write(const microhal::qspi::command&, const std::span<const std::uint8_t>) noexcept
+  static bool command_write(const microhal::qspi::command& /*unused*/,
+                            const std::span<const std::uint8_t> /*unused*/) noexcept
   {
     return true;
   }
-  template <typename Config> static bool enter_memory_mapped(const microhal::qspi::command&) noexcept
+  template <typename Config> static bool enter_memory_mapped(const microhal::qspi::command& /*unused*/) noexcept
   {
     return true;
   }
@@ -67,37 +68,38 @@ struct peripheral_binding_contract final
     return true;
   }
   template <typename Config>
-  static bool endpoint_transmit(const std::uint8_t, const std::span<const std::uint8_t>) noexcept
+  static bool endpoint_transmit(const std::uint8_t /*unused*/, const std::span<const std::uint8_t> /*unused*/) noexcept
   {
     return true;
   }
   template <typename Config>
-  static std::uint32_t endpoint_receive(const std::uint8_t, const std::span<std::uint8_t>) noexcept
+  static std::uint32_t endpoint_receive(const std::uint8_t /*unused*/,
+                                        const std::span<std::uint8_t> /*unused*/) noexcept
   {
     return 0U;
   }
-  template <typename Config> static bool transmit_blocking(const std::span<const std::uint16_t>) noexcept
+  template <typename Config> static bool transmit_blocking(const std::span<const std::uint16_t> /*unused*/) noexcept
   {
     return true;
   }
-  template <typename Config> static bool receive_blocking(const std::span<std::uint16_t>) noexcept
+  template <typename Config> static bool receive_blocking(const std::span<std::uint16_t> /*unused*/) noexcept
   {
     return true;
   }
   template <typename Config, auto CompletionHandler>
-  static bool start_dma_tx(const std::span<const std::uint16_t>) noexcept
+  static bool start_dma_tx(const std::span<const std::uint16_t> /*unused*/) noexcept
   {
     return true;
   }
-  static bool read_blocks(const std::uint32_t, const std::span<std::uint8_t>) noexcept
+  static bool read_blocks(const std::uint32_t /*unused*/, const std::span<std::uint8_t> /*unused*/) noexcept
   {
     return true;
   }
-  static bool write_blocks(const std::uint32_t, const std::span<const std::uint8_t>) noexcept
+  static bool write_blocks(const std::uint32_t /*unused*/, const std::span<const std::uint8_t> /*unused*/) noexcept
   {
     return true;
   }
-  static bool erase_blocks(const std::uint32_t, const std::uint32_t) noexcept
+  static bool erase_blocks(const std::uint32_t /*unused*/, const std::uint32_t /*unused*/) noexcept
   {
     return true;
   }

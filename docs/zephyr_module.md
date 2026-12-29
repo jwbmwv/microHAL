@@ -10,6 +10,11 @@ The module entry points are:
 
 Applications opt in by setting `CONFIG_MICRO_HAL=y` in `prj.conf` and adding
 microHAL to `EXTRA_ZEPHYR_MODULES` when building outside a west workspace.
+Provide microUtil as a Zephyr module or set `MICROUTIL_INCLUDE_DIR` in CMake
+or the environment to the directory containing `microutil/bit_field.hpp`.
+For a core-only microUtil module, set `CONFIG_MICROUTIL_ETL=n` and
+`CONFIG_MICROUTIL_MDSPAN=n` in `prj.conf`.
+
 The module selects only the Zephyr backend for the application and module sources
 so native vendor backends do not accidentally compile against Zephyr's SDK headers.
 It exports the public headers to the application. The backend recognizes

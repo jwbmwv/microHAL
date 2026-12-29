@@ -4,25 +4,29 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #undef MICROHAL_NORDIC_HAS_MCAN
 #if defined(__linux__)
 #include <sys/mman.h>
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_MCAN 1
 #else
 #define MICROHAL_NORDIC_HAS_MCAN 0
 #endif
-#define MCAN_CCCR_INIT_Msk 1U
-#define MCAN_CCCR_CCE_Msk 2U
-#define MCAN_CCCR_CSR_Msk (1U << 4U)
-#define MCAN_CCCR_CSA_Msk (1U << 3U)
-#define MCAN_CCCR_MON_Msk (1U << 5U)
-#define MCAN_CCCR_TEST_Msk (1U << 7U)
-#define MCAN_TEST_LBCK_Msk (1U << 4U)
-#define MCAN_PSR_BO_Msk (1U << 7U)
-#define CAN_INTENSET_CORE0_Msk 1U
+inline constexpr auto MCAN_CCCR_INIT_Msk = 1U;
+inline constexpr auto MCAN_CCCR_CCE_Msk = 2U;
+inline constexpr auto MCAN_CCCR_CSR_Msk = (1U << 4U);
+inline constexpr auto MCAN_CCCR_CSA_Msk = (1U << 3U);
+inline constexpr auto MCAN_CCCR_MON_Msk = (1U << 5U);
+inline constexpr auto MCAN_CCCR_TEST_Msk = (1U << 7U);
+inline constexpr auto MCAN_TEST_LBCK_Msk = (1U << 4U);
+inline constexpr auto MCAN_PSR_BO_Msk = (1U << 7U);
+inline constexpr auto CAN_INTENSET_CORE0_Msk = 1U;
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Match the SDK macro interface used by the driver.
 #define NRFX_IRQ_PRIORITY_SET(irq, priority) ((void)0)
 #define NRFX_IRQ_PENDING_CLEAR(irq) ((void)0)
 #define NRFX_IRQ_ENABLE(irq) ((void)0)
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #if MICROHAL_NORDIC_HAS_MCAN
 struct mcan_registers
 {
@@ -31,22 +35,43 @@ struct mcan_registers
 };
 struct can_registers
 {
+  // Keep the native SDK array layout and
+  // initializer syntax.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   std::uint32_t INTENCLR{}, EVENTS_CORE[2]{}, TASKS_START{}, INTENSET{};
 };
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 static mcan_registers core{};
 static can_registers wrapper{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 #define NRF_MCAN120 (&core)
 #define NRF_CAN120 (&wrapper)
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static void __DMB() {}
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static std::uint32_t interrupt_mask{};
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static std::uint32_t __get_PRIMASK()
 {
   return interrupt_mask;
 }
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static void __disable_irq()
 {
   interrupt_mask = 1U;
 }
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static void __set_PRIMASK(std::uint32_t saved)
 {
   interrupt_mask = saved;
@@ -111,10 +136,13 @@ static_assert(nordic::system_detail::can_nominal_timing(0U, 500000U).error() == 
 static_assert(nordic::system_detail::can_nominal_timing(80000000U, 0U).error() == microhal::status::invalid_argument);
 static_assert(nordic::system_detail::can_nominal_timing(80000000U, 2000000U).error() ==
               microhal::status::invalid_argument);
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int main()
 {
   using microhal::status;
   for (const auto clock : {16000000U, 32000000U, 64000000U, 80000000U})
+  {
     for (const auto baud : {125000U, 250000U, 500000U, 1000000U})
     {
       const auto timing = nordic::system_detail::can_nominal_timing(clock, baud);
@@ -125,7 +153,11 @@ int main()
       const auto segment2 = (bits & 127U) + 1U;
       assert(clock == baud * prescale * (1U + segment1 + segment2));
     }
+  }
 #if MICROHAL_NORDIC_HAS_MCAN
+  // The register interface
+  // encodes pointers as numeric addresses.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
   auto* ram = mmap(reinterpret_cast<void*>(binding::can_message_ram_address), 4096U, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
   assert(ram != MAP_FAILED);
@@ -135,7 +167,7 @@ int main()
   assert(core.RXF0C == (192U | (8U << 16U)) && core.TXBC == (320U | (3U << 24U)));
   using bus = microhal::can::bus<can_model_tag, config>;
   assert(bus::configure_filter(0x123U, 0x7FFU, 0U) == status::ok);
-  auto* words = static_cast<std::uint32_t*>(ram);
+  std::span words{static_cast<std::uint32_t*>(ram), binding::can_message_ram_bytes / sizeof(std::uint32_t)};
   assert(words[0] == ((2U << 30U) | (1U << 27U) | (0x123U << 16U) | 0x7FFU));
   assert(bus::configure_filter(0x456U, 0x7F0U, 0U) == status::ok);
   const auto second_standard = words[1];
@@ -161,7 +193,7 @@ int main()
     assert(words[17U + index * 2U] == 0x9FFFFFFFU);
   }
   std::array<std::uint32_t, 48U> saved_filters{};
-  std::memcpy(saved_filters.data(), words, sizeof(saved_filters));
+  std::memcpy(saved_filters.data(), words.data(), sizeof(saved_filters));
   assert(bus::configure_filter(0x777U, 0x7FFU, 0U) == status::busy);
   assert(bus::configure_filter(0x2FFFFFFU, 0x1FFFFFFFU, 0U) == status::busy);
   assert(bus::configure_filter(0x123U, 0x7FFU, 1U) == status::unsupported);
@@ -169,7 +201,7 @@ int main()
   assert(bus::configure_filter(0x123U, 0x7FFU, 2U) == status::invalid_argument);
   assert(bus::configure_filter(0x20000000U, 0x1FFFFFFFU, 0U) == status::invalid_argument);
   assert(bus::configure_filter(0x123U, 0x20000000U, 0U) == status::invalid_argument);
-  assert(std::memcmp(saved_filters.data(), words, sizeof(saved_filters)) == 0);
+  assert(std::memcmp(saved_filters.data(), words.data(), sizeof(saved_filters)) == 0);
   assert(bus::configure_filter(0x123U, 0x7FFU, 0U) == status::ok);
   assert(bus::configure_filter(0x12345U, 0x1FFFFFFFU, 0U) == status::ok);
   assert(nordic::system_detail::can.standard_count == 16U && nordic::system_detail::can.extended_count == 16U);

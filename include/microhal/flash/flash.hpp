@@ -53,45 +53,34 @@ struct controller final
    * @return @ref microhal::status::invalid_argument for invalid, overflowing, or inconsistent erase geometry;
    *         otherwise the backend erase status.
    */
-  [[nodiscard]] static inline status erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
+  [[nodiscard]] static status erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
   {
     if ((bytes == 0U) || ((address % Config::erase_size_bytes) != 0U) || ((bytes % Config::erase_size_bytes) != 0U) ||
-        ((static_cast<std::uint64_t>(address) + bytes) > (static_cast<std::uint64_t>(UINT32_MAX) + 1U)))
+        ((bytes - 1U) > (UINT32_MAX - address)))
     {
       return status::invalid_argument;
     }
 
-    const auto first_region = flash_api_t<Backend>::template erase_region<Config>(address);
-    if (!first_region.has_value() && (first_region.error() != status::unsupported))
+    std::uint32_t remaining = bytes;
+    while (remaining != 0U)
     {
-      return first_region.error();
-    }
-
-    if (first_region.has_value())
-    {
-      std::uint64_t cursor = address;
-      std::uint64_t remaining = bytes;
-      while (remaining > 0U)
+      // The checked range guarantees each nonempty region starts at a representable address.
+      const std::uint32_t cursor = address + (bytes - remaining);
+      const auto region = flash_api_t<Backend>::template erase_region<Config>(cursor);
+      if (!region.has_value())
       {
-        if (cursor > UINT32_MAX)
+        if ((remaining == bytes) && (region.error() == status::unsupported))
         {
-          return status::invalid_argument;
+          break;
         }
-
-        const auto region = flash_api_t<Backend>::template erase_region<Config>(static_cast<std::uint32_t>(cursor));
-        if (!region.has_value())
-        {
-          return region.error();
-        }
-        if ((region.value().start_address != cursor) || (region.value().size_bytes == 0U) ||
-            (region.value().size_bytes > remaining))
-        {
-          return status::invalid_argument;
-        }
-
-        cursor += region.value().size_bytes;
-        remaining -= region.value().size_bytes;
+        return region.error();
       }
+      if ((region.value().start_address != cursor) || (region.value().size_bytes == 0U) ||
+          (region.value().size_bytes > remaining))
+      {
+        return status::invalid_argument;
+      }
+      remaining -= region.value().size_bytes;
     }
 
     return detail::as_status([address, bytes] { return flash_api_t<Backend>::template erase<Config>(address, bytes); });
@@ -107,12 +96,10 @@ struct controller final
    * @return @ref microhal::status::invalid_argument for an empty payload, misalignment, or address overflow;
    *         otherwise the backend programming status.
    */
-  [[nodiscard]] static inline status program(const std::uint32_t address,
-                                             const std::span<const std::uint8_t> payload) noexcept
+  [[nodiscard]] static status program(const std::uint32_t address, const std::span<const std::uint8_t> payload) noexcept
   {
     if (payload.empty() || (payload.size() > UINT32_MAX) || ((address % Config::program_alignment_bytes) != 0U) ||
-        ((payload.size() % Config::program_alignment_bytes) != 0U) ||
-        ((static_cast<std::uint64_t>(address) + payload.size()) > (static_cast<std::uint64_t>(UINT32_MAX) + 1U)))
+        ((payload.size() % Config::program_alignment_bytes) != 0U) || ((payload.size() - 1U) > (UINT32_MAX - address)))
     {
       return status::invalid_argument;
     }
@@ -131,9 +118,9 @@ struct controller final
    * @return @ref microhal::status::invalid_argument for unequal buffer sizes, overlapping buffers, or invalid program
    *         arguments; the program/read error if either operation fails; @ref microhal::status::io_error on mismatch.
    */
-  [[nodiscard]] static inline status program_and_verify(const std::uint32_t address,
-                                                        const std::span<const std::uint8_t> payload,
-                                                        const std::span<std::uint8_t> readback) noexcept
+  [[nodiscard]] static status program_and_verify(const std::uint32_t address,
+                                                 const std::span<const std::uint8_t> payload,
+                                                 const std::span<std::uint8_t> readback) noexcept
   {
     if (payload.size() != readback.size())
     {
@@ -178,7 +165,7 @@ struct controller final
    * @param[in] address Address whose containing erase block is queried.
    * @return Erase-region geometry, or the backend error (including unsupported when geometry queries are unavailable).
    */
-  [[nodiscard]] static inline result<flash_erase_region> erase_region(const std::uint32_t address) noexcept
+  [[nodiscard]] static result<flash_erase_region> erase_region(const std::uint32_t address) noexcept
   {
     return detail::as_result<flash_erase_region>(
         [address] { return flash_api_t<Backend>::template erase_region<Config>(address); });
@@ -190,7 +177,7 @@ struct controller final
    * @param[out] payload Destination storage; caller-owned storage is used for the duration of this call.
    * @return Backend read status.
    */
-  [[nodiscard]] static inline status read(const std::uint32_t address, const std::span<std::uint8_t> payload) noexcept
+  [[nodiscard]] static status read(const std::uint32_t address, const std::span<std::uint8_t> payload) noexcept
   {
     return detail::as_status([address, payload]
                              { return flash_api_t<Backend>::template read<Config>(address, payload); });

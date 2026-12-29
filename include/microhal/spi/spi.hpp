@@ -67,12 +67,16 @@ struct master
    * @return Initialization status, including backend errors or @ref status::unsupported when the
    *         selected configuration has no initialization path.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template initialize<Config>();
+    }
     else
+    {
       return detail::as_status([] { return spi_api_t<Backend>::template initialize<Config>(); });
+    }
   }
 
   /**
@@ -84,8 +88,8 @@ struct master
    * @note Blocking modes use the configured timeout where supported and may require live interrupt
    *       service. Do not call from an ISR.
    */
-  [[nodiscard]] static inline status transfer(const std::span<const std::uint8_t> tx_payload,
-                                              const std::span<std::uint8_t> rx_payload) noexcept
+  [[nodiscard]] static status transfer(const std::span<const std::uint8_t> tx_payload,
+                                       const std::span<std::uint8_t> rx_payload) noexcept
   {
     if (tx_payload.size() != rx_payload.size())
     {
@@ -97,10 +101,14 @@ struct master
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template transfer<Config, nullptr>(tx_payload, rx_payload);
+    }
     else
+    {
       return detail::as_status([tx_payload, rx_payload]
                                { return spi_api_t<Backend>::template transfer<Config>(tx_payload, rx_payload); });
+    }
   }
 
   /**
@@ -111,7 +119,7 @@ struct master
    * @note Blocking modes use the configured timeout where supported and may require live interrupt
    *       service. Do not call from an ISR.
    */
-  [[nodiscard]] static inline status write_blocking(const std::span<const std::uint8_t> payload) noexcept
+  [[nodiscard]] static status write_blocking(const std::span<const std::uint8_t> payload) noexcept
   {
     if (payload.empty())
     {
@@ -119,9 +127,13 @@ struct master
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template write<Config, nullptr>(payload);
+    }
     else
+    {
       return detail::as_status([payload] { return spi_api_t<Backend>::template write_blocking<Config>(payload); });
+    }
   }
 
   /**
@@ -133,7 +145,7 @@ struct master
    * @note Blocking modes use the configured timeout where supported and may require live interrupt
    *       service. Do not call from an ISR.
    */
-  [[nodiscard]] static inline status read_blocking(const std::span<std::uint8_t> payload) noexcept
+  [[nodiscard]] static status read_blocking(const std::span<std::uint8_t> payload) noexcept
   {
     if (payload.empty())
     {
@@ -141,9 +153,13 @@ struct master
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template read<Config, nullptr>(payload);
+    }
     else
+    {
       return detail::as_status([payload] { return spi_api_t<Backend>::template read_blocking<Config>(payload); });
+    }
   }
 
   /**
@@ -159,8 +175,8 @@ struct master
    *       permits one outstanding request per configuration and has no cancellation path.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status transfer_async(const std::span<const std::uint8_t> tx_payload,
-                                                    const std::span<std::uint8_t> rx_payload) noexcept
+  [[nodiscard]] static status transfer_async(const std::span<const std::uint8_t> tx_payload,
+                                             const std::span<std::uint8_t> rx_payload) noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::spi>
   {
     static_assert(mode == transfer_mode::automatic || valid_serial_completion_handler<CompletionHandler>());
@@ -171,16 +187,22 @@ struct master
     if (tx_payload.empty())
     {
       if constexpr (mode != transfer_mode::automatic)
+      {
         return status::invalid_argument;
+      }
       return status::ok;
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template transfer<Config, CompletionHandler>(tx_payload, rx_payload);
+    }
     else
+    {
       return detail::as_status(
           [tx_payload, rx_payload]
           { return spi_api_t<Backend>::template transfer_async<Config, CompletionHandler>(tx_payload, rx_payload); });
+    }
   }
 
   /**
@@ -198,7 +220,9 @@ struct master
   {
     static_assert(valid_serial_completion_handler<CompletionHandler>());
     if (payload.empty())
+    {
       return status::invalid_argument;
+    }
     return mode_api::template write<Config, CompletionHandler>(payload);
   }
   /**
@@ -216,7 +240,9 @@ struct master
   {
     static_assert(valid_serial_completion_handler<CompletionHandler>());
     if (payload.empty())
+    {
       return status::invalid_argument;
+    }
     return mode_api::template read<Config, CompletionHandler>(payload);
   }
   /**
@@ -228,9 +254,13 @@ struct master
   {
     if constexpr (mode == transfer_mode::automatic && !serial_slave_enabled<Config>() &&
                   !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template abort<Config>();
+    }
   }
   /**
    * @brief Queries the current or most recently completed SPI transfer status.
@@ -241,9 +271,13 @@ struct master
   {
     if constexpr (mode == transfer_mode::automatic && !serial_slave_enabled<Config>() &&
                   !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template transfer_status<Config>();
+    }
   }
   /**
    * @brief Dispatches the configured SPI peripheral interrupt.
@@ -255,9 +289,13 @@ struct master
   {
     if constexpr (mode == transfer_mode::automatic && !serial_slave_enabled<Config>() &&
                   !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return detail::as_status([] { return mode_api::template handle_interrupt<Config>(); });
+    }
   }
 };
 

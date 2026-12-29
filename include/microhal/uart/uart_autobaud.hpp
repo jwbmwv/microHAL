@@ -82,7 +82,7 @@ struct autobaud_helper final
    * @note Requires @ref AutobaudCapableConcept support; call according to the backend's documented
    *       peripheral/interrupt setup.
    */
-  [[nodiscard]] static inline status arm() noexcept
+  [[nodiscard]] static status arm() noexcept
   {
     return detail::as_status([] { return uart_api_t<Backend>::template arm_autobaud<UartConfig, AutobaudConfig>(); });
   }
@@ -115,8 +115,7 @@ struct autobaud_helper final
    *       the handler must be safe and non-blocking for that context.
    */
   template <auto CompletionHandler>
-  static inline void on_edge(const std::uint32_t previous_capture_ticks,
-                             const std::uint32_t current_capture_ticks) noexcept
+  static void on_edge(const std::uint32_t previous_capture_ticks, const std::uint32_t current_capture_ticks) noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::timer>
   {
     const auto measurement = decode_from_ticks(current_capture_ticks - previous_capture_ticks);
@@ -129,7 +128,7 @@ struct autobaud_helper final
    *                         responsible for checking @c stable before applying it.
    * @return Backend application status.
    */
-  [[nodiscard]] static inline status apply(const autobaud_measurement measurement) noexcept
+  [[nodiscard]] static status apply(const autobaud_measurement measurement) noexcept
   {
     return detail::as_status(
         [measurement] { return uart_api_t<Backend>::template apply_autobaud<UartConfig>(measurement.baud_rate); });

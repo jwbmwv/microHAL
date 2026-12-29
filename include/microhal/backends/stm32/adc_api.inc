@@ -63,29 +63,30 @@ struct adc_api final
     return status::unsupported;
   }
   /// @brief Reports that this operation is unsupported by the backend.
-  template <typename C> static result<std::uint16_t> read_blocking(std::uint8_t) noexcept
+  template <typename C> static result<std::uint16_t> read_blocking(std::uint8_t /*unused*/) noexcept
   {
     return status::unsupported;
   }
   /// @brief Reports that this operation is unsupported by the backend.
-  template <typename C> static status start_continuous(std::span<const std::uint8_t>) noexcept
+  template <typename C> static status start_continuous(std::span<const std::uint8_t> /*unused*/) noexcept
   {
     return status::unsupported;
   }
   /// @brief Reports that this operation is unsupported by the backend.
-  template <typename C, auto H> static status start_async(std::uint8_t) noexcept
-  {
-    return status::unsupported;
-  }
-  /// @brief Reports that this operation is unsupported by the backend.
-  template <typename C, auto H>
-  static status start_dma_scan(std::span<const std::uint8_t>, std::span<std::uint16_t>) noexcept
+  template <typename C, auto H> static status start_async(std::uint8_t /*unused*/) noexcept
   {
     return status::unsupported;
   }
   /// @brief Reports that this operation is unsupported by the backend.
   template <typename C, auto H>
-  static status start_dma_stream(std::span<const std::uint8_t>, std::span<std::uint16_t>, bool = true) noexcept
+  static status start_dma_scan(std::span<const std::uint8_t> /*unused*/, std::span<std::uint16_t> /*unused*/) noexcept
+  {
+    return status::unsupported;
+  }
+  /// @brief Reports that this operation is unsupported by the backend.
+  template <typename C, auto H>
+  static status start_dma_stream(std::span<const std::uint8_t> /*unused*/, std::span<std::uint16_t> /*unused*/,
+                                 bool /*unused*/ = true) noexcept
   {
     return status::unsupported;
   }

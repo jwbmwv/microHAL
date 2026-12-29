@@ -2,23 +2,26 @@
 #include "microhal/backends/nordic/nrfx/traits.hpp"
 
 #include <array>
-#include <cstdio>
+#include <iostream>
 
 namespace
 {
 using microhal::status;
 namespace nordic = microhal::backends::nordic::nrfx;
 namespace detail = nordic::detail;
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 int failures{};
 int callbacks{};
 status last_status{status::error};
 detail::transfer_state transfer{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 void check(const bool condition, const char* message)
 {
   if (!condition)
   {
-    std::printf("FAIL: %s\n", message);
+    std::cout << "FAIL: " << message << '\n';
     ++failures;
   }
 }

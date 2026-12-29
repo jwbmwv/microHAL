@@ -9,6 +9,7 @@
 #pragma once
 
 #include <limits>
+#include <microutil/range.hpp>
 #include <span>
 
 #include "microhal/core/concepts.hpp"
@@ -85,7 +86,7 @@ struct card final
    * @brief Initializes the configured SD card host.
    * @return Backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return sd_api_t<Backend>::template initialize<Config>(); });
   }
@@ -97,8 +98,8 @@ struct card final
    * @return @ref microhal::status::invalid_argument for an empty, non-integral, or overflowing block range;
    *         otherwise the backend read status.
    */
-  [[nodiscard]] static inline status read_blocks(const std::uint32_t start_block,
-                                                 const std::span<std::uint8_t> buffer) noexcept
+  [[nodiscard]] static status read_blocks(const std::uint32_t start_block,
+                                          const std::span<std::uint8_t> buffer) noexcept
   {
     const std::uint32_t block_size = block_size_bytes;
     if ((block_size == 0U) || buffer.empty() || ((buffer.size() % block_size) != 0U))
@@ -125,8 +126,8 @@ struct card final
    * @return @ref microhal::status::invalid_argument for an empty, non-integral, or overflowing block range;
    *         otherwise the backend write status.
    */
-  [[nodiscard]] static inline status write_blocks(const std::uint32_t start_block,
-                                                  const std::span<const std::uint8_t> buffer) noexcept
+  [[nodiscard]] static status write_blocks(const std::uint32_t start_block,
+                                           const std::span<const std::uint8_t> buffer) noexcept
   {
     const std::uint32_t block_size = block_size_bytes;
     if ((block_size == 0U) || buffer.empty() || ((buffer.size() % block_size) != 0U))
@@ -152,8 +153,7 @@ struct card final
    * @return @ref microhal::status::invalid_argument for a zero or overflowing range,
    *         @ref microhal::status::unsupported when the backend does not advertise erase, or the backend status.
    */
-  [[nodiscard]] static inline status erase_blocks(const std::uint32_t start_block,
-                                                  const std::uint32_t block_count) noexcept
+  [[nodiscard]] static status erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
     if ((block_count == 0U) || (block_count > (std::numeric_limits<std::uint32_t>::max() - start_block)))
     {
@@ -172,7 +172,7 @@ struct card final
    * @brief Queries the card capacity in blocks.
    * @return Block count on success, or the backend capacity-query error.
    */
-  [[nodiscard]] static inline result<std::uint32_t> capacity_blocks() noexcept
+  [[nodiscard]] static result<std::uint32_t> capacity_blocks() noexcept
   {
     return detail::as_result<std::uint32_t>([] { return sd_api_t<Backend>::template capacity_blocks<Config>(); });
   }
@@ -184,8 +184,7 @@ struct card final
    * @return True when the range is nonzero, does not overflow, and is within a successfully queried capacity.
    * @note Returns false if the backend capacity query fails.
    */
-  [[nodiscard]] static inline bool is_valid_range(const std::uint32_t start_block,
-                                                  const std::uint32_t block_count) noexcept
+  [[nodiscard]] static bool is_valid_range(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
     if ((block_count == 0U) || (block_count > (std::numeric_limits<std::uint32_t>::max() - start_block)))
     {
@@ -193,7 +192,7 @@ struct card final
     }
 
     const result<std::uint32_t> capacity = capacity_blocks();
-    return capacity && (start_block <= capacity.value()) && (block_count <= (capacity.value() - start_block));
+    return capacity && micro::util::range_within(start_block, block_count, capacity.value());
   }
 
   /**
@@ -202,8 +201,7 @@ struct card final
    * @param[out] buffer Destination storage; its size must equal block_size_bytes.
    * @return @ref microhal::status::invalid_argument for a buffer of the wrong size, or the read_blocks result.
    */
-  [[nodiscard]] static inline status read_block(const std::uint32_t block,
-                                                const std::span<std::uint8_t> buffer) noexcept
+  [[nodiscard]] static status read_block(const std::uint32_t block, const std::span<std::uint8_t> buffer) noexcept
   {
     return (buffer.size() == block_size_bytes) ? read_blocks(block, buffer) : status::invalid_argument;
   }
@@ -214,8 +212,8 @@ struct card final
    * @param[in] buffer Source bytes; its size must equal block_size_bytes and storage is used for this call.
    * @return @ref microhal::status::invalid_argument for a buffer of the wrong size, or the write_blocks result.
    */
-  [[nodiscard]] static inline status write_block(const std::uint32_t block,
-                                                 const std::span<const std::uint8_t> buffer) noexcept
+  [[nodiscard]] static status write_block(const std::uint32_t block,
+                                          const std::span<const std::uint8_t> buffer) noexcept
   {
     return (buffer.size() == block_size_bytes) ? write_blocks(block, buffer) : status::invalid_argument;
   }

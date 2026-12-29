@@ -93,9 +93,13 @@ struct port final
   [[nodiscard]] static status abort_tx() noexcept
   {
     if constexpr (mode == transfer_mode::automatic && !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template abort_tx<Config>();
+    }
   }
   /**
    * @brief Attempts to cancel UART reception, including a circular stream, without changing TX.
@@ -105,9 +109,13 @@ struct port final
   [[nodiscard]] static status abort_rx() noexcept
   {
     if constexpr (mode == transfer_mode::automatic && !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template abort_rx<Config>();
+    }
   }
   /**
    * @brief Queries the current or most recently completed TX operation.
@@ -142,9 +150,13 @@ struct port final
   [[nodiscard]] static status handle_rx_timeout_interrupt() noexcept
   {
     if constexpr (requires { mode_api::template handle_rx_timeout_interrupt<Config>(); })
+    {
       return detail::as_status([] { return mode_api::template handle_rx_timeout_interrupt<Config>(); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 
   /**
@@ -152,12 +164,16 @@ struct port final
    * @return Initialization status, including backend errors or @ref status::unsupported when the
    *         selected configuration has no initialization path.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     if constexpr (mode != transfer_mode::automatic)
+    {
       return mode_api::template initialize<Config>();
+    }
     else
+    {
       return detail::as_status([] { return uart_api_t<Backend>::template initialize<Config>(); });
+    }
   }
 
   /**
@@ -167,12 +183,16 @@ struct port final
    *         @c Config::timeout_ms.
    * @note Blocking calls may require live interrupt service and must not be called from an ISR.
    */
-  [[nodiscard]] static inline status write_blocking(const std::span<const std::uint8_t> payload) noexcept
+  [[nodiscard]] static status write_blocking(const std::span<const std::uint8_t> payload) noexcept
   {
     if constexpr (mode != transfer_mode::automatic)
+    {
       return mode_api::template write<Config, nullptr>(payload);
+    }
     else
+    {
       return detail::as_status([payload] { return uart_api_t<Backend>::template write_blocking<Config>(payload); });
+    }
   }
 
   /**
@@ -182,12 +202,16 @@ struct port final
    *         @c Config::timeout_ms.
    * @note Blocking calls may require live interrupt service and must not be called from an ISR.
    */
-  [[nodiscard]] static inline status read_blocking(const std::span<std::uint8_t> payload) noexcept
+  [[nodiscard]] static status read_blocking(const std::span<std::uint8_t> payload) noexcept
   {
     if constexpr (mode != transfer_mode::automatic)
+    {
       return mode_api::template read<Config, nullptr>(payload);
+    }
     else
+    {
       return detail::as_status([payload] { return uart_api_t<Backend>::template read_blocking<Config>(payload); });
+    }
   }
 
   /**
@@ -196,7 +220,7 @@ struct port final
    * @return Result of the one-byte blocking write, or @ref status::unsupported when the configured
    *         mode cannot complete the operation synchronously.
    */
-  [[nodiscard]] static inline status write_byte(const std::uint8_t byte) noexcept
+  [[nodiscard]] static status write_byte(const std::uint8_t byte) noexcept
   {
     if constexpr ((mode != transfer_mode::automatic) && (mode != transfer_mode::polled))
     {
@@ -215,7 +239,7 @@ struct port final
    *         configured timeout.
    * @note Blocking calls may require live interrupt service and must not be called from an ISR.
    */
-  [[nodiscard]] static inline status read_byte(std::uint8_t& byte) noexcept
+  [[nodiscard]] static status read_byte(std::uint8_t& byte) noexcept
   {
     return read_blocking(std::span<std::uint8_t>{&byte, 1U});
   }
@@ -230,15 +254,19 @@ struct port final
    *       must not block.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_async_rx(const std::span<std::uint8_t> payload) noexcept
+  [[nodiscard]] static status start_async_rx(const std::span<std::uint8_t> payload) noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::uart>
   {
     static_assert(mode == transfer_mode::automatic || valid_serial_completion_handler<CompletionHandler>());
     if constexpr (mode != transfer_mode::automatic)
+    {
       return mode_api::template read<Config, CompletionHandler>(payload);
+    }
     else
+    {
       return detail::as_status(
           [payload] { return uart_api_t<Backend>::template start_async_rx<Config, CompletionHandler>(payload); });
+    }
   }
 
   /**
@@ -251,15 +279,19 @@ struct port final
    *       must not block.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_async_tx(const std::span<const std::uint8_t> payload) noexcept
+  [[nodiscard]] static status start_async_tx(const std::span<const std::uint8_t> payload) noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::uart>
   {
     static_assert(mode == transfer_mode::automatic || valid_serial_completion_handler<CompletionHandler>());
     if constexpr (mode != transfer_mode::automatic)
+    {
       return mode_api::template write<Config, CompletionHandler>(payload);
+    }
     else
+    {
       return detail::as_status(
           [payload] { return uart_api_t<Backend>::template start_async_tx<Config, CompletionHandler>(payload); });
+    }
   }
   /**
    * @brief Attempts to cancel both outstanding UART directions.
@@ -269,9 +301,13 @@ struct port final
   [[nodiscard]] static status abort() noexcept
   {
     if constexpr (mode == transfer_mode::automatic && !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template abort<Config>();
+    }
   }
   /**
    * @brief Queries the configured-mode transfer status.
@@ -280,9 +316,13 @@ struct port final
   [[nodiscard]] static status transfer_status() noexcept
   {
     if constexpr (mode == transfer_mode::automatic)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template transfer_status<Config>();
+    }
   }
   /**
    * @brief Dispatches the configured UART peripheral interrupt.
@@ -292,9 +332,13 @@ struct port final
   [[nodiscard]] static status handle_interrupt() noexcept
   {
     if constexpr (mode == transfer_mode::automatic)
+    {
       return status::unsupported;
+    }
     else
+    {
       return detail::as_status([] { return mode_api::template handle_interrupt<Config>(); });
+    }
   }
 };
 

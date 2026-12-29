@@ -36,6 +36,14 @@ include(cmake/microhal-options.cmake)
 include(GNUInstallDirs)
 
 add_library(microhal INTERFACE)
+
+if(NOT TARGET micro::core)
+  find_package(microUtil 0.1.0 CONFIG REQUIRED)
+endif()
+# Parent projects can supply micro::core without adding it to the microHAL export set.
+target_link_libraries(microhal INTERFACE
+  "$<BUILD_INTERFACE:micro::core>"
+  "$<INSTALL_INTERFACE:$<1:micro::core>>")
 add_library(microhal::microhal ALIAS microhal)
 
 target_compile_features(microhal INTERFACE cxx_std_20)
@@ -43,7 +51,7 @@ target_include_directories(microhal INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
-# The INTERFACE target carries only what a consumer needs: the include path, the C++20 minimum and the
+# The INTERFACE target supplies micro::core, the include path, the C++20 minimum and the
 # backend selection below. Warning policy, -fno-exceptions/-fno-rtti, the missing-MCU suppression and the
 # expected backend count are applied to microHAL's own tests and examples at the end of this file.
 
@@ -446,7 +454,7 @@ endif()
 if(MICROHAL_ENABLE_TESTS AND MICROHAL_VENDOR_VALIDATION AND MICROHAL_VENDOR_VALIDATION_PROVIDER STREQUAL "STM32")
   add_library(microhal_stm32_ll_only_instantiation OBJECT
     tests/stm32_ll_serial_instantiation.cpp tests/stm32_adc_instantiation.cpp)
-  target_compile_features(microhal_stm32_ll_only_instantiation PRIVATE cxx_std_20)
+  target_link_libraries(microhal_stm32_ll_only_instantiation PRIVATE micro::core)
   target_include_directories(microhal_stm32_ll_only_instantiation PRIVATE include)
   target_include_directories(microhal_stm32_ll_only_instantiation SYSTEM PRIVATE
     ${MICROHAL_VENDOR_VALIDATION_STM32_INCLUDE_DIRS})
@@ -542,7 +550,7 @@ if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
   foreach(_peripheral I2C SPI)
     string(TOLOWER "${_peripheral}" _peripheral_lower)
     add_executable(microhal_clock_${_peripheral_lower} tests/diagnostics/clock.cpp)
-    target_compile_features(microhal_clock_${_peripheral_lower} PRIVATE cxx_std_20)
+    target_link_libraries(microhal_clock_${_peripheral_lower} PRIVATE micro::core)
     target_include_directories(microhal_clock_${_peripheral_lower} PRIVATE include)
     target_compile_definitions(microhal_clock_${_peripheral_lower} PRIVATE
       MICROHAL_BACKENDS_EXPLICIT=1 MICROHAL_ENABLE_MOCK=1
@@ -562,7 +570,7 @@ if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
     tests/nordic_serial_instantiation.cpp tests/nordic_system_instantiation.cpp)
   target_link_libraries(microhal_nordic_instantiation PRIVATE microhal::microhal)
   add_executable(microhal_nordic_acquisition_state tests/nordic_acquisition_state_test.cpp)
-  target_compile_features(microhal_nordic_acquisition_state PRIVATE cxx_std_20)
+  target_link_libraries(microhal_nordic_acquisition_state PRIVATE micro::core)
   target_include_directories(microhal_nordic_acquisition_state PRIVATE tests/nordic_acquisition_fakes include)
   if(MSVC)
     target_compile_options(microhal_nordic_acquisition_state PRIVATE /UNDEBUG)
@@ -571,7 +579,7 @@ if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
   endif()
   foreach(_fixture serial_state system_calendar system_rtc system_grtc system_can system_dma system_rng system_usb)
     add_executable(microhal_nordic_${_fixture} tests/nordic_${_fixture}_test.cpp)
-    target_compile_features(microhal_nordic_${_fixture} PRIVATE cxx_std_20)
+    target_link_libraries(microhal_nordic_${_fixture} PRIVATE micro::core)
     target_include_directories(microhal_nordic_${_fixture} PRIVATE include)
     target_compile_definitions(microhal_nordic_${_fixture} PRIVATE MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1)
     if(MSVC)
@@ -582,7 +590,7 @@ if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
   endforeach()
   foreach(_xipen 0 1)
     add_executable(microhal_nordic_system_qspi${_xipen} tests/nordic_system_qspi_test.cpp)
-    target_compile_features(microhal_nordic_system_qspi${_xipen} PRIVATE cxx_std_20)
+    target_link_libraries(microhal_nordic_system_qspi${_xipen} PRIVATE micro::core)
     target_include_directories(microhal_nordic_system_qspi${_xipen} PRIVATE include)
     target_compile_definitions(microhal_nordic_system_qspi${_xipen} PRIVATE
       NRF_QSPI_HAS_XIPEN=${_xipen} MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1)
@@ -629,7 +637,7 @@ if(MICROHAL_ENABLE_TESTS AND NOT MICROHAL_VENDOR_VALIDATION)
       set(_serial_fixture_source tests/kinetis/serial_modes_test.cpp)
     endif()
     add_executable(microhal_kinetis_serial_${_variant} "${_serial_fixture_source}")
-    target_compile_features(microhal_kinetis_serial_${_variant} PRIVATE cxx_std_20)
+    target_link_libraries(microhal_kinetis_serial_${_variant} PRIVATE micro::core)
     target_include_directories(microhal_kinetis_serial_${_variant} PRIVATE include)
     target_compile_definitions(microhal_kinetis_serial_${_variant} PRIVATE
       MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1)
@@ -793,6 +801,7 @@ if(MICROHAL_ENABLE_TESTS)
         -S ${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostics
         -B ${CMAKE_CURRENT_BINARY_DIR}/tests/diagnostics
         -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        "-DMICROUTIL_INCLUDE_DIRS=$<TARGET_PROPERTY:micro::core,INTERFACE_INCLUDE_DIRECTORIES>"
         -DCMAKE_CXX_STANDARD=${_microhal_test_cxx_standard})
     if(TARGET microhal_mock_runtime)
       add_test(NAME microhal_mock_runtime COMMAND microhal_mock_runtime)

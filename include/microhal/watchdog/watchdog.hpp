@@ -47,7 +47,7 @@ struct timer final
    *       nominal clock; otherwise the backend assumes 32 kHz. Zephyr installs the timeout once and passes optional
    *       `Config::binding::setup_options` (for example `WDT_OPT_PAUSE_HALTED_BY_DBG`) to `wdt_setup()`.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return watchdog_api_t<Backend>::template initialize<Config>(); });
   }
@@ -58,7 +58,7 @@ struct timer final
    * @note Expiration and reset behavior follow the selected watchdog hardware and backend capability. On Zephyr,
    *       starting a watchdog that @ref initialize already started returns @ref status::ok without reinstalling it.
    */
-  [[nodiscard]] static inline status start() noexcept
+  [[nodiscard]] static status start() noexcept
   {
     return detail::as_status([] { return watchdog_api_t<Backend>::template start<Config>(); });
   }
@@ -67,7 +67,7 @@ struct timer final
    * @brief Refreshes the watchdog counter.
    * @return Backend refresh status; runtime refresh support is backend-dependent.
    */
-  [[nodiscard]] static inline status refresh() noexcept
+  [[nodiscard]] static status refresh() noexcept
   {
     return detail::as_status([] { return watchdog_api_t<Backend>::template refresh<Config>(); });
   }
@@ -76,7 +76,7 @@ struct timer final
    * @brief Refreshes the watchdog counter; equivalent to refresh().
    * @return Result of refresh().
    */
-  [[nodiscard]] static inline status feed() noexcept
+  [[nodiscard]] static status feed() noexcept
   {
     return refresh();
   }

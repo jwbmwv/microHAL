@@ -17,6 +17,7 @@ jobs:
         version: [v3.7.0, v4.5.0]
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
 
       - name: Set up Python
         uses: actions/setup-python@v6

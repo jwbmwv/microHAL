@@ -8,12 +8,15 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include <array>
 #include <cstdint>
 
 // NXP Kinetis/RT MCUXpresso SDK detection and optional driver headers.
 // This keeps the backend extensible across families without a fixed CPU macro allowlist.
 #if __has_include("fsl_common.h")
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_SDK_PRESENT 1
 #include "fsl_common.h"
 
@@ -36,6 +39,7 @@
 #define MICROHAL_KINETIS_HAS_FLASH_DRIVER 1
 #include "fsl_flash.h"
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_FLASH_DRIVER 0
 #endif
 #if __has_include("fsl_flexcan.h")
@@ -54,15 +58,19 @@
 #include "fsl_gpio.h"
 #endif
 #if __has_include("fsl_i2c.h")
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_I2C_DRIVER 1
 #include "fsl_i2c.h"
 #else
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_I2C_DRIVER 0
 #endif
 #if __has_include("fsl_lpi2c.h")
 #define MICROHAL_KINETIS_HAS_LPI2C_DRIVER 1
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #include "fsl_lpi2c.h"
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_LPI2C_DRIVER 0
 #endif
 #if __has_include("fsl_iomuxc.h")
@@ -72,9 +80,11 @@
 #include "fsl_lpspi.h"
 #endif
 #if __has_include("fsl_lpuart.h")
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_LPUART_DRIVER 1
 #include "fsl_lpuart.h"
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_LPUART_DRIVER 0
 #endif
 #if __has_include("fsl_port.h")
@@ -90,9 +100,11 @@
 #include "fsl_snvs_hp.h"
 #endif
 #if __has_include("fsl_uart.h")
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_UART_DRIVER 1
 #include "fsl_uart.h"
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_UART_DRIVER 0
 #endif
 #if __has_include("fsl_wdog.h")
@@ -100,6 +112,7 @@
 #endif
 
 #if MICROHAL_KINETIS_HAS_LPUART_DRIVER && defined(LPUART_BASE_PTRS)
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_LPUART_INSTANCE 1
 #else
 #define MICROHAL_KINETIS_HAS_LPUART_INSTANCE 0
@@ -120,6 +133,7 @@
 #define MICROHAL_KINETIS_HAS_LPI2C_DRIVER 0
 #define MICROHAL_KINETIS_HAS_LPUART_INSTANCE 0
 #define MICROHAL_KINETIS_HAS_UART_INSTANCE 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #if !defined(MICROHAL_SUPPRESS_MISSING_MCU_WARNINGS)
 #warning "No MCUXpresso SDK headers found for Kinetis backend (missing fsl_common.h in include path)."
 #endif
@@ -130,6 +144,7 @@
     defined(FSL_FEATURE_FLASH_PFLASH_BLOCK_SECTOR_SIZE) && (FSL_FEATURE_FLASH_PFLASH_BLOCK_SECTOR_SIZE > 0)
 #define MICROHAL_KINETIS_HAS_FLASH_GEOMETRY 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_KINETIS_HAS_FLASH_GEOMETRY 0
 #endif
 
@@ -244,6 +259,9 @@ template <typename Config> consteval std::uintptr_t peripheral_base_address() no
 /// @brief Returns the peripheral instance selected by the configuration.
 template <typename PeripheralType, typename Config> constexpr auto peripheral_instance() noexcept -> PeripheralType*
 {
+  // The register interface encodes pointers as numeric
+  // addresses.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
 }
 
@@ -251,15 +269,16 @@ template <typename PeripheralType, typename Config> constexpr auto peripheral_in
 template <typename Config> consteval bool config_is_lpuart_instance() noexcept
 {
 #if MICROHAL_KINETIS_HAS_LPUART_INSTANCE
+  // Keep the native SDK array layout and
+  // initializer syntax.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   constexpr LPUART_Type* instances[] = LPUART_BASE_PTRS;
   constexpr std::uintptr_t base = peripheral_base_address<Config>();
-  for (const auto* instance : instances)
-  {
-    if (reinterpret_cast<std::uintptr_t>(instance) == base)
-    {
-      return true;
-    }
-  }
+  return std::ranges::any_of(instances, [base](const auto* instance)
+                             // The register interface
+                             // encodes pointers as numeric addresses.
+                             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                             { return reinterpret_cast<std::uintptr_t>(instance) == base; });
 #endif
   return false;
 }
@@ -268,15 +287,16 @@ template <typename Config> consteval bool config_is_lpuart_instance() noexcept
 template <typename Config> consteval bool config_is_uart_instance() noexcept
 {
 #if MICROHAL_KINETIS_HAS_UART_INSTANCE
+  // Keep the native SDK array layout and
+  // initializer syntax.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   constexpr UART_Type* instances[] = UART_BASE_PTRS;
   constexpr std::uintptr_t base = peripheral_base_address<Config>();
-  for (const auto* instance : instances)
-  {
-    if (reinterpret_cast<std::uintptr_t>(instance) == base)
-    {
-      return true;
-    }
-  }
+  return std::ranges::any_of(instances, [base](const auto* instance)
+                             // The register interface
+                             // encodes pointers as numeric addresses.
+                             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                             { return reinterpret_cast<std::uintptr_t>(instance) == base; });
 #endif
   return false;
 }
@@ -628,6 +648,9 @@ struct spi_api final
 
   /// @brief Transfers data using the configured peripheral.
   template <typename Config>
+  // The receive contract requires writable storage even in builds
+  // without the driver.
+  // NOLINTNEXTLINE(readability-non-const-parameter)
   static bool transfer(const std::uint8_t* tx_data, std::uint8_t* rx_data, const std::size_t length) noexcept
   {
 #if MICROHAL_KINETIS_SERIAL_DSPI && defined(SPI0)
@@ -902,6 +925,9 @@ struct uart_api final
       LPUART_Type* instance = peripheral_instance<LPUART_Type, Config>();
       LPUART_TransferCreateHandle(instance, &lpuart_handle_storage, Handler, nullptr);
       lpuart_transfer_t transfer{};
+      // The SDK uses a mutable pointer for read-only transmit
+      // data.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
       transfer.data = const_cast<std::uint8_t*>(payload.data());
       transfer.dataSize = payload.size();
       return LPUART_TransferSendNonBlocking(instance, &lpuart_handle_storage, &transfer) == kStatus_Success;
@@ -913,6 +939,9 @@ struct uart_api final
       UART_Type* instance = peripheral_instance<UART_Type, Config>();
       UART_TransferCreateHandle(instance, &uart_handle_storage, Handler, nullptr);
       uart_transfer_t transfer{};
+      // The SDK uses a mutable pointer for read-only transmit
+      // data.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
       transfer.data = const_cast<std::uint8_t*>(payload.data());
       transfer.dataSize = payload.size();
       return UART_TransferSendNonBlocking(instance, &uart_handle_storage, &transfer) == kStatus_Success;
@@ -964,6 +993,9 @@ struct rtc_api final
 
   /// @brief Sets the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool set_time(const std::uint8_t hours, const std::uint8_t minutes, const std::uint8_t seconds) noexcept
   {
 #if defined(RTC)
@@ -995,6 +1027,9 @@ struct rtc_api final
 
   /// @brief Returns the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool get_time(std::uint8_t& hours, std::uint8_t& minutes, std::uint8_t& seconds) noexcept
   {
 #if defined(RTC)
@@ -1057,6 +1092,9 @@ struct flash_api final
 #endif
 
   /// @brief Erases the requested storage range.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static status erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
   {
 #if MICROHAL_KINETIS_HAS_FLASH_GEOMETRY
@@ -1450,6 +1488,9 @@ struct dac_api final
   }
 
   /// @brief Writes data using the configured backend.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static status write(const std::uint16_t value, const std::uint8_t channel) noexcept
   {
 #if defined(DAC0)
@@ -1555,6 +1596,9 @@ struct can_api final
   }
 
   /// @copybrief microhal::can::bus::receive
+  // The receive contract requires writable storage even in builds
+  // without the driver.
+  // NOLINTNEXTLINE(readability-non-const-parameter)
   template <typename Config> static bool receive(std::uint8_t* data, std::size_t& length) noexcept
   {
 #if defined(CAN0)
@@ -1580,19 +1624,23 @@ struct can_api final
 
   /// @copybrief microhal::can::bus::configure_filter
   template <typename Config>
-  static bool configure_filter(const std::uint32_t id, const std::uint32_t mask, const std::uint8_t fifo) noexcept
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  static bool configure_filter(const std::uint32_t identifier, const std::uint32_t mask,
+                               const std::uint8_t fifo) noexcept
   {
 #if defined(CAN0)
     flexcan_rx_mb_config_t mb_config{};
     mb_config.format = kFLEXCAN_FrameFormatStandard;
     mb_config.type = kFLEXCAN_FrameTypeData;
-    mb_config.id = FLEXCAN_ID_STD(id);
+    mb_config.id = FLEXCAN_ID_STD(identifier);
 
     CAN_Type* instance = peripheral_instance<CAN_Type, Config>();
     FLEXCAN_SetRxMbConfig(instance, fifo, &mb_config, true);
     return true;
 #else
-    (void)id;
+    (void)identifier;
     (void)mask;
     (void)fifo;
     return false;
@@ -1839,6 +1887,9 @@ struct dma_api final
 
   /// @copybrief microhal::dma::controller::start_transfer
   template <typename Config, auto Handler>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool start_transfer(const std::uint32_t src_addr, const std::uint32_t dst_addr,
                              const std::uint32_t length) noexcept
   {

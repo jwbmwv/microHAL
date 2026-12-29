@@ -3,6 +3,8 @@
  * @brief Nordic nrfx SPI slave state and event handling.
  */
 #if MICROHAL_NORDIC_HAS_SPIS
+// SDK callbacks address this shared native instance table.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,modernize-avoid-c-arrays)
 inline nrfx_spis_t spis_instances[]{
 #if defined(NRF54L15_XXAA)
     {NRF_SPIS00, {}}, {NRF_SPIS20, {}}, {NRF_SPIS21, {}}, {NRF_SPIS22, {}}, {NRF_SPIS30, {}}
@@ -26,6 +28,9 @@ struct spis_state
   std::size_t tx_size{};
   std::size_t rx_size{};
 };
+// The SDK callbacks share this peripheral state with
+// the foreground driver.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline std::array<spis_state, std::size(spis_instances)> spis_states{};
 /// @brief Handles an nrfx SPI slave event.
 inline void spis_handler(nrfx_spis_event_t const* event, void* context) noexcept

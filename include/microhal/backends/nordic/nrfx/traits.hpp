@@ -17,15 +17,18 @@
 
 #if __has_include(<nrfx.h>)
 #include <nrfx.h>
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_NRFX_PRESENT 1
 #else
 #define MICROHAL_NORDIC_NRFX_PRESENT 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 #if MICROHAL_NORDIC_NRFX_PRESENT && __has_include(<nrfx_twim.h>)
 #include <nrfx_twim.h>
 #if defined(NRF52840_XXAA) && __has_include(<system_nrf52840.h>)
 #include <system_nrf52840.h>
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_SYSTEM_CORE_CLOCK 1
 #elif defined(NRF5340_XXAA_APPLICATION) && __has_include(<system_nrf5340_application.h>)
 #include <system_nrf5340_application.h>
@@ -48,22 +51,26 @@
 #if (defined(NRF_TWIM0) && defined(NRF_TWIM1)) || defined(NRF54L15_XXAA) || defined(NRF54H20_XXAA)
 #define MICROHAL_NORDIC_TWIM_API_AVAILABLE 1
 #else
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_TWIM_API_AVAILABLE 0
 #endif
 #else
 #define MICROHAL_NORDIC_SYSTEM_CORE_CLOCK 0
 #define MICROHAL_NORDIC_TWIM_API_AVAILABLE 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 #if MICROHAL_NORDIC_TWIM_API_AVAILABLE && defined(NRFX_TWIM_ENABLED) && NRFX_TWIM_ENABLED
 #define MICROHAL_NORDIC_HAS_TWIM 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_TWIM 0
 #endif
 #if MICROHAL_NORDIC_NRFX_PRESENT && defined(NRFX_TWIS_ENABLED) && NRFX_TWIS_ENABLED && __has_include(<nrfx_twis.h>)
 #include <nrfx_twis.h>
 #define MICROHAL_NORDIC_HAS_TWIS 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_TWIS 0
 #endif
 
@@ -71,12 +78,14 @@
 #include <nrfx_rramc.h>
 #define MICROHAL_NORDIC_RRAMC_API_AVAILABLE 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_RRAMC_API_AVAILABLE 0
 #endif
 
 #if MICROHAL_NORDIC_RRAMC_API_AVAILABLE && defined(NRFX_RRAMC_ENABLED) && NRFX_RRAMC_ENABLED
 #define MICROHAL_NORDIC_HAS_RRAMC 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_RRAMC 0
 #endif
 
@@ -85,6 +94,7 @@
 #include <nrfx_nvmc.h>
 #define MICROHAL_NORDIC_HAS_NVMC 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_NVMC 0
 #endif
 
@@ -93,12 +103,14 @@
 #include <nrfx_mramc.h>
 #define MICROHAL_NORDIC_HAS_MRAMC 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_MRAMC 0
 #endif
 
 #if MICROHAL_NORDIC_NRFX_PRESENT && defined(NRF54H20_XXAA) && defined(NRF_MRAMC110) && defined(NRF_MRAMC111)
 #define MICROHAL_NORDIC_HAS_H20_MRAM 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_H20_MRAM 0
 #endif
 
@@ -106,12 +118,14 @@
 #include <haly/nrfy_mvdma.h>
 #define MICROHAL_NORDIC_HAS_MVDMA 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_MVDMA 0
 #endif
 
 #if MICROHAL_NORDIC_NRFX_PRESENT && defined(NRF_MCAN120) && defined(NRF_CAN120)
 #define MICROHAL_NORDIC_HAS_MCAN 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_MCAN 0
 #endif
 
@@ -120,6 +134,7 @@
 #include <nrfx_usbd.h>
 #define MICROHAL_NORDIC_HAS_USBD 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_USBD 0
 #endif
 
@@ -128,6 +143,7 @@
 #include <nrfx_clock.h>
 #define MICROHAL_NORDIC_HAS_CLOCK 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_CLOCK 0
 #endif
 
@@ -135,6 +151,7 @@
 #include <hal/nrf_rng.h>
 #define MICROHAL_NORDIC_HAS_RNG_HAL 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_RNG_HAL 0
 #endif
 
@@ -146,6 +163,7 @@
 #include <nrf_cc3xx_platform_entropy.h>
 #define MICROHAL_NORDIC_HAS_CC3XX_ENTROPY 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_CC3XX_ENTROPY 0
 #endif
 
@@ -157,6 +175,7 @@
 #include <sxsymcrypt/trng.h>
 #define MICROHAL_NORDIC_HAS_CRACEN_ENTROPY 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_CRACEN_ENTROPY 0
 #endif
 
@@ -168,14 +187,17 @@
 #include <hal/nrf_oscillators.h>
 #define MICROHAL_NORDIC_HAS_OSCILLATORS 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_OSCILLATORS 0
 #endif
 
 #if MICROHAL_NORDIC_NRFX_PRESENT && __has_include(<hal/nrf_gpio.h>)
 #include <hal/nrf_gpio.h>
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_GPIO 1
 #else
 #define MICROHAL_NORDIC_HAS_GPIO 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 #include "microhal/backends/nordic/nrfx/peripherals.hpp"
@@ -503,7 +525,9 @@ struct gpio_api final
     {
       constexpr std::uint32_t pin = static_cast<std::uint32_t>(PinConfig::port_index) * 32U + PinConfig::pin_index;
       if (PinConfig::pin_index >= 32U || !nrf_gpio_pin_present_check(pin))
+      {
         return false;
+      }
       if constexpr (PinConfig::mode == gpio_mode::output)
       {
         nrf_gpio_cfg_output(pin);
@@ -511,9 +535,18 @@ struct gpio_api final
       }
       else if constexpr (PinConfig::mode == gpio_mode::input)
       {
-        constexpr nrf_gpio_pin_pull_t pull = (PinConfig::pull == gpio_pull::up)     ? NRF_GPIO_PIN_PULLUP
-                                             : (PinConfig::pull == gpio_pull::down) ? NRF_GPIO_PIN_PULLDOWN
-                                                                                    : NRF_GPIO_PIN_NOPULL;
+        constexpr auto pull = []
+        {
+          if constexpr (PinConfig::pull == gpio_pull::up)
+          {
+            return NRF_GPIO_PIN_PULLUP;
+          }
+          if constexpr (PinConfig::pull == gpio_pull::down)
+          {
+            return NRF_GPIO_PIN_PULLDOWN;
+          }
+          return NRF_GPIO_PIN_NOPULL;
+        }();
         nrf_gpio_cfg_input(pin, pull);
         return true;
       }
@@ -537,7 +570,9 @@ struct gpio_api final
     {
       constexpr std::uint32_t pin = static_cast<std::uint32_t>(PinConfig::port_index) * 32U + PinConfig::pin_index;
       if (PinConfig::pin_index >= 32U || !nrf_gpio_pin_present_check(pin))
+      {
         return;
+      }
       if constexpr (PinConfig::mode == gpio_mode::output)
       {
         level ? nrf_gpio_pin_set(pin) : nrf_gpio_pin_clear(pin);
@@ -560,7 +595,9 @@ struct gpio_api final
     {
       constexpr std::uint32_t pin = static_cast<std::uint32_t>(PinConfig::port_index) * 32U + PinConfig::pin_index;
       if (PinConfig::pin_index >= 32U || !nrf_gpio_pin_present_check(pin))
+      {
         return false;
+      }
       return nrf_gpio_pin_read(pin) != 0U;
     }
     return false;
@@ -575,10 +612,14 @@ struct gpio_api final
   {
 #if MICROHAL_NORDIC_HAS_GPIO
     if constexpr (PinConfig::mode != gpio_mode::output)
+    {
       return status::invalid_argument;
+    }
     const std::uint32_t pin = PinConfig::port_index * 32U + PinConfig::pin_index;
     if (!nrf_gpio_pin_present_check(pin))
+    {
       return status::invalid_argument;
+    }
     nrf_gpio_pin_toggle(pin);
     return status::ok;
 #else
@@ -870,6 +911,9 @@ struct i2c_api final
 struct nvmc_api final
 {
   /// @brief Erases the requested storage range.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static status erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
   {
     (void)sizeof(Config);
@@ -1001,6 +1045,9 @@ struct rram_api final
   }
 
   /// @brief Erases the requested storage range.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static status erase(std::uint32_t address, std::uint32_t bytes) noexcept
   {
 #if MICROHAL_NORDIC_HAS_RRAMC
@@ -1035,6 +1082,9 @@ struct rram_api final
   }
 
   /// @brief Checks whether the address range is accessible to the configured transfer.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool range_accessible(const std::uint32_t address, const std::uint32_t bytes, const bool write) noexcept
   {
 #if MICROHAL_NORDIC_HAS_RRAMC
@@ -1192,11 +1242,11 @@ struct dac_api final
   }
 
   /// @brief Reports @ref status::unsupported because this backend has no DAC driver.
-  template <typename Config> static status write_dual(const std::uint16_t a, const std::uint16_t b) noexcept
+  template <typename Config> static status write_dual(const std::uint16_t first, const std::uint16_t second) noexcept
   {
     (void)sizeof(Config);
-    (void)a;
-    (void)b;
+    (void)first;
+    (void)second;
     return status::unsupported;
   }
 
@@ -1294,6 +1344,9 @@ struct sd_api final
 
   /// @brief Reports @ref status::unsupported because this backend has no SD/MMC driver.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static status erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
     (void)sizeof(Config);
@@ -1325,8 +1378,12 @@ struct crc_api final
                     Config::enable_rng;
                     Config::instance_index;
                   })
+    {
       if constexpr (Config::enable_rng && Config::instance_index == 0U)
+      {
         return system_detail::entropy_driver::initialize();
+      }
+    }
     return status::unsupported;
   }
 
@@ -1358,8 +1415,12 @@ struct crc_api final
                     Config::enable_rng;
                     Config::instance_index;
                   })
+    {
       if constexpr (Config::enable_rng && Config::instance_index == 0U)
+      {
         return system_detail::entropy_driver::read();
+      }
+    }
     return status::unsupported;
   }
 };

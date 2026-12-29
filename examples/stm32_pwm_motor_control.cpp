@@ -53,7 +53,7 @@ struct motor_controller
   std::uint16_t ramp_rate = 5U;    // Duty cycle change per update (permille)
   bool running = false;
 
-  enum class direction
+  enum class direction : std::uint8_t
   {
     forward,
     reverse,
@@ -63,10 +63,8 @@ struct motor_controller
   direction motor_direction = direction::forward;
 };
 
-motor_controller motor{};
-
 // Soft-start ramp function (call periodically, e.g., from timer ISR)
-[[nodiscard]] microhal::status update_motor_pwm() noexcept
+[[nodiscard]] microhal::status update_motor_pwm(motor_controller& motor) noexcept
 {
   if (!motor.running)
   {
@@ -97,18 +95,18 @@ motor_controller motor{};
 }
 
 // Motor control API
-void set_motor_speed(const std::uint16_t speed_permille) noexcept
+void set_motor_speed(motor_controller& motor, const std::uint16_t speed_permille) noexcept
 {
   motor.target_duty = (speed_permille > 1000U) ? 1000U : speed_permille;
 }
 
-[[nodiscard]] microhal::status start_motor() noexcept
+[[nodiscard]] microhal::status start_motor(motor_controller& motor) noexcept
 {
   motor.running = true;
   return microhal::pwm::output<backend, pwm_cfg>::start();
 }
 
-[[nodiscard]] microhal::status stop_motor() noexcept
+[[nodiscard]] microhal::status stop_motor(motor_controller& motor) noexcept
 {
   motor.running = false;
   motor.target_duty = 0U;
@@ -116,7 +114,7 @@ void set_motor_speed(const std::uint16_t speed_permille) noexcept
   return microhal::pwm::output<backend, pwm_cfg>::stop();
 }
 
-[[maybe_unused]] [[nodiscard]] microhal::status emergency_brake() noexcept
+[[maybe_unused]] [[nodiscard]] microhal::status emergency_brake(motor_controller& motor) noexcept
 {
   // Immediate stop without soft-stop ramp. The duty cycle is forced to zero first so the bridge is
   // already idle even if stopping the timer fails.
@@ -134,6 +132,7 @@ void set_motor_speed(const std::uint16_t speed_permille) noexcept
 
 int main()
 {
+  motor_controller motor{};
   // Compile-time validation
   static_assert(microhal::PwmConcept<backend, pwm_cfg>);
   static_assert(microhal::TimerConcept<backend, timer_cfg>);
@@ -159,20 +158,20 @@ int main()
   }
 
   // Example motor control sequence
-  if (!microhal::is_ok(start_motor()))
+  if (!microhal::is_ok(start_motor(motor)))
   {
     return 1;
   }
 
   // Ramp to 30% speed over time
-  set_motor_speed(300U); // 30%
+  set_motor_speed(motor, 300U); // 30%
 
   // Simulate periodic update loop (typically called from timer ISR at 1-10 kHz)
   for (std::uint32_t i = 0U; i < 1000U; ++i)
   {
-    if (!microhal::is_ok(update_motor_pwm()))
+    if (!microhal::is_ok(update_motor_pwm(motor)))
     {
-      (void)emergency_brake();
+      (void)emergency_brake(motor);
       return 1;
     }
 
@@ -183,13 +182,13 @@ int main()
   }
 
   // Ramp to 70% speed
-  set_motor_speed(700U); // 70%
+  set_motor_speed(motor, 700U); // 70%
 
   for (std::uint32_t i = 0U; i < 1000U; ++i)
   {
-    if (!microhal::is_ok(update_motor_pwm()))
+    if (!microhal::is_ok(update_motor_pwm(motor)))
     {
-      (void)emergency_brake();
+      (void)emergency_brake(motor);
       return 1;
     }
     for (std::uint32_t delay = 0U; delay < 10000U; ++delay)
@@ -198,13 +197,13 @@ int main()
   }
 
   // Soft stop
-  set_motor_speed(0U);
+  set_motor_speed(motor, 0U);
 
   for (std::uint32_t i = 0U; i < 1000U; ++i)
   {
-    if (!microhal::is_ok(update_motor_pwm()))
+    if (!microhal::is_ok(update_motor_pwm(motor)))
     {
-      (void)emergency_brake();
+      (void)emergency_brake(motor);
       return 1;
     }
     for (std::uint32_t delay = 0U; delay < 10000U; ++delay)
@@ -212,5 +211,5 @@ int main()
     }
   }
 
-  return microhal::is_ok(stop_motor()) ? 0 : 1;
+  return microhal::is_ok(stop_motor(motor)) ? 0 : 1;
 }

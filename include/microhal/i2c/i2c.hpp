@@ -124,12 +124,16 @@ public:
    * @return Initialization status, including backend errors or @ref status::unsupported when the
    *         selected configuration has no initialization path.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template initialize<Config>();
+    }
     else
+    {
       return detail::as_status([] { return i2c_api_t<Backend>::template initialize<Config>(); });
+    }
   }
 
   /**
@@ -141,8 +145,8 @@ public:
    * @note Blocking calls require completion interrupts and timeout timekeeping to remain serviceable;
    *       do not call from an ISR.
    */
-  [[nodiscard]] static inline status write_blocking(const std::uint16_t address,
-                                                    const std::span<const std::uint8_t> payload) noexcept
+  [[nodiscard]] static status write_blocking(const std::uint16_t address,
+                                             const std::span<const std::uint8_t> payload) noexcept
   {
     const std::uint16_t max_address = (Config::address_mode == i2c_address_mode::seven_bit) ? 0x7FU : 0x3FFU;
     if ((address > max_address) || !transfer_size_valid(payload.size()))
@@ -151,10 +155,14 @@ public:
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template write<Config, nullptr>(payload, address);
+    }
     else
+    {
       return detail::as_status([address, payload]
                                { return i2c_api_t<Backend>::template write_blocking<Config>(payload, address); });
+    }
   }
 
   /**
@@ -166,8 +174,7 @@ public:
    * @note Blocking calls require completion interrupts and timeout timekeeping to remain serviceable;
    *       do not call from an ISR.
    */
-  [[nodiscard]] static inline status read_blocking(const std::uint16_t address,
-                                                   const std::span<std::uint8_t> payload) noexcept
+  [[nodiscard]] static status read_blocking(const std::uint16_t address, const std::span<std::uint8_t> payload) noexcept
   {
     const std::uint16_t max_address = (Config::address_mode == i2c_address_mode::seven_bit) ? 0x7FU : 0x3FFU;
     if ((address > max_address) || !transfer_size_valid(payload.size()))
@@ -176,10 +183,14 @@ public:
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template read<Config, nullptr>(payload, address);
+    }
     else
+    {
       return detail::as_status([address, payload]
                                { return i2c_api_t<Backend>::template read_blocking<Config>(payload, address); });
+    }
   }
 
   /**
@@ -191,7 +202,7 @@ public:
    * @note This operation blocks according to the backend's probe implementation; do not call from
    *       an ISR.
    */
-  [[nodiscard]] static inline status probe(const std::uint16_t address) noexcept
+  [[nodiscard]] static status probe(const std::uint16_t address) noexcept
   {
     const std::uint16_t max_address = (Config::address_mode == i2c_address_mode::seven_bit) ? 0x7FU : 0x3FFU;
     if (address > max_address)
@@ -200,9 +211,13 @@ public:
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template probe<Config>(address);
+    }
     else
+    {
       return detail::as_status([address] { return i2c_api_t<Backend>::template probe<Config>(address); });
+    }
   }
 
   /**
@@ -218,9 +233,9 @@ public:
    * @note Blocking calls require completion interrupts and timeout timekeeping to remain serviceable;
    *       do not call from an ISR.
    */
-  [[nodiscard]] static inline status write_read_blocking(const std::uint16_t address,
-                                                         const std::span<const std::uint8_t> tx_payload,
-                                                         const std::span<std::uint8_t> rx_payload) noexcept
+  [[nodiscard]] static status write_read_blocking(const std::uint16_t address,
+                                                  const std::span<const std::uint8_t> tx_payload,
+                                                  const std::span<std::uint8_t> rx_payload) noexcept
   {
     const std::uint16_t max_address = (Config::address_mode == i2c_address_mode::seven_bit) ? 0x7FU : 0x3FFU;
     if ((address > max_address) || tx_payload.empty() || rx_payload.empty() ||
@@ -230,11 +245,15 @@ public:
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template write_read<Config, nullptr>(tx_payload, rx_payload, address);
+    }
     else
+    {
       return detail::as_status(
           [address, tx_payload, rx_payload]
           { return i2c_api_t<Backend>::template write_read_blocking<Config>(tx_payload, rx_payload, address); });
+    }
   }
 
   /**
@@ -254,9 +273,9 @@ public:
    *         returned when applicable.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status write_read_async(const std::uint16_t address,
-                                                      const std::span<const std::uint8_t> tx_payload,
-                                                      const std::span<std::uint8_t> rx_payload) noexcept
+  [[nodiscard]] static status write_read_async(const std::uint16_t address,
+                                               const std::span<const std::uint8_t> tx_payload,
+                                               const std::span<std::uint8_t> rx_payload) noexcept
   {
     static_assert(mode == transfer_mode::automatic || valid_serial_completion_handler<CompletionHandler>());
     const std::uint16_t max_address = (Config::address_mode == i2c_address_mode::seven_bit) ? 0x7FU : 0x3FFU;
@@ -267,15 +286,21 @@ public:
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template write_read<Config, CompletionHandler>(tx_payload, rx_payload, address);
+    }
     else if constexpr (!backend_traits<Backend>::i2c_capability().non_blocking)
+    {
       return status::unsupported;
+    }
     else
+    {
       return detail::as_status(
           [address, tx_payload, rx_payload] {
             return i2c_api_t<Backend>::template write_read_async<Config, CompletionHandler>(tx_payload, rx_payload,
                                                                                             address);
           });
+    }
   }
 
   /**
@@ -290,8 +315,8 @@ public:
    *       operations. Availability is constrained by @c IsrCapableConcept.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_transfer(const std::uint16_t address,
-                                                    const std::span<std::uint8_t> payload) noexcept
+  [[nodiscard]] static status start_transfer(const std::uint16_t address,
+                                             const std::span<std::uint8_t> payload) noexcept
   {
     static_assert(mode == transfer_mode::automatic || valid_serial_completion_handler<CompletionHandler>());
     const std::uint16_t max_address = (Config::address_mode == i2c_address_mode::seven_bit) ? 0x7FU : 0x3FFU;
@@ -301,13 +326,19 @@ public:
     }
 
     if constexpr (mode != transfer_mode::automatic || serial_slave_enabled<Config>())
+    {
       return mode_api::template write<Config, CompletionHandler>(payload, address);
+    }
     else if constexpr (!backend_traits<Backend>::i2c_capability().non_blocking)
+    {
       return status::unsupported;
+    }
     else
+    {
       return detail::as_status(
           [address, payload]
           { return i2c_api_t<Backend>::template start_transfer<Config, CompletionHandler>(payload, address); });
+    }
   }
 
   /**
@@ -328,7 +359,9 @@ public:
     static_assert(valid_serial_completion_handler<CompletionHandler>());
     if (address > (Config::address_mode == i2c_address_mode::seven_bit ? 0x7FU : 0x3FFU) || payload.empty() ||
         !transfer_size_valid(payload.size()))
+    {
       return status::invalid_argument;
+    }
     return mode_api::template write<Config, CompletionHandler>(payload, address);
   }
 
@@ -349,7 +382,9 @@ public:
     static_assert(valid_serial_completion_handler<CompletionHandler>());
     if (address > (Config::address_mode == i2c_address_mode::seven_bit ? 0x7FU : 0x3FFU) || payload.empty() ||
         !transfer_size_valid(payload.size()))
+    {
       return status::invalid_argument;
+    }
     return mode_api::template read<Config, CompletionHandler>(payload, address);
   }
 
@@ -362,9 +397,13 @@ public:
   [[nodiscard]] static status abort() noexcept
   {
     if constexpr (mode == transfer_mode::automatic && !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template abort<Config>();
+    }
   }
   /**
    * @brief Queries the current or most recently completed transfer status.
@@ -374,9 +413,13 @@ public:
   [[nodiscard]] static status transfer_status() noexcept
   {
     if constexpr (mode == transfer_mode::automatic && !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return mode_api::template transfer_status<Config>();
+    }
   }
 
   /**
@@ -427,10 +470,14 @@ public:
                                                       const std::span<std::uint8_t> workspace) noexcept
   {
     if constexpr (Config::address_mode != i2c_address_mode::seven_bit)
+    {
       return status::unsupported;
+    }
     if ((address > 0x7FU) || (payload.size() == std::numeric_limits<std::size_t>::max()) ||
         (workspace.size() < payload.size() + 1U) || !transfer_size_valid(payload.size() + 1U))
+    {
       return status::invalid_argument;
+    }
 
     for (std::size_t index = 0U; index < payload.size(); ++index)
     {
@@ -452,10 +499,14 @@ public:
                                                      const std::span<std::uint8_t> workspace) noexcept
   {
     if constexpr (Config::address_mode != i2c_address_mode::seven_bit)
+    {
       return status::unsupported;
+    }
     if ((address > 0x7FU) || (payload.size() == std::numeric_limits<std::size_t>::max()) ||
         (workspace.size() < payload.size() + 1U) || !transfer_size_valid(payload.size() + 1U))
+    {
       return status::invalid_argument;
+    }
 
     const std::span<std::uint8_t> frame{workspace.data(), payload.size() + 1U};
     const status transfer_result = read_blocking(address, frame);
@@ -482,9 +533,13 @@ public:
   [[nodiscard]] static status handle_interrupt() noexcept
   {
     if constexpr (mode == transfer_mode::automatic && !std::same_as<Backend, nordic_nrf_tag>)
+    {
       return status::unsupported;
+    }
     else
+    {
       return detail::as_status([] { return mode_api::template handle_interrupt<Config>(); });
+    }
   }
 };
 

@@ -139,7 +139,7 @@ struct status_led_cfg final
 };
 
 void board_exti_handler() noexcept {}
-void timer_event_handler(microhal::status) noexcept {}
+void timer_event_handler(microhal::status /*unused*/) noexcept {}
 void timer_capture_handler() noexcept {}
 
 struct interrupt_pin_binding final
@@ -424,10 +424,9 @@ static_assert(microhal::select_backend<test_backend>().kind == microhal::backend
 /// @brief Folds a status into an accumulator so `[[nodiscard]]` results are genuinely observed.
 namespace
 {
-microhal::status worst_status = microhal::status::ok;
-
 void observe(const microhal::status value) noexcept
 {
+  static microhal::status worst_status = microhal::status::ok;
   if (!microhal::is_ok(value) && microhal::is_ok(worst_status))
   {
     worst_status = value;
@@ -437,7 +436,9 @@ void observe(const microhal::status value) noexcept
 template <typename Crc> void observe_random() noexcept
 {
   if constexpr (Crc::has_rng)
+  {
     (void)Crc::read_random();
+  }
 }
 } // namespace
 
@@ -492,7 +493,9 @@ int main()
   []<typename Backend>()
   {
     if constexpr (microhal::peripheral_available<Backend, microhal::peripheral_kind::dma>())
+    {
       (void)microhal::dma::controller<Backend, dma_cfg>::transfer_status();
+    }
   }.template operator()<test_backend>();
 
   const microhal::qspi::command qspi_read{.instruction = 0x0BU,
@@ -543,8 +546,5 @@ int main()
 
   exercise_dac<test_backend>();
 
-  // This translation unit exists to prove the API compiles and links; there is no peripheral behind
-  // these calls on the host, so the accumulated status is reported but not asserted on.
-  (void)worst_status;
   return 0;
 }

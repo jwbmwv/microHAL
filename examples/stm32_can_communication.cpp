@@ -11,8 +11,10 @@
 
 #include "microhal/can/can.hpp"
 #include "microhal/gpio/gpio.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace
 {
@@ -38,9 +40,11 @@ using can_rx_pin = microhal::gpio::pin_config<0U, 11U, microhal::gpio_mode::alte
                                               microhal::gpio_speed::very_high, 9U>; // AF9
 
 constexpr std::size_t rx_queue_size = 16U;
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The ISR and foreground loop share the receive ring.
 std::array<microhal::can::message, rx_queue_size> rx_queue{};
 volatile std::size_t rx_head = 0U;
 volatile std::size_t rx_tail = 0U;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 // CAN RX interrupt handler
 void can_rx_handler() noexcept
@@ -54,7 +58,7 @@ void can_rx_handler() noexcept
     const std::size_t next_head = (rx_head + 1U) % rx_queue_size;
     if (next_head != rx_tail) // Check for queue overflow
     {
-      rx_queue[rx_head] = msg;
+      std::span{rx_queue}[rx_head] = msg;
       rx_head = next_head;
     }
   }
@@ -74,23 +78,20 @@ microhal::can::message get_rx_message() noexcept
     return {};
   }
 
-  const microhal::can::message msg = rx_queue[rx_tail];
+  const microhal::can::message msg = std::span{rx_queue}[rx_tail];
   rx_tail = (rx_tail + 1U) % rx_queue_size;
   return msg;
 }
 
 // Send CAN message
-bool send_message(const std::uint32_t id, const std::uint8_t* data, const std::uint8_t dlc) noexcept
+bool send_message(const std::uint32_t identifier, const std::uint8_t* data, const std::uint8_t dlc) noexcept
 {
   microhal::can::message msg{};
-  msg.id = id;
-  msg.extended_id = (id > 0x7FFU);
+  msg.id = identifier;
+  msg.extended_id = (identifier > 0x7FFU);
   msg.dlc = (dlc > 8U) ? 8U : dlc;
 
-  for (std::size_t index = 0U; index < msg.dlc; ++index)
-  {
-    msg.data[index] = data[index];
-  }
+  std::ranges::copy(std::span{data, msg.dlc}, std::begin(msg.data));
 
   return microhal::is_ok(microhal::can::bus<backend, can_cfg>::transmit(msg));
 }
@@ -167,7 +168,7 @@ int main()
   // Filter 0: Accept ID 0x100-0x1FF (motor control) into FIFO0
   // Filter 1: Accept ID 0x200-0x2FF (sensor data) into FIFO1
   // Filter 2: Accept ID 0x300-0x3FF (status) into FIFO0
-  const microhal::status filter_status[] = {
+  const std::array filter_status = {
       microhal::can::bus<backend, can_cfg>::configure_filter(0x100U, 0xFF00U, 0U),
       microhal::can::bus<backend, can_cfg>::configure_filter(0x200U, 0xFF00U, 1U),
       microhal::can::bus<backend, can_cfg>::configure_filter(0x300U, 0xFF00U, 0U),

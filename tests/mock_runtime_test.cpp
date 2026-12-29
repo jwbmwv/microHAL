@@ -32,7 +32,7 @@
 
 #include <array>
 #include <cstdint>
-#include <cstdio>
+#include <iostream>
 #include <limits>
 #include <span>
 
@@ -45,14 +45,22 @@ using microhal::status;
 using microhal::backends::mock::operation;
 using microhal::backends::mock::recorder;
 
-int failures = 0;
+int failure_count(bool failed = false) noexcept
+{
+  static int count{};
+  if (failed)
+  {
+    ++count;
+  }
+  return count;
+}
 
 void check(const bool condition, const char* const what) noexcept
 {
   if (!condition)
   {
-    ++failures;
-    std::printf("FAIL: %s\n", what);
+    failure_count(true);
+    std::cout << "FAIL: " << what << '\n';
   }
 }
 
@@ -60,10 +68,9 @@ void check_status(const status actual, const status expected, const char* const 
 {
   if (actual != expected)
   {
-    ++failures;
-    std::printf("FAIL: %s (expected %.*s, got %.*s)\n", what, static_cast<int>(microhal::to_string(expected).size()),
-                microhal::to_string(expected).data(), static_cast<int>(microhal::to_string(actual).size()),
-                microhal::to_string(actual).data());
+    failure_count(true);
+    std::cout << "FAIL: " << what << " (expected " << microhal::to_string(expected) << ", got "
+              << microhal::to_string(actual) << ")\n";
   }
 }
 
@@ -82,6 +89,25 @@ using host_timer_channel = microhal::timers::channel_config<1U, true, false>;
 using host_dac = microhal::dac::dac_config<0U>;
 using host_qspi = microhal::qspi::controller_config<0U, 80'000'000U>;
 using host_dma = microhal::dma::dma_config<0U, 0U, 0U>;
+using dma_range = microhal::dma::controller<backend, host_dma>;
+static_assert(dma_range::is_valid_range(UINT32_MAX, 1U));
+static_assert(!dma_range::is_valid_range(UINT32_MAX, 2U));
+static_assert(!dma_range::is_valid_range(0U, 0U));
+static_assert(dma_range::is_valid_range(1U, UINT32_MAX));
+static_assert(!dma_range::is_valid_range(2U, UINT32_MAX));
+static_assert(
+    []
+    {
+      for (unsigned bits = 0; bits <= UINT8_MAX; ++bits)
+      {
+        const auto expected = bits >= 5U && bits <= 9U ? 1U << (bits - 5U) : 0U;
+        if (microhal::uart_data_bits_mask(static_cast<microhal::uart_data_bits>(bits)) != expected)
+        {
+          return false;
+        }
+      }
+      return true;
+    }());
 using host_memcpy_dma = microhal::dma::dma_config<0U, 0U, 0U, microhal::dma::dma_direction::memory_to_memory>;
 using host_sd = microhal::sd::host_config<0U>;
 using host_i2s = microhal::i2s::i2s_config<0U>;
@@ -90,9 +116,12 @@ using host_crc = microhal::crc::crc_config<0U, true>;
 using host_can = microhal::can::can_config<0U>;
 using host_clock = microhal::rcc::clock_config<microhal::rcc::clock_source::hsi, 48'000'000U>;
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 bool dma_completed = false;
 bool i2c_completed = false;
 status i2c_completion_status = status::error;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 void on_dma_complete() noexcept
 {
@@ -114,8 +143,9 @@ void test_uart_forwards_calls() noexcept
 
   check_status(microhal::uart::port<backend, console_uart>::initialize(), status::ok, "uart initialize succeeds");
 
-  const std::array<std::uint8_t, 4U> tx{1U, 2U, 3U, 4U};
-  check_status(microhal::uart::port<backend, console_uart>::write_blocking(tx), status::ok, "uart write succeeds");
+  const std::array<std::uint8_t, 4U> transmit_buffer{1U, 2U, 3U, 4U};
+  check_status(microhal::uart::port<backend, console_uart>::write_blocking(transmit_buffer), status::ok,
+               "uart write succeeds");
 
   const auto log = recorder::log();
   check(log.size() == 2U, "uart produced exactly two backend calls");
@@ -130,10 +160,11 @@ void test_uart_byte_helpers() noexcept
 {
   recorder::reset();
 
-  std::uint8_t rx = 0U;
+  std::uint8_t receive_buffer = 0U;
   check_status(microhal::uart::port<backend, console_uart>::write_byte(0x5AU), status::ok, "uart byte write succeeds");
-  check_status(microhal::uart::port<backend, console_uart>::read_byte(rx), status::ok, "uart byte read succeeds");
-  check(rx == recorder::read_fill, "uart byte read returns the backend-provided value");
+  check_status(microhal::uart::port<backend, console_uart>::read_byte(receive_buffer), status::ok,
+               "uart byte read succeeds");
+  check(receive_buffer == recorder::read_fill, "uart byte read returns the backend-provided value");
 
   const auto log = recorder::log();
   check(log.size() == 2U && log[0].length == 1U && log[1].length == 1U,
@@ -146,39 +177,40 @@ void test_i2c_forwards_address_and_length() noexcept
 
   check_status(microhal::i2c::master<backend, sensor_i2c>::initialize(), status::ok, "i2c initialize succeeds");
 
-  std::array<std::uint8_t, 3U> rx{};
-  check_status(microhal::i2c::master<backend, sensor_i2c>::read_blocking(0x48U, rx), status::ok, "i2c read succeeds");
+  std::array<std::uint8_t, 3U> receive_buffer{};
+  check_status(microhal::i2c::master<backend, sensor_i2c>::read_blocking(0x48U, receive_buffer), status::ok,
+               "i2c read succeeds");
 
   const auto log = recorder::log();
   check(log.size() == 2U, "i2c produced exactly two backend calls");
   check(log[1].op == operation::read, "second i2c call is read");
   check(log[1].argument == 0x48U, "i2c read forwarded the 7-bit device address");
   check(log[1].length == 3U, "i2c read forwarded the buffer length");
-  check(rx[0] == 0xA5U && rx[2] == 0xA5U, "i2c read filled the caller's buffer");
+  check(receive_buffer[0] == 0xA5U && receive_buffer[2] == 0xA5U, "i2c read filled the caller's buffer");
 }
 
 void test_i2c_combined_write_read_reports_status() noexcept
 {
   recorder::reset();
 
-  const std::array<std::uint8_t, 2U> tx{0x10U, 0x20U};
-  std::array<std::uint8_t, 3U> rx{};
-  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x48U, tx, rx), status::ok,
-               "combined i2c write/read succeeds");
-  check(rx[0] == 0xA5U && rx[2] == 0xA5U, "combined i2c read fills the caller's buffer");
+  const std::array<std::uint8_t, 2U> transmit_buffer{0x10U, 0x20U};
+  std::array<std::uint8_t, 3U> receive_buffer{};
+  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x48U, transmit_buffer, receive_buffer),
+               status::ok, "combined i2c write/read succeeds");
+  check(receive_buffer[0] == 0xA5U && receive_buffer[2] == 0xA5U, "combined i2c read fills the caller's buffer");
 
   auto log = recorder::log();
   check(log.size() == 1U && log[0].op == operation::write_read, "combined transfer is a single bus operation");
-  check(log[0].argument == 0x48U && log[0].length == (tx.size() + rx.size()),
+  check(log[0].argument == 0x48U && log[0].length == (transmit_buffer.size() + receive_buffer.size()),
         "combined transfer forwards its address and both payload lengths");
 
   recorder::i2c_result = status::timeout;
-  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x48U, tx, rx), status::timeout,
-               "combined i2c transfer preserves timeout status");
-  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x80U, tx, rx), status::invalid_argument,
-               "seven-bit i2c rejects an out-of-range address");
+  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x48U, transmit_buffer, receive_buffer),
+               status::timeout, "combined i2c transfer preserves timeout status");
+  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x80U, transmit_buffer, receive_buffer),
+               status::invalid_argument, "seven-bit i2c rejects an out-of-range address");
   const std::span<const std::uint8_t> empty_tx{};
-  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x48U, empty_tx, rx),
+  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_blocking(0x48U, empty_tx, receive_buffer),
                status::invalid_argument, "combined i2c rejects an empty write phase");
 }
 
@@ -188,24 +220,27 @@ void test_i2c_combined_async_reports_completion() noexcept
   i2c_completed = false;
   i2c_completion_status = status::error;
 
-  const std::array<std::uint8_t, 1U> tx{0x10U};
-  std::array<std::uint8_t, 2U> rx{};
-  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_async<on_i2c_complete>(0x48U, tx, rx), status::ok,
-               "combined async i2c transfer starts");
+  const std::array<std::uint8_t, 1U> transmit_buffer{0x10U};
+  std::array<std::uint8_t, 2U> receive_buffer{};
+  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_async<on_i2c_complete>(0x48U, transmit_buffer,
+                                                                                             receive_buffer),
+               status::ok, "combined async i2c transfer starts");
   check(i2c_completed && i2c_completion_status == status::ok, "combined async i2c completion handler receives success");
-  check(rx[0] == 0xA5U && rx[1] == 0xA5U, "combined async i2c mock fills the receive buffer");
+  check(receive_buffer[0] == 0xA5U && receive_buffer[1] == 0xA5U, "combined async i2c mock fills the receive buffer");
   check(recorder::log().size() == 1U && recorder::log()[0].op == operation::write_read,
         "combined async i2c transfer records one bus operation");
 
   i2c_completed = false;
   recorder::i2c_result = status::timeout;
-  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_async<on_i2c_complete>(0x48U, tx, rx),
+  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_async<on_i2c_complete>(0x48U, transmit_buffer,
+                                                                                             receive_buffer),
                status::timeout, "combined async i2c preserves timeout status");
   check(i2c_completed && i2c_completion_status == status::timeout,
         "combined async i2c completion handler receives timeout");
 
   i2c_completed = false;
-  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_async<on_i2c_complete>(0x80U, tx, rx),
+  check_status(microhal::i2c::master<backend, sensor_i2c>::write_read_async<on_i2c_complete>(0x80U, transmit_buffer,
+                                                                                             receive_buffer),
                status::invalid_argument, "combined async i2c rejects an invalid address");
   check(!i2c_completed, "invalid async i2c requests do not invoke the completion handler");
 }
@@ -223,8 +258,11 @@ void test_i2c_probe_status() noexcept
   check(recorder::log().size() == 2U, "invalid i2c probe addresses do not reach the backend");
 }
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 unsigned recovery_hook_calls = 0U;
 status recovery_hook_result = status::ok;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 struct recovery_binding final
 {
@@ -316,20 +354,21 @@ void test_spi_fills_rx_buffer() noexcept
 {
   recorder::reset();
 
-  const std::array<std::uint8_t, 2U> tx{0xDEU, 0xADU};
-  std::array<std::uint8_t, 2U> rx{};
-  check_status(microhal::spi::master<backend, sensor_spi>::transfer(tx, rx), status::ok, "spi transfer succeeds");
-  check(rx[0] == 0xA5U && rx[1] == 0xA5U, "spi transfer populated the rx buffer");
+  const std::array<std::uint8_t, 2U> transmit_buffer{0xDEU, 0xADU};
+  std::array<std::uint8_t, 2U> receive_buffer{};
+  check_status(microhal::spi::master<backend, sensor_spi>::transfer(transmit_buffer, receive_buffer), status::ok,
+               "spi transfer succeeds");
+  check(receive_buffer[0] == 0xA5U && receive_buffer[1] == 0xA5U, "spi transfer populated the rx buffer");
   check(recorder::called(peripheral_kind::spi, operation::transfer), "spi transfer reached the backend");
 
   std::array<std::uint8_t, 1U> short_rx{};
-  check_status(microhal::spi::master<backend, sensor_spi>::transfer(tx, short_rx), status::invalid_argument,
-               "spi rejects mismatched transfer lengths instead of truncating");
+  check_status(microhal::spi::master<backend, sensor_spi>::transfer(transmit_buffer, short_rx),
+               status::invalid_argument, "spi rejects mismatched transfer lengths instead of truncating");
   std::array<std::uint8_t, 2U> read_data{};
   check_status(microhal::spi::master<backend, sensor_spi>::read_blocking(read_data), status::ok,
                "spi receive-only operation succeeds");
   check(read_data[0] == 0xFFU && read_data[1] == 0xFFU, "mock SPI receive uses documented idle-high fill bytes");
-  check_status(microhal::spi::master<backend, sensor_spi>::write_blocking(tx), status::ok,
+  check_status(microhal::spi::master<backend, sensor_spi>::write_blocking(transmit_buffer), status::ok,
                "spi transmit-only operation succeeds");
 }
 
@@ -385,7 +424,13 @@ void test_flash_forwards_address() noexcept
   const std::array<std::uint8_t, 2U> short_payload{};
   check_status(microhal::flash::controller<backend, log_flash>::program(0x0800'4000U, short_payload),
                status::invalid_argument, "flash program requires a whole programming unit");
+  using storage = microhal::flash::controller<backend, log_flash>;
+  check_status(storage::erase(0xFFFF'F800U, 4096U), status::invalid_argument, "erase cannot wrap the address space");
+  check_status(storage::program(0xFFFF'FFFCU, payload), status::invalid_argument,
+               "program cannot wrap the address space");
   check(recorder::log().size() == 2U, "invalid flash requests do not reach the backend");
+  check_status(storage::erase(0xFFFF'F000U, 4096U), status::ok, "two erase regions can end at the final byte");
+  check_status(storage::program(0xFFFF'FFF8U, payload), status::ok, "program can end at the final byte");
 
   std::array<std::uint8_t, 4U> verify_buffer{};
   const std::array<std::uint8_t, 4U> expected_readback{recorder::read_fill, recorder::read_fill, recorder::read_fill,
@@ -440,16 +485,17 @@ void test_sd_round_trip_and_capacity() noexcept
 
   check_status(microhal::sd::card<backend, host_sd>::initialize(), status::ok, "sd initialize succeeds");
 
-  std::array<std::uint8_t, 512U> tx{};
-  for (std::size_t index = 0U; index < tx.size(); ++index)
+  std::array<std::uint8_t, 512U> transmit_buffer{};
+  for (std::size_t index = 0U; index < transmit_buffer.size(); ++index)
   {
-    tx[index] = static_cast<std::uint8_t>(index & 0xFFU);
+    transmit_buffer.at(index) = static_cast<std::uint8_t>(index & 0xFFU);
   }
-  check_status(microhal::sd::card<backend, host_sd>::write_blocks(2U, tx), status::ok, "sd write succeeds");
+  check_status(microhal::sd::card<backend, host_sd>::write_blocks(2U, transmit_buffer), status::ok,
+               "sd write succeeds");
 
-  std::array<std::uint8_t, 512U> rx{};
-  check_status(microhal::sd::card<backend, host_sd>::read_blocks(2U, rx), status::ok, "sd read succeeds");
-  check(rx == tx, "sd read returns the previously written block");
+  std::array<std::uint8_t, 512U> receive_buffer{};
+  check_status(microhal::sd::card<backend, host_sd>::read_blocks(2U, receive_buffer), status::ok, "sd read succeeds");
+  check(receive_buffer == transmit_buffer, "sd read returns the previously written block");
 
   const auto capacity = microhal::sd::card<backend, host_sd>::capacity_blocks();
   check(static_cast<bool>(capacity), "sd capacity returns a valid result");
@@ -460,8 +506,16 @@ void test_sd_round_trip_and_capacity() noexcept
   check_status(microhal::sd::card<backend, host_sd>::read_blocks(0U, partial_block), status::invalid_argument,
                "sd rejects partial blocks before calling the backend");
   check(recorder::log().size() == calls_before_invalid, "invalid sd requests do not reach the backend");
-  check(!microhal::sd::card<backend, host_sd>::is_valid_range(recorder::sd_block_count, 1U),
-        "sd range validation rejects blocks beyond capacity");
+  using mock_storage = microhal::sd_api_t<backend>;
+  check(!mock_storage::read_blocks<host_sd>(UINT32_MAX, receive_buffer), "mock read rejects a wrapping block range");
+  check(!mock_storage::write_blocks<host_sd>(UINT32_MAX, transmit_buffer), "mock write rejects a wrapping block range");
+  check(!mock_storage::erase_blocks<host_sd>(UINT32_MAX, 2U), "mock erase rejects a wrapping block range");
+  check(recorder::log().size() == calls_before_invalid, "wrapping mock operations are not recorded");
+  using mock_card = microhal::sd::card<backend, host_sd>;
+  check(mock_card::is_valid_range(recorder::sd_block_count - 1U, 1U), "last SD block fits");
+  check(!mock_card::is_valid_range(recorder::sd_block_count - 1U, 2U), "SD range crosses capacity");
+  check(!mock_card::is_valid_range(0U, 0U), "empty SD range rejected");
+  check(!mock_card::is_valid_range(recorder::sd_block_count, 1U), "sd range validation rejects blocks beyond capacity");
   check_status(microhal::sd::card<backend, host_sd>::erase_blocks(UINT32_MAX, 2U), status::invalid_argument,
                "sd rejects overflowing block ranges");
 }
@@ -472,13 +526,14 @@ void test_i2s_transfer_validation() noexcept
   using interface = microhal::i2s::interface<backend, host_i2s>;
 
   check_status(interface::initialize(), status::ok, "i2s initializes");
-  const std::array<std::uint16_t, 2U> tx{0x1234U, 0x5678U};
-  std::array<std::uint16_t, 2U> rx{};
-  check_status(interface::transmit_blocking(tx), status::ok, "i2s transmits samples");
-  check_status(interface::receive_blocking(rx), status::ok, "i2s receives samples");
-  check(rx[0] == recorder::read_fill, "i2s receive populates its output");
+  const std::array<std::uint16_t, 2U> transmit_buffer{0x1234U, 0x5678U};
+  std::array<std::uint16_t, 2U> receive_buffer{};
+  check_status(interface::transmit_blocking(transmit_buffer), status::ok, "i2s transmits samples");
+  check_status(interface::receive_blocking(receive_buffer), status::ok, "i2s receives samples");
+  check(receive_buffer[0] == recorder::read_fill, "i2s receive populates its output");
   dma_completed = false;
-  check_status(interface::template start_dma_tx<&on_dma_complete>(tx), status::ok, "i2s starts dma transmit");
+  check_status(interface::template start_dma_tx<&on_dma_complete>(transmit_buffer), status::ok,
+               "i2s starts dma transmit");
   check(dma_completed, "i2s mock signals completed dma transmit");
 
   const std::span<const std::uint16_t> empty{};
@@ -533,13 +588,14 @@ void test_qspi_transactions_and_memory_map() noexcept
                                              .address_mode = microhal::qspi::io_mode::quad,
                                              .dummy_cycles = 8U,
                                              .data_mode = microhal::qspi::io_mode::quad};
-  std::array<std::uint8_t, 4U> rx{};
+  std::array<std::uint8_t, 4U> receive_buffer{};
   check_status(qspi::initialize(), status::ok, "qspi initialize succeeds");
-  check_status(qspi::command_read(read_command, rx), status::ok, "qspi command read succeeds");
-  check(rx[0] == recorder::read_fill && rx[3] == recorder::read_fill, "qspi read fills caller buffer");
+  check_status(qspi::command_read(read_command, receive_buffer), status::ok, "qspi command read succeeds");
+  check(receive_buffer[0] == recorder::read_fill && receive_buffer[3] == recorder::read_fill,
+        "qspi read fills caller buffer");
 
-  const std::array<std::uint8_t, 2U> tx{0xAAU, 0x55U};
-  check_status(qspi::command_write(read_command, tx), status::ok, "qspi command write succeeds");
+  const std::array<std::uint8_t, 2U> transmit_buffer{0xAAU, 0x55U};
+  check_status(qspi::command_write(read_command, transmit_buffer), status::ok, "qspi command write succeeds");
   check_status(qspi::enter_memory_mapped(read_command), status::ok, "qspi enters memory-mapped mode");
   check(recorder::qspi_memory_mapped, "qspi mock records memory-mapped state");
   check_status(qspi::exit_memory_mapped(), status::ok, "qspi exits memory-mapped mode");
@@ -551,23 +607,23 @@ void test_qspi_transactions_and_memory_map() noexcept
   out_of_range_address.address = 0x01000000U;
   check(!qspi::is_valid_command(out_of_range_address), "qspi rejects addresses wider than the selected phase");
   const std::size_t calls_before_invalid_address = recorder::log().size();
-  check_status(qspi::command_read(out_of_range_address, rx), status::invalid_argument,
+  check_status(qspi::command_read(out_of_range_address, receive_buffer), status::invalid_argument,
                "qspi rejects out-of-range addresses before dispatch");
   check(recorder::log().size() == calls_before_invalid_address, "invalid qspi addresses do not reach the backend");
 
   const microhal::qspi::command invalid_command{
       .instruction = 0x03U, .address_size_bytes = 5U, .address_mode = microhal::qspi::io_mode::single};
-  check_status(qspi::command_read(invalid_command, rx), status::invalid_argument,
+  check_status(qspi::command_read(invalid_command, receive_buffer), status::invalid_argument,
                "qspi rejects addresses wider than four bytes");
   auto octo_command = read_command;
   octo_command.data_mode = microhal::qspi::io_mode::octo;
-  check_status(qspi::command_read(octo_command, rx), status::unsupported,
+  check_status(qspi::command_read(octo_command, receive_buffer), status::unsupported,
                "qspi rejects modes absent from backend capabilities");
 
   const auto log = recorder::log();
-  check(log[1].op == operation::read && log[1].argument == 0x0BU && log[1].length == rx.size(),
+  check(log[1].op == operation::read && log[1].argument == 0x0BU && log[1].length == receive_buffer.size(),
         "qspi read forwards opcode and payload length");
-  check(log[2].op == operation::write && log[2].argument == 0x0BU && log[2].length == tx.size(),
+  check(log[2].op == operation::write && log[2].argument == 0x0BU && log[2].length == transmit_buffer.size(),
         "qspi write forwards opcode and payload length");
 }
 
@@ -575,20 +631,20 @@ void test_usb_endpoint_validation() noexcept
 {
   recorder::reset();
   using device = microhal::usb::device<backend, host_usb>;
-  const std::array<std::uint8_t, 3U> tx{1U, 2U, 3U};
+  const std::array<std::uint8_t, 3U> transmit_buffer{1U, 2U, 3U};
   check_status(device::initialize(), status::ok, "usb initializes");
   check(device::is_valid_endpoint(0U), "usb accepts control endpoint zero");
   check(device::is_valid_endpoint(0x81U), "usb accepts endpoint addresses with the IN direction bit");
   check(!device::is_valid_endpoint(0x11U), "usb rejects endpoint addresses with reserved bits set");
   check(!device::is_valid_endpoint(static_cast<std::uint8_t>(device::endpoint_count)),
         "usb rejects endpoint indexes outside the backend range");
-  check_status(device::endpoint_transmit(0U, tx), status::ok, "usb transfers endpoint data");
-  check_status(device::endpoint_transmit(static_cast<std::uint8_t>(device::endpoint_count), tx),
+  check_status(device::endpoint_transmit(0U, transmit_buffer), status::ok, "usb transfers endpoint data");
+  check_status(device::endpoint_transmit(static_cast<std::uint8_t>(device::endpoint_count), transmit_buffer),
                status::invalid_argument, "usb rejects invalid endpoint writes");
-  std::array<std::uint8_t, 2U> rx{};
-  const auto received = device::endpoint_receive(0U, rx);
-  check(received && received.value() == rx.size(), "usb receives endpoint data");
-  check_status(device::endpoint_receive(static_cast<std::uint8_t>(device::endpoint_count), rx).error(),
+  std::array<std::uint8_t, 2U> receive_buffer{};
+  const auto received = device::endpoint_receive(0U, receive_buffer);
+  check(received && received.value() == receive_buffer.size(), "usb receives endpoint data");
+  check_status(device::endpoint_receive(static_cast<std::uint8_t>(device::endpoint_count), receive_buffer).error(),
                status::invalid_argument, "usb rejects invalid endpoint reads");
 
   std::array<std::uint8_t, 1U> byte{};
@@ -632,8 +688,8 @@ void test_timer_controls_and_capture() noexcept
   const std::size_t calls_before_compare = recorder::call_count;
   check_status(timer::set_compare<compare_channel>(0x00C0'FFEEU), status::ok, "timer arms a compare channel");
   check(recorder::call_count == calls_before_compare + 1U &&
-            recorder::calls[calls_before_compare].op == operation::set_compare &&
-            recorder::calls[calls_before_compare].argument == 0x00C0'FFEEU && recorder::timer_compare == 0x00C0'FFEEU,
+            recorder::log()[calls_before_compare].op == operation::set_compare &&
+            recorder::log()[calls_before_compare].argument == 0x00C0'FFEEU && recorder::timer_compare == 0x00C0'FFEEU,
         "timer set_compare forwards the absolute compare ticks");
   check_status(timer::set_compare<host_timer_channel>(5U), status::invalid_argument,
                "timer rejects set_compare on channels not configured for compare");
@@ -727,13 +783,13 @@ void test_unimplemented_backend_operations_are_unsupported() noexcept
   using flash = microhal::flash::controller<stm32_hal, stm32_flash_config>;
 
   const microhal::qspi::command request{.instruction = 0x03U};
-  std::array<std::uint8_t, 1U> rx{};
-  const std::array<std::uint8_t, 1U> tx{};
-  check_status(i2c::write_read_blocking(0x48U, tx, rx), status::unsupported,
+  std::array<std::uint8_t, 1U> receive_buffer{};
+  const std::array<std::uint8_t, 1U> transmit_buffer{};
+  check_status(i2c::write_read_blocking(0x48U, transmit_buffer, receive_buffer), status::unsupported,
                "I2C reports unsupported without a combined-transfer backend method");
   check_status(flash::erase_region(0x0800'4000U).error(), status::unsupported,
                "flash reports unsupported when erase geometry is unavailable");
-  check_status(qspi::command_read(request, rx), status::unsupported,
+  check_status(qspi::command_read(request, receive_buffer), status::unsupported,
                "QSPI reports unsupported without a hardware implementation");
   check_status(timer::start(), status::unsupported, "timer reports unsupported without a hardware implementation");
   check_status(dma::transfer_status().error(), status::unsupported,
@@ -795,8 +851,8 @@ void test_backend_failure_reaches_caller() noexcept
   check_status(microhal::uart::port<backend, console_uart>::initialize(), status::error,
                "uart initialize reports backend failure");
 
-  const std::array<std::uint8_t, 1U> tx{0U};
-  check_status(microhal::uart::port<backend, console_uart>::write_blocking(tx), status::error,
+  const std::array<std::uint8_t, 1U> transmit_buffer{0U};
+  check_status(microhal::uart::port<backend, console_uart>::write_blocking(transmit_buffer), status::error,
                "uart write reports backend failure");
   check_status(microhal::i2c::master<backend, sensor_i2c>::initialize(), status::error,
                "i2c initialize reports backend failure");
@@ -818,8 +874,8 @@ void test_failure_injection_boundary() noexcept
   check_status(microhal::uart::port<backend, console_uart>::initialize(), status::ok,
                "first call still succeeds before the injected failure point");
 
-  const std::array<std::uint8_t, 1U> tx{0U};
-  check_status(microhal::uart::port<backend, console_uart>::write_blocking(tx), status::error,
+  const std::array<std::uint8_t, 1U> transmit_buffer{0U};
+  check_status(microhal::uart::port<backend, console_uart>::write_blocking(transmit_buffer), status::error,
                "second call fails after the injected failure point");
 }
 
@@ -929,11 +985,12 @@ int main()
   test_result_value_or_default();
   test_mock_capabilities();
 
+  const auto failures = failure_count();
   if (failures == 0)
   {
-    std::printf("mock runtime tests: all checks passed\n");
+    std::cout << "mock runtime tests: all checks passed\n";
     return 0;
   }
-  std::printf("mock runtime tests: %d check(s) failed\n", failures);
+  std::cout << "mock runtime tests: " << failures << " check(s) failed\n";
   return 1;
 }

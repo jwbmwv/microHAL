@@ -13,12 +13,18 @@ struct entropy_driver
   static status initialize() noexcept
   {
     if (initialized.load())
+    {
       return status::ok;
+    }
     if (active.exchange(true))
+    {
       return status::busy;
+    }
     const auto result = initialize_hardware();
     if (result == status::ok)
+    {
       initialized.store(true);
+    }
     active.store(false);
     return result;
   }
@@ -26,9 +32,13 @@ struct entropy_driver
   static result<std::uint32_t> read() noexcept
   {
     if (!initialized.load())
+    {
       return status::unsupported;
+    }
     if (active.exchange(true))
+    {
       return status::busy;
+    }
     const auto result = generate();
     active.store(false);
     return result;
@@ -48,9 +58,13 @@ private:
 #elif MICROHAL_NORDIC_HAS_CRACEN_ENTROPY
     sx_trng context{};
     if (sx_trng_open(&context, nullptr) != SX_OK)
+    {
       return status::io_error;
+    }
     if (sx_trng_close(&context) != SX_OK)
+    {
       return status::io_error;
+    }
 #else
     return status::unsupported;
 #endif
@@ -90,19 +104,29 @@ private:
 #elif MICROHAL_NORDIC_HAS_CRACEN_ENTROPY
     sx_trng context{};
     if (sx_trng_open(&context, nullptr) != SX_OK)
+    {
       return status::io_error;
+    }
     std::uint32_t value{};
     std::uint32_t remaining = 1000000U;
-    int result{};
-    do
+    int result = SX_ERR_HW_PROCESSING;
+    while (result == SX_ERR_HW_PROCESSING && remaining != 0U)
     {
+      --remaining;
+      // The SDK and application use different element types
+      // for the same buffer.
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       result = sx_trng_get(&context, reinterpret_cast<std::uint8_t*>(&value), sizeof(value));
-    } while (result == SX_ERR_HW_PROCESSING && --remaining);
+    }
     const auto closed = sx_trng_close(&context);
     if (result == SX_ERR_HW_PROCESSING)
+    {
       return status::timeout;
+    }
     if (result != SX_OK || closed != SX_OK)
+    {
       return status::io_error;
+    }
     return value;
 #else
     return status::unsupported;

@@ -69,6 +69,7 @@ Ethernet, SD/MMC, DMA, PWM, Watchdog, I2S, RCC, and CRC. Coverage varies by back
 
 - A compiler supporting at least C++20, including concepts and `consteval` (GCC 11+, Clang 14+, `arm-none-eabi-g++` 11+)
 - CMake 3.24+
+- [microUtil](https://github.com/jwbmwv/microUtil) core with the `include/microutil/` header layout
 - The vendor SDK for whichever backend you target (not vendored here)
 
 Backend-specific SDK/environment requirements are documented in
@@ -76,7 +77,25 @@ Backend-specific SDK/environment requirements are documented in
 
 ## Using it
 
-microHAL is header-only and exports an INTERFACE target.
+microHAL is header-only and exports an INTERFACE target. It requires
+`micro::core` from microUtil. For an installed microUtil package, add its
+installation prefix to `CMAKE_PREFIX_PATH`. Both microHAL and its installed
+package look for microUtil 0.1.0 or a compatible version when the parent
+project has not already defined `micro::core`. ETL and mdspan are optional.
+
+For a source checkout of microUtil next to microHAL, install just the core
+headers and CMake package with these commands from the microHAL root.
+
+```sh
+cmake -S ../microUtil -B build/microutil -DMICROUTIL_BUILD_TESTS=OFF \
+  -DMICROUTIL_WITH_ETL=OFF -DMICROUTIL_WITH_MDSPAN=OFF
+cmake --install build/microutil --prefix "$PWD/build/deps"
+export CMAKE_PREFIX_PATH="$PWD/build/deps${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+export MICROUTIL_INCLUDE_DIR="$PWD/build/deps/include"
+```
+
+For direct compiler invocations, add both libraries' `include/` directories
+to the search path. The zero-overhead script reads `MICROUTIL_INCLUDE_DIR`.
 
 C++20 is the minimum, not a fixed language mode. The exported target requests `cxx_std_20`;
 both `find_package` and `add_subdirectory` preserve a consuming target's newer standard.
@@ -100,11 +119,14 @@ target_link_libraries(my_firmware PRIVATE microhal::microhal)
 Or vendor it directly:
 
 ```cmake
+set(MICROUTIL_WITH_ETL OFF CACHE BOOL "")
+set(MICROUTIL_WITH_MDSPAN OFF CACHE BOOL "")
+add_subdirectory(third_party/microUtil)
 add_subdirectory(third_party/microHAL)
 target_link_libraries(my_firmware PRIVATE microhal::microhal)
 ```
 
-The exported target carries only the include path, the C++20 minimum and any backend selection.
+The exported target propagates the include path, `micro::core`, the C++20 minimum and any backend selection.
 It never injects warning flags, `-fno-exceptions`/`-fno-rtti`, or test-only definitions into your
 build. When microHAL is not the top-level project (`add_subdirectory`, `FetchContent`), its tests
 and examples are skipped by default; opt in with `-DMICROHAL_ENABLE_TESTS=ON` and

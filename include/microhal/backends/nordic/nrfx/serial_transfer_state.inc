@@ -3,9 +3,19 @@ struct transfer_state
 {
   std::atomic<bool> active{false};
   std::atomic<bool> complete{false};
-  std::atomic<std::uint32_t> generation{};
+  std::atomic<std::uint32_t> generation;
   status result{status::error};
   void (*completion)(status) noexcept {nullptr};
+
+  /// @brief Reports an active transfer before consulting the last published result.
+  [[nodiscard]] status current_status() const noexcept
+  {
+    if (active.load(std::memory_order_acquire))
+    {
+      return status::busy;
+    }
+    return complete.load(std::memory_order_acquire) ? result : status::ok;
+  }
 
   /**
    * @brief Claims an idle transfer state and installs its completion callback.
@@ -15,7 +25,9 @@ struct transfer_state
   bool begin(void (*callback)(status) noexcept) noexcept
   {
     if (active.exchange(true))
+    {
       return false;
+    }
     generation.fetch_add(1U, std::memory_order_release);
     complete.store(false);
     result = status::error;
@@ -36,6 +48,8 @@ struct transfer_state
     complete.store(true, std::memory_order_release);
     active.store(false);
     if (callback != nullptr)
+    {
       callback(value);
+    }
   }
 };

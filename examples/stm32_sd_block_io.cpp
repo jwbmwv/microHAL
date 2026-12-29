@@ -30,13 +30,12 @@ using sd_cfg = microhal::sd::bound_host_config<sd_binding, 25'000'000U, microhal
                                                microhal::sd_timing_mode::default_speed, true, true>;
 using sd_card = microhal::sd::card<backend, sd_cfg>;
 
-std::array<std::uint8_t, 512U> read_buffer{};
-std::array<std::uint8_t, 512U> write_buffer{{0xAAU, 0x55U}};
-
 } // namespace
 
 int main()
 {
+  static std::array<std::uint8_t, 512U> read_buffer{};
+  static std::array<std::uint8_t, 512U> write_buffer{{0xAAU, 0x55U}};
   static_assert(microhal::SdConcept<backend, sd_cfg>);
 
   if (!microhal::is_ok(sd_card::initialize()))

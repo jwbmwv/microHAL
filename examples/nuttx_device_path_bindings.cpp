@@ -64,14 +64,14 @@ struct sd_cfg final
 
 int main()
 {
-  std::array<std::uint8_t, 8U> rx{};
-  const std::array<std::uint8_t, 8U> tx{0x9FU};
+  std::array<std::uint8_t, 8U> receive_buffer{};
+  const std::array<std::uint8_t, 8U> transmit_buffer{0x9FU};
 
   using traits = microhal::backend_traits<backend>;
   (void)traits::i2c_api::template initialize<i2c_cfg>();
-  (void)traits::i2c_api::template read_blocking<i2c_cfg>(rx, 0x48U);
+  (void)traits::i2c_api::template read_blocking<i2c_cfg>(receive_buffer, 0x48U);
   (void)traits::spi_api::template initialize<spi_cfg>();
-  (void)traits::spi_api::template transfer<spi_cfg>(tx, rx);
+  (void)traits::spi_api::template transfer<spi_cfg>(transmit_buffer, receive_buffer);
   (void)traits::sd_api::template initialize<sd_cfg>();
   (void)traits::sd_api::template capacity_blocks<sd_cfg>();
 

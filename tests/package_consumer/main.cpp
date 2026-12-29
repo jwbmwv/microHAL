@@ -7,6 +7,8 @@
  */
 
 #include "microhal/core/backend_selector.hpp"
+#include "microhal/dma/dma.hpp"
+#include "microhal/sd/sd.hpp"
 #include "microhal/version.hpp"
 
 #include <cstddef>

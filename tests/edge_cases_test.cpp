@@ -220,14 +220,14 @@ int main()
     return 1; // Should never execute
   }
 
-  constexpr std::array<std::uint8_t, 1U> tx{0x01U};
-  std::array<std::uint8_t, 1U> rx{};
+  constexpr std::array<std::uint8_t, 1U> transmit_buffer{0x01U};
+  std::array<std::uint8_t, 1U> receive_buffer{};
   using zephyr_i2c = microhal::i2c::master<microhal::zephyr_tag, zephyr_i2c_config>;
-  if (zephyr_i2c::write_read_async<nullptr>(0x50U, tx, rx) != microhal::status::unsupported)
+  if (zephyr_i2c::write_read_async<nullptr>(0x50U, transmit_buffer, receive_buffer) != microhal::status::unsupported)
   {
     return 1;
   }
-  if (zephyr_i2c::start_transfer<nullptr>(0x50U, rx) != microhal::status::unsupported)
+  if (zephyr_i2c::start_transfer<nullptr>(0x50U, receive_buffer) != microhal::status::unsupported)
   {
     return 1;
   }

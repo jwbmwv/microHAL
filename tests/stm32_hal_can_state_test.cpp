@@ -2,21 +2,21 @@
 // Exercises the STM32 HAL bxCAN lifecycle (initialize/configure_timing) against a HAL fake that models the
 // HAL_CAN state machine: Stop only from LISTENING, Start only from READY, and failures leave the handle in ERROR.
 #include <cstdint>
-#include <cstdio>
+#include <iostream>
 
-enum HAL_StatusTypeDef
+enum HAL_StatusTypeDef : std::uint8_t
 {
   HAL_OK,
   HAL_ERROR,
   HAL_BUSY,
   HAL_TIMEOUT
 };
-enum FunctionalState
+enum FunctionalState : std::uint8_t
 {
   DISABLE = 0,
   ENABLE = 1
 };
-enum HAL_CAN_StateTypeDef
+enum HAL_CAN_StateTypeDef : std::uint8_t
 {
   HAL_CAN_STATE_RESET,
   HAL_CAN_STATE_READY,
@@ -58,56 +58,59 @@ struct CAN_FilterTypeDef
 };
 
 // Register encodings as in the bxCAN HAL: field value is (quanta - 1) at the BTR bit position.
-#define CAN_MODE_NORMAL 0x0U
-#define CAN_MODE_LOOPBACK 0x40000000U
-#define CAN_MODE_SILENT 0x80000000U
-#define CAN_MODE_SILENT_LOOPBACK 0xC0000000U
-#define CAN_SJW_1TQ (0U << 24U)
-#define CAN_SJW_2TQ (1U << 24U)
-#define CAN_SJW_3TQ (2U << 24U)
-#define CAN_SJW_4TQ (3U << 24U)
-#define CAN_BS1_1TQ (0U << 16U)
-#define CAN_BS1_2TQ (1U << 16U)
-#define CAN_BS1_3TQ (2U << 16U)
-#define CAN_BS1_4TQ (3U << 16U)
-#define CAN_BS1_5TQ (4U << 16U)
-#define CAN_BS1_6TQ (5U << 16U)
-#define CAN_BS1_7TQ (6U << 16U)
-#define CAN_BS1_8TQ (7U << 16U)
-#define CAN_BS1_9TQ (8U << 16U)
-#define CAN_BS1_10TQ (9U << 16U)
-#define CAN_BS1_11TQ (10U << 16U)
-#define CAN_BS1_12TQ (11U << 16U)
-#define CAN_BS1_13TQ (12U << 16U)
-#define CAN_BS1_14TQ (13U << 16U)
-#define CAN_BS1_15TQ (14U << 16U)
-#define CAN_BS1_16TQ (15U << 16U)
-#define CAN_BS2_1TQ (0U << 20U)
-#define CAN_BS2_2TQ (1U << 20U)
-#define CAN_BS2_3TQ (2U << 20U)
-#define CAN_BS2_4TQ (3U << 20U)
-#define CAN_BS2_5TQ (4U << 20U)
-#define CAN_BS2_6TQ (5U << 20U)
-#define CAN_BS2_7TQ (6U << 20U)
-#define CAN_BS2_8TQ (7U << 20U)
-#define CAN_ID_STD 0x0U
-#define CAN_ID_EXT 0x4U
-#define CAN_RTR_DATA 0x0U
-#define CAN_RTR_REMOTE 0x2U
-#define CAN_RX_FIFO0 0x0U
-#define CAN_RX_FIFO1 0x1U
-#define CAN_FILTERMODE_IDMASK 0x0U
-#define CAN_FILTERSCALE_32BIT 0x1U
-#define CAN_FILTER_ENABLE 0x1U
-#define CAN_IT_RX_FIFO0_MSG_PENDING 0x2U
+inline constexpr auto CAN_MODE_NORMAL = 0x0U;
+inline constexpr auto CAN_MODE_LOOPBACK = 0x40000000U;
+inline constexpr auto CAN_MODE_SILENT = 0x80000000U;
+inline constexpr auto CAN_MODE_SILENT_LOOPBACK = 0xC0000000U;
+inline constexpr auto CAN_SJW_1TQ = (0U << 24U);
+inline constexpr auto CAN_SJW_2TQ = (1U << 24U);
+inline constexpr auto CAN_SJW_3TQ = (2U << 24U);
+inline constexpr auto CAN_SJW_4TQ = (3U << 24U);
+inline constexpr auto CAN_BS1_1TQ = (0U << 16U);
+inline constexpr auto CAN_BS1_2TQ = (1U << 16U);
+inline constexpr auto CAN_BS1_3TQ = (2U << 16U);
+inline constexpr auto CAN_BS1_4TQ = (3U << 16U);
+inline constexpr auto CAN_BS1_5TQ = (4U << 16U);
+inline constexpr auto CAN_BS1_6TQ = (5U << 16U);
+inline constexpr auto CAN_BS1_7TQ = (6U << 16U);
+inline constexpr auto CAN_BS1_8TQ = (7U << 16U);
+inline constexpr auto CAN_BS1_9TQ = (8U << 16U);
+inline constexpr auto CAN_BS1_10TQ = (9U << 16U);
+inline constexpr auto CAN_BS1_11TQ = (10U << 16U);
+inline constexpr auto CAN_BS1_12TQ = (11U << 16U);
+inline constexpr auto CAN_BS1_13TQ = (12U << 16U);
+inline constexpr auto CAN_BS1_14TQ = (13U << 16U);
+inline constexpr auto CAN_BS1_15TQ = (14U << 16U);
+inline constexpr auto CAN_BS1_16TQ = (15U << 16U);
+inline constexpr auto CAN_BS2_1TQ = (0U << 20U);
+inline constexpr auto CAN_BS2_2TQ = (1U << 20U);
+inline constexpr auto CAN_BS2_3TQ = (2U << 20U);
+inline constexpr auto CAN_BS2_4TQ = (3U << 20U);
+inline constexpr auto CAN_BS2_5TQ = (4U << 20U);
+inline constexpr auto CAN_BS2_6TQ = (5U << 20U);
+inline constexpr auto CAN_BS2_7TQ = (6U << 20U);
+inline constexpr auto CAN_BS2_8TQ = (7U << 20U);
+inline constexpr auto CAN_ID_STD = 0x0U;
+inline constexpr auto CAN_ID_EXT = 0x4U;
+inline constexpr auto CAN_RTR_DATA = 0x0U;
+inline constexpr auto CAN_RTR_REMOTE = 0x2U;
+inline constexpr auto CAN_RX_FIFO0 = 0x0U;
+inline constexpr auto CAN_RX_FIFO1 = 0x1U;
+inline constexpr auto CAN_FILTERMODE_IDMASK = 0x0U;
+inline constexpr auto CAN_FILTERSCALE_32BIT = 0x1U;
+inline constexpr auto CAN_FILTER_ENABLE = 0x1U;
+inline constexpr auto CAN_IT_RX_FIFO0_MSG_PENDING = 0x2U;
 // Only tested with defined(); enables the backend's legacy bxCAN path.
 #define CAN1 (reinterpret_cast<CAN_TypeDef*>(0x40006400U))
 
 namespace fake
 {
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 inline int init_calls{}, start_calls{}, stop_calls{};
 inline HAL_StatusTypeDef init_result{HAL_OK}, start_result{HAL_OK}, stop_result{HAL_OK};
 inline HAL_CAN_StateTypeDef state_at_init{HAL_CAN_STATE_RESET};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 void reset_calls()
 {
@@ -132,7 +135,9 @@ HAL_StatusTypeDef HAL_CAN_Start(CAN_HandleTypeDef* handle)
 {
   ++fake::start_calls;
   if (handle->State != HAL_CAN_STATE_READY)
+  {
     return HAL_ERROR;
+  }
   if (fake::start_result != HAL_OK)
   {
     handle->State = HAL_CAN_STATE_ERROR;
@@ -145,26 +150,31 @@ HAL_StatusTypeDef HAL_CAN_Stop(CAN_HandleTypeDef* handle)
 {
   ++fake::stop_calls;
   if (handle->State != HAL_CAN_STATE_LISTENING)
+  {
     return HAL_ERROR;
+  }
   if (fake::stop_result != HAL_OK)
+  {
     return fake::stop_result;
+  }
   handle->State = HAL_CAN_STATE_READY;
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*, const CAN_TxHeaderTypeDef*, const std::uint8_t*,
-                                       std::uint32_t*)
+HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef* /*unused*/, const CAN_TxHeaderTypeDef* /*unused*/,
+                                       const std::uint8_t* /*unused*/, std::uint32_t* /*unused*/)
 {
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef*, std::uint32_t, CAN_RxHeaderTypeDef*, std::uint8_t*)
+HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef* /*unused*/, std::uint32_t /*unused*/,
+                                       CAN_RxHeaderTypeDef* /*unused*/, std::uint8_t* /*unused*/)
 {
   return HAL_ERROR;
 }
-HAL_StatusTypeDef HAL_CAN_ConfigFilter(CAN_HandleTypeDef*, const CAN_FilterTypeDef*)
+HAL_StatusTypeDef HAL_CAN_ConfigFilter(CAN_HandleTypeDef* /*unused*/, const CAN_FilterTypeDef* /*unused*/)
 {
   return HAL_OK;
 }
-HAL_StatusTypeDef HAL_CAN_ActivateNotification(CAN_HandleTypeDef*, std::uint32_t)
+HAL_StatusTypeDef HAL_CAN_ActivateNotification(CAN_HandleTypeDef* /*unused*/, std::uint32_t /*unused*/)
 {
   return HAL_OK;
 }
@@ -189,13 +199,16 @@ using can_api = microhal::backends::stm32::hal::can_api;
 // 1 Mbit/s at 36 MHz: prescaler 2, 1 + (3 + 11) + 3 = 18 quanta.
 constexpr can_bit_timing one_mbit{2U, 2U, 3U, 11U, 3U};
 
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int failures{};
 
 void expect(const bool condition, const char* what)
 {
   if (!condition)
   {
-    std::printf("FAIL: %s\n", what);
+    std::cout << "FAIL: " << what << '\n';
     ++failures;
   }
 }
@@ -307,6 +320,8 @@ int main()
   stopped_and_failed_controllers_are_reinitialized_without_stop();
   hal_failures_propagate_and_stop_the_sequence();
   if (failures == 0)
+  {
     std::puts("stm32_hal_can_state: all checks passed");
+  }
   return failures == 0 ? 0 : 1;
 }

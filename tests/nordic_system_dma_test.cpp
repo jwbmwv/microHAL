@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Register/descriptor model: no CPU memcpy stands in for a hardware DMA transfer.
 #include "microhal/core/traits.hpp"
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_MVDMA 1
-#define NRF_VDMA_BUFFER_SIZE_MASK 0xFFFFFFU
-#define NRF_VDMA_ATTRIBUTE_PLAIN_DATA 0U
-#define NRF_MVDMA_INT_END_MASK 1U
-#define NRF_MVDMA_INT_SOURCEBUSERROR_MASK 2U
-#define NRF_MVDMA_INT_SINKBUSERROR_MASK 4U
+inline constexpr auto NRF_VDMA_BUFFER_SIZE_MASK = 0xFFFFFFU;
+inline constexpr auto NRF_VDMA_ATTRIBUTE_PLAIN_DATA = 0U;
+inline constexpr auto NRF_MVDMA_INT_END_MASK = 1U;
+inline constexpr auto NRF_MVDMA_INT_SOURCEBUSERROR_MASK = 2U;
+inline constexpr auto NRF_MVDMA_INT_SINKBUSERROR_MASK = 4U;
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Match the SDK macro interface used by the driver.
 #define NRFX_IRQ_PRIORITY_SET(irq, priority) ((void)0)
 #define NRFX_IRQ_PENDING_CLEAR(irq) ((void)0)
 #define NRFX_IRQ_ENABLE(irq) ((void)0)
 #define NRFY_CACHE_INV(ptr, bytes) ((void)0)
 #define NRFY_CACHE_WB(ptr, bytes) ((void)0)
 #define NRFY_CACHE_WBINV(ptr, bytes) ((void)0)
-enum
+// NOLINTEND(cppcoreguidelines-macro-usage)
+enum : std::uint8_t
 {
   NRF_MVDMA_EVENT_END,
   NRF_MVDMA_EVENT_SOURCEBUSERROR,
@@ -39,21 +44,29 @@ struct nrf_vdma_job_t
 struct dma_registers
 {
   bool active{};
-  bool events[5]{};
+  std::array<bool, 5> events{};
   bool pause_stuck{};
   std::uint32_t interrupts{}, starts{};
   nrf_vdma_job_t const* source{};
   nrf_vdma_job_t const* sink{};
 };
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static dma_registers hardware{};
 #define NRF_MVDMA120 (&hardware)
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static std::uint32_t __get_PRIMASK()
 {
   return 0U;
 }
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) The fake must provide the CMSIS intrinsic name.
 static void __disable_irq() {}
-static void __set_PRIMASK(std::uint32_t) {}
+static void __set_PRIMASK(std::uint32_t /*unused*/) {}
 static void __DMB() {}
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static bool nrf_mvdma_activity_check(dma_registers* reg)
 {
   return reg->active;
@@ -66,14 +79,14 @@ static void nrf_mvdma_int_disable(dma_registers* reg, std::uint32_t mask)
 {
   reg->interrupts &= ~mask;
 }
-static void nrf_mvdma_mode_set(dma_registers*, int) {}
+static void nrf_mvdma_mode_set(dma_registers* /*unused*/, int /*unused*/) {}
 static void nrf_mvdma_event_clear(dma_registers* reg, int event)
 {
-  reg->events[event] = false;
+  reg->events.at(event) = false;
 }
 static bool nrf_mvdma_event_check(dma_registers* reg, int event)
 {
-  return reg->events[event];
+  return reg->events.at(event);
 }
 static void nrf_mvdma_source_list_ptr_set(dma_registers* reg, nrf_vdma_job_t const* job)
 {
@@ -99,9 +112,13 @@ static void nrf_mvdma_task_trigger(dma_registers* reg, int task)
     ++reg->starts;
   }
   else if (task == NRF_MVDMA_TASK_PAUSE && !reg->pause_stuck)
+  {
     reg->active = false;
+  }
   else if (task == NRF_MVDMA_TASK_RESET)
+  {
     reg->events[NRF_MVDMA_EVENT_RESET] = true;
+  }
 }
 namespace microhal::backends::nordic::nrfx
 {
@@ -120,8 +137,11 @@ struct config
   static constexpr std::uint8_t instance_index{0U}, stream{0U}, channel{0U}, direction{2U};
   static constexpr bool circular_mode{false}, double_buffer{false};
 };
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 static int callbacks{};
 static microhal::status completion{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 static void handler(microhal::status result) noexcept
 {
   assert(nordic::dma_api::transfer_status<config>().value() != microhal::dma_transfer_state::active);
@@ -140,8 +160,10 @@ int main()
   assert((api::start_transfer<config, handler>(0x20000000U, 0x20000004U, 8U) == status::invalid_argument));
   assert((api::start_transfer<config, handler>(0x20000000U, 0x20001000U, 16U) == status::ok));
   assert(api::transfer_status<config>().value() == dma_transfer_state::active);
-  assert(hardware.starts == 1U && hardware.source[0].size == 16U && hardware.sink[0].size == 16U);
-  assert(hardware.source[1].p_buffer == nullptr && hardware.sink[1].p_buffer == nullptr);
+  const std::span sources{hardware.source, 2U};
+  const std::span sinks{hardware.sink, 2U};
+  assert(hardware.starts == 1U && sources[0].size == 16U && sinks[0].size == 16U);
+  assert(sources[1].p_buffer == nullptr && sinks[1].p_buffer == nullptr);
   assert((api::start_transfer<config, handler>(0x20002000U, 0x20003000U, 16U) == status::busy));
   hardware.active = false;
   hardware.events[NRF_MVDMA_EVENT_END] = true;

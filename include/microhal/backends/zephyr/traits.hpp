@@ -8,11 +8,13 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <type_traits>
 
 // Zephyr RTOS driver includes - conditional compilation when building for Zephyr
@@ -1348,6 +1350,9 @@ struct rtc_api final
 
   /// @brief Sets the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool set_time(const std::uint8_t hours, const std::uint8_t minutes, const std::uint8_t seconds) noexcept
   {
 #if defined(CONFIG_COUNTER)
@@ -1377,6 +1382,9 @@ struct rtc_api final
 
   /// @brief Returns the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool get_time(std::uint8_t& hours, std::uint8_t& minutes, std::uint8_t& seconds) noexcept
   {
 #if defined(CONFIG_COUNTER)
@@ -1426,6 +1434,9 @@ struct rtc_api final
 struct flash_api final
 {
   /// @brief Erases the requested storage range.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static bool erase(const std::uint32_t address, const std::uint32_t bytes) noexcept
   {
 #if defined(CONFIG_FLASH)
@@ -2044,6 +2055,9 @@ struct dac_api final
   }
 
   /// @brief Writes data using the configured backend.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static status write(const std::uint16_t value, const std::uint8_t channel) noexcept
   {
 #if defined(CONFIG_DAC)
@@ -2326,10 +2340,7 @@ struct can_api final
   {
     microhal::can::message msg{};
     msg.dlc = static_cast<std::uint8_t>((length > 8U) ? 8U : length);
-    for (std::uint8_t index = 0U; index < msg.dlc; ++index)
-    {
-      msg.data[index] = data[index];
-    }
+    std::ranges::copy(std::span{data, msg.dlc}, std::begin(msg.data));
     return transmit<Config>(msg);
   }
 
@@ -2343,16 +2354,17 @@ struct can_api final
     }
 
     length = msg.dlc;
-    for (std::size_t index = 0U; index < length; ++index)
-    {
-      data[index] = msg.data[index];
-    }
+    std::ranges::copy(std::span{msg.data}.first(length), data);
     return true;
   }
 
   /// @copybrief microhal::can::bus::configure_filter
   template <typename Config>
-  static bool configure_filter(const std::uint32_t id, const std::uint32_t mask, const std::uint8_t fifo) noexcept
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  static bool configure_filter(const std::uint32_t identifier, const std::uint32_t mask,
+                               const std::uint8_t fifo) noexcept
   {
 #if defined(CONFIG_CAN)
     const struct device* dev = device_from_config<Config>();
@@ -2365,7 +2377,7 @@ struct can_api final
     struct can_filter filter
     {
     };
-    filter.id = id;
+    filter.id = identifier;
     filter.mask = mask;
     (void)fifo;
 
@@ -2381,7 +2393,7 @@ struct can_api final
 
     return false;
 #else
-    (void)id;
+    (void)identifier;
     (void)mask;
     (void)fifo;
     return false;
@@ -2616,6 +2628,9 @@ struct sd_api final
   /// @brief Reports @ref status::unsupported because generic SD block erase is not implemented.
   /// @note The Zephyr disk access API has no block erase call that works across all media.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static status erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
     (void)start_block;
@@ -2694,6 +2709,9 @@ struct dma_api final
 
   /// @copybrief microhal::dma::controller::start_transfer
   template <typename Config, auto Handler>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool start_transfer(const std::uint32_t src_addr, const std::uint32_t dst_addr,
                              const std::uint32_t length) noexcept
   {
@@ -3070,21 +3088,22 @@ struct i2s_api final
 
   /// @copybrief microhal::i2s::interface::transfer_blocking
   template <typename Config>
-  static status transfer_blocking(std::span<const std::uint16_t> tx, std::span<std::uint16_t> rx) noexcept
+  static status transfer_blocking(std::span<const std::uint16_t> transmit_buffer,
+                                  std::span<std::uint16_t> receive_buffer) noexcept
   {
 #if defined(CONFIG_I2S)
     const auto* cfg = i2s_rx_config_from_config<Config>();
     if (!cfg)
       return status::unsupported;
-    if (rx.size_bytes() != cfg->block_size)
+    if (receive_buffer.size_bytes() != cfg->block_size)
       return status::invalid_argument;
     if (stream<Config, I2S_DIR_RX>::state == phase::drop_pending)
       return status::busy;
-    const auto sent = transmit_blocking<Config>(tx);
-    return sent == status::ok ? receive_blocking<Config>(rx) : sent;
+    const auto sent = transmit_blocking<Config>(transmit_buffer);
+    return sent == status::ok ? receive_blocking<Config>(receive_buffer) : sent;
 #else
-    (void)tx;
-    (void)rx;
+    (void)transmit_buffer;
+    (void)receive_buffer;
     return status::unsupported;
 #endif
   }
@@ -3102,7 +3121,8 @@ struct i2s_api final
   }
 
   /// @copybrief microhal::i2s::interface::start_dma_tx
-  template <typename Config, auto Handler> static status start_dma_tx(std::span<const std::uint16_t>) noexcept
+  template <typename Config, auto Handler>
+  static status start_dma_tx(std::span<const std::uint16_t> /*unused*/) noexcept
   {
     return status::unsupported;
   }

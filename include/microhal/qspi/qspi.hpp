@@ -69,7 +69,7 @@ struct controller final
    * @brief Initializes the configured QSPI controller.
    * @return Backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return qspi_api_t<Backend>::template initialize<Config>(); });
   }
@@ -83,8 +83,8 @@ struct controller final
    * @note Backends that use @c Config::timeout_ms apply it to the command transfer and report any timeout through
    *       the returned status.
    */
-  [[nodiscard]] static inline status command_write(const command& request,
-                                                   const std::span<const std::uint8_t> payload) noexcept
+  [[nodiscard]] static status command_write(const command& request,
+                                            const std::span<const std::uint8_t> payload) noexcept
   {
     if ((payload.size() > std::numeric_limits<std::uint32_t>::max()) || !is_valid_command(request, payload.empty()))
     {
@@ -107,8 +107,7 @@ struct controller final
    * @note Backends that use @c Config::timeout_ms apply it to the command transfer and report any timeout through
    *       the returned status.
    */
-  [[nodiscard]] static inline status command_read(const command& request,
-                                                  const std::span<std::uint8_t> payload) noexcept
+  [[nodiscard]] static status command_read(const command& request, const std::span<std::uint8_t> payload) noexcept
   {
     if ((payload.size() > std::numeric_limits<std::uint32_t>::max()) || !is_valid_command(request, payload.empty()))
     {
@@ -130,7 +129,7 @@ struct controller final
    * @note Timeout enforcement is backend-defined; backends that use @c Config::timeout_ms report a timeout through
    *       the returned status.
    */
-  [[nodiscard]] static inline status enter_memory_mapped(const command& request) noexcept
+  [[nodiscard]] static status enter_memory_mapped(const command& request) noexcept
   {
     if (!is_valid_command(request, false))
     {
@@ -147,7 +146,7 @@ struct controller final
    * @brief Exits QSPI memory-mapped mode.
    * @return Backend exit status.
    */
-  [[nodiscard]] static inline status exit_memory_mapped() noexcept
+  [[nodiscard]] static status exit_memory_mapped() noexcept
   {
     return detail::as_status([] { return qspi_api_t<Backend>::template exit_memory_mapped<Config>(); });
   }

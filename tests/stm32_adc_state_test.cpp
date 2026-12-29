@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "microhal/backends/stm32/adc_engine.hpp"
+#include <array>
 #include <cassert>
 
 namespace
@@ -24,19 +25,22 @@ struct hardware
   inline static unsigned flags{}, stops{}, configurations{};
   inline static status next_start{status::ok}, next_config{status::ok}, next_stop{status::ok};
   inline static std::span<std::uint16_t> destination{};
-  inline static std::uint8_t sequence[16]{};
+  inline static std::array<std::uint8_t, 16> sequence{};
   template <typename C> static status initialize()
   {
     return status::ok;
   }
-  template <typename C> static status configure(std::span<const std::uint8_t> channels, bool c, bool d, bool)
+  template <typename C>
+  static status configure(std::span<const std::uint8_t> channels, bool settings, bool dma_channel, bool /*unused*/)
   {
     ++configurations;
-    continuous = c;
-    dma = d;
+    continuous = settings;
+    dma = dma_channel;
     eoc = overrun = false;
     for (unsigned i = 0; i < channels.size(); ++i)
-      sequence[i] = channels[i];
+    {
+      sequence.at(i) = channels[i];
+    }
     return next_config;
   }
   template <typename C> static status start()
@@ -44,10 +48,12 @@ struct hardware
     running = next_start == status::ok;
     return next_start;
   }
-  template <typename C> static status stop(bool)
+  template <typename C> static status stop(bool /*unused*/)
   {
     if (next_stop == status::ok)
+    {
       running = false;
+    }
     ++stops;
     return next_stop;
   }
@@ -68,41 +74,44 @@ struct hardware
     eoc = false;
     return 1234;
   }
-  template <typename C> static status setup_dma(std::span<std::uint16_t> buffer, bool, bool)
+  template <typename C> static status setup_dma(std::span<std::uint16_t> buffer, bool /*unused*/, bool /*unused*/)
   {
     destination = buffer;
     return status::ok;
   }
   template <typename C> static unsigned dma_flags()
   {
-    auto f = flags;
+    auto pending_flags = flags;
     flags = 0;
-    return f;
+    return pending_flags;
   }
 };
 using api = backends::stm32::adc_detail::engine<hardware>;
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 unsigned calls{}, samples{}, blocks{};
 status last{};
 std::span<std::uint16_t> last_block{};
-void sample_done(status s, std::uint16_t value) noexcept
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+void sample_done(status transfer, std::uint16_t value) noexcept
 {
   ++calls;
-  last = s;
+  last = transfer;
   samples = value;
 }
-void other_done(status) noexcept
+void other_done(status /*unused*/) noexcept
 {
   assert(false);
 }
-void scan_done(status s) noexcept
+void scan_done(status transfer) noexcept
 {
   ++calls;
-  last = s;
+  last = transfer;
 }
-void stream_done(status s, std::span<std::uint16_t> block) noexcept
+void stream_done(status transfer, std::span<std::uint16_t> block) noexcept
 {
   ++blocks;
-  last = s;
+  last = transfer;
   last_block = block;
 }
 void legacy_done() noexcept
@@ -114,23 +123,25 @@ void sample_only_done(std::uint16_t value) noexcept
   ++calls;
   samples = value;
 }
-void finite_done(status s, std::span<std::uint16_t> block) noexcept
+void finite_done(status transfer, std::span<std::uint16_t> block) noexcept
 {
   assert(!hardware::running);
-  stream_done(s, block);
+  stream_done(transfer, block);
 }
-void restart_done(status s, std::span<std::uint16_t>) noexcept
+void restart_done(status transfer, std::span<std::uint16_t> /*unused*/) noexcept
 {
   ++blocks;
-  assert(s == status::ok);
+  assert(transfer == status::ok);
   assert(api::stop<config>() == status::ok);
   assert((api::start_async<config, sample_done>(3) == status::ok));
 }
 } // namespace
+// Standard assert expands each check into a conditional in this stateful test.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int main()
 {
-  const std::uint8_t channels[]{3, 5};
-  std::uint16_t buffer[8]{};
+  const std::array<std::uint8_t, 2> channels{3, 5};
+  std::array<std::uint16_t, 8> buffer{};
   assert(api::initialize<config>() == status::ok);
   assert((api::start_async<config, sample_done>(3) == status::ok));
   assert((api::start_async<other_config, other_done>(5) == status::busy));
@@ -149,10 +160,11 @@ int main()
   api::handle_interrupt<config>();
   assert(calls == 2 && last == status::io_error);
   assert((api::start_dma_scan<config, scan_done>(channels, {}) == status::invalid_argument));
-  assert((api::start_dma_stream<config, stream_done>(channels, {buffer, 6}) == status::invalid_argument));
+  assert(
+      (api::start_dma_stream<config, stream_done>(channels, std::span{buffer}.first<6>()) == status::invalid_argument));
   assert((api::start_dma_scan<config, scan_done>(channels, buffer) == status::ok));
   assert(hardware::continuous);
-  assert(hardware::destination.data() == buffer && hardware::sequence[0] == 3 && hardware::sequence[1] == 5);
+  assert(hardware::destination.data() == buffer.data() && hardware::sequence[0] == 3 && hardware::sequence[1] == 5);
   hardware::flags = 1;
   api::handle_dma_interrupt<config>();
   assert(calls == 2);
@@ -164,10 +176,10 @@ int main()
   assert(hardware::continuous);
   hardware::flags = 1;
   api::handle_dma_interrupt<config>();
-  assert(blocks == 1 && last_block.data() == buffer && last_block.size() == 4);
+  assert(blocks == 1 && last_block.data() == buffer.data() && last_block.size() == 4);
   hardware::flags = 2;
   api::handle_dma_interrupt<config>();
-  assert(blocks == 2 && last_block.data() == buffer + 4 && hardware::running);
+  assert(blocks == 2 && last_block.data() == std::span{buffer}.subspan(4).data() && hardware::running);
   hardware::flags = 3;
   api::handle_dma_interrupt<config>();
   assert(blocks == 3 && last == status::io_error && last_block.empty() && !hardware::running);
@@ -209,15 +221,15 @@ int main()
   assert((api::start_dma_stream<config, stream_done>(channels, buffer, false) == status::ok));
   hardware::flags = 1;
   api::handle_dma_interrupt<config>();
-  assert(blocks == 6 && last_block.data() == buffer && hardware::running);
+  assert(blocks == 6 && last_block.data() == buffer.data() && hardware::running);
   hardware::flags = 2;
   api::handle_dma_interrupt<config>();
-  assert(blocks == 7 && last_block.data() == buffer + 4 && !hardware::running);
+  assert(blocks == 7 && last_block.data() == std::span{buffer}.subspan(4).data() && !hardware::running);
   assert(api::transfer_status<config>().value() == dma_transfer_state::complete);
   assert((api::start_dma_stream<config, finite_done>(channels, buffer, false) == status::ok));
   hardware::flags = 3;
   api::handle_dma_interrupt<config>();
-  assert(blocks == 9 && last == status::ok && last_block.data() == buffer + 4);
+  assert(blocks == 9 && last == status::ok && last_block.data() == std::span{buffer}.subspan(4).data());
   assert(api::transfer_status<config>().value() == dma_transfer_state::complete);
   assert((api::start_async<config, sample_only_done>(3) == status::ok));
   hardware::eoc = true;

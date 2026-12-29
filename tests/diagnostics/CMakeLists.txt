@@ -18,7 +18,7 @@ foreach(_peripheral I2C SPI)
   foreach(_clock 0 1 ${_maximum} ${_excessive} 4294967295)
     try_compile(_compiled
       SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/clock.cpp"
-      CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_CURRENT_SOURCE_DIR}/../../include"
+      CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_CURRENT_SOURCE_DIR}/../../include;${MICROUTIL_INCLUDE_DIRS}"
       COMPILE_DEFINITIONS
         -DMICROHAL_BACKENDS_EXPLICIT=1 -DMICROHAL_ENABLE_MOCK=1
         -DMICROHAL_TEST_${_peripheral}=1 -DMICROHAL_TEST_CLOCK_HZ=${_clock}U

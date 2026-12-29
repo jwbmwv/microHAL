@@ -50,7 +50,7 @@ struct pin final
    * @note Configure the pin before using it. In particular, @ref set, @ref clear, and @ref toggle require an output
    *       or suitable alternate-function configuration.
    */
-  [[nodiscard]] static inline status configure() noexcept
+  [[nodiscard]] static status configure() noexcept
   {
     return detail::as_status([] { return gpio_api_t<Backend>::template configure<PinConfig>(); });
   }
@@ -60,7 +60,7 @@ struct pin final
    * @note The pin must be configured for output. This operation discards backend errors; use @ref write when a
    *       driver-backed backend such as Zephyr must report a failed write.
    */
-  static inline void set() noexcept
+  static void set() noexcept
   {
     (void)gpio_api_t<Backend>::template write<PinConfig>(true);
   }
@@ -70,7 +70,7 @@ struct pin final
    * @note The pin must be configured for output. This operation discards backend errors; use @ref write when a
    *       driver-backed backend such as Zephyr must report a failed write.
    */
-  static inline void clear() noexcept
+  static void clear() noexcept
   {
     (void)gpio_api_t<Backend>::template write<PinConfig>(false);
   }
@@ -82,7 +82,7 @@ struct pin final
    *         @ref status::ok.
    * @note The pin must be configured for output.
    */
-  [[nodiscard]] static inline status write(const bool level) noexcept
+  [[nodiscard]] static status write(const bool level) noexcept
   {
     return detail::as_status([level] { return gpio_api_t<Backend>::template write<PinConfig>(level); });
   }
@@ -91,7 +91,7 @@ struct pin final
    * @brief Reads the current logical level of the configured pin.
    * @return The pin level; this is not an operation status and cannot report a read error.
    */
-  [[nodiscard]] static inline bool read() noexcept
+  [[nodiscard]] static bool read() noexcept
   {
     return gpio_api_t<Backend>::template read<PinConfig>();
   }
@@ -102,7 +102,7 @@ struct pin final
    *         otherwise the backend status.
    * @note The pin must be configured for output. No atomicity guarantee is made beyond the backend operation.
    */
-  [[nodiscard]] static inline status toggle() noexcept
+  [[nodiscard]] static status toggle() noexcept
   {
     return detail::as_status([] { return gpio_api_t<Backend>::template toggle<PinConfig>(); });
   }
@@ -118,7 +118,7 @@ struct pin final
    *       the cleanup error is returned and the callback remains registered; retry disable_interrupt().
    */
   template <auto Handler>
-  [[nodiscard]] static inline status enable_interrupt() noexcept
+  [[nodiscard]] static status enable_interrupt() noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::gpio>
   {
     return detail::as_status([] { return gpio_api_t<Backend>::template enable_interrupt<PinConfig, Handler>(); });
@@ -134,7 +134,7 @@ struct pin final
    *       pending flag, reapplies `PinConfig`, then calls an optional `binding::disable_interrupt()`; the shared NVIC
    *       vector stays enabled unless that binding disables it.
    */
-  [[nodiscard]] static inline status disable_interrupt() noexcept
+  [[nodiscard]] static status disable_interrupt() noexcept
     requires IsrCapableConcept<Backend, peripheral_kind::gpio>
   {
     return detail::as_status([] { return gpio_api_t<Backend>::template disable_interrupt<PinConfig>(); });

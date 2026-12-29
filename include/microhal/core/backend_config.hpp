@@ -22,12 +22,14 @@
 #pragma once
 
 #if !defined(MICROHAL_BACKENDS_EXPLICIT)
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_BACKENDS_EXPLICIT 0
 #endif
 
 #if MICROHAL_BACKENDS_EXPLICIT
 // Opt-in mode: anything not explicitly enabled defaults to off.
 #if !defined(MICROHAL_ENABLE_STM32_HAL)
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_ENABLE_STM32_HAL 0
 #endif
 #if !defined(MICROHAL_ENABLE_STM32_LL)
@@ -47,10 +49,12 @@
 #endif
 #if !defined(MICROHAL_ENABLE_MOCK)
 #define MICROHAL_ENABLE_MOCK 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 #else
 // Default mode: every backend is compiled so capability queries work across all of them.
 #if !defined(MICROHAL_ENABLE_STM32_HAL)
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_ENABLE_STM32_HAL 1
 #endif
 #if !defined(MICROHAL_ENABLE_STM32_LL)
@@ -70,6 +74,7 @@
 #endif
 #if !defined(MICROHAL_ENABLE_MOCK)
 #define MICROHAL_ENABLE_MOCK 1
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 #endif
 

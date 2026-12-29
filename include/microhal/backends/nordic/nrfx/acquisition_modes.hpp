@@ -25,29 +25,43 @@ template <> struct serial_mode_api<nordic_nrf_tag, peripheral_kind::i2s>
   template <typename Config> static status initialize() noexcept
   {
     if constexpr (configured_transfer_mode<Config>() == transfer_mode::interrupt)
+    {
       return status::unsupported;
+    }
     return api::template initialize<Config>();
   }
   /// @brief Transmits data using the configured peripheral.
   template <typename Config, auto Handler> static status transmit(const std::span<const std::uint16_t> samples) noexcept
   {
     if constexpr (configured_transfer_mode<Config>() == transfer_mode::interrupt)
+    {
       return status::unsupported;
+    }
     else if constexpr (std::is_same_v<decltype(Handler), std::nullptr_t>)
+    {
       return api::template transmit_blocking<Config>(samples);
+    }
     else if constexpr (configured_transfer_mode<Config>() != transfer_mode::polled)
+    {
       return api::template start_dma_tx<Config, Handler>(samples);
+    }
     return status::unsupported;
   }
   /// @brief Receives data using the configured peripheral.
   template <typename Config, auto Handler> static status receive(const std::span<std::uint16_t> samples) noexcept
   {
     if constexpr (configured_transfer_mode<Config>() == transfer_mode::interrupt)
+    {
       return status::unsupported;
+    }
     else if constexpr (std::is_same_v<decltype(Handler), std::nullptr_t>)
+    {
       return api::template receive_blocking<Config>(samples);
+    }
     else if constexpr (configured_transfer_mode<Config>() != transfer_mode::polled)
+    {
       return api::template start_dma_rx<Config, Handler>(samples);
+    }
     return status::unsupported;
   }
   /// @brief Attempts to cancel the active peripheral operation.
@@ -57,14 +71,21 @@ template <> struct serial_mode_api<nordic_nrf_tag, peripheral_kind::i2s>
   }
   /// @brief Transfers data using the configured peripheral.
   template <typename Config, auto Handler>
-  static status transfer(const std::span<const std::uint16_t> tx, const std::span<std::uint16_t> rx) noexcept
+  static status transfer(const std::span<const std::uint16_t> transmit_buffer,
+                         const std::span<std::uint16_t> receive_buffer) noexcept
   {
     if constexpr (configured_transfer_mode<Config>() == transfer_mode::interrupt)
+    {
       return status::unsupported;
+    }
     else if constexpr (std::is_same_v<decltype(Handler), std::nullptr_t>)
-      return api::template transfer_blocking<Config>(tx, rx);
+    {
+      return api::template transfer_blocking<Config>(transmit_buffer, receive_buffer);
+    }
     else if constexpr (configured_transfer_mode<Config>() != transfer_mode::polled)
-      return api::template start_dma_transfer<Config, Handler>(tx, rx);
+    {
+      return api::template start_dma_transfer<Config, Handler>(transmit_buffer, receive_buffer);
+    }
     return status::unsupported;
   }
   /// @brief Queries the current or most recently completed transfer status.
@@ -73,7 +94,9 @@ template <> struct serial_mode_api<nordic_nrf_tag, peripheral_kind::i2s>
 #if MICROHAL_NORDIC_HAS_I2S
     const auto value = api::template transfer_status<Config>();
     if (!value)
+    {
       return value.error();
+    }
     switch (value.value())
     {
     case dma_transfer_state::active:

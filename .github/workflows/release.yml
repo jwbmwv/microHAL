@@ -44,6 +44,8 @@ jobs:
       - name: Install toolchain
         run: bash ./scripts/ci_apt_install.sh g++-13 cmake ninja-build
 
+      - uses: ./.github/actions/setup-microutil
+
       - name: Configure
         env:
           CC: gcc-13

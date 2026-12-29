@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <array>
 #include <cstdint>
+#include <span>
 
 namespace microhal::backends::nordic::nrfx::calendar
 {
@@ -22,8 +24,12 @@ constexpr bool leap(std::uint32_t year) noexcept
  */
 constexpr std::uint8_t month_days(std::uint32_t year, std::uint8_t month) noexcept
 {
-  constexpr std::uint8_t days[]{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  return month >= 1U && month <= 12U ? days[month - 1U] + (month == 2U && leap(year) ? 1U : 0U) : 0U;
+  constexpr std::array<std::uint8_t, 12> days{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (month < 1U || month > 12U)
+  {
+    return 0U;
+  }
+  return std::span{days}[month - 1U] + (month == 2U && leap(year) ? 1U : 0U);
 }
 
 /**
@@ -48,9 +54,13 @@ template <typename Date> constexpr std::uint64_t seconds(const Date& date) noexc
 {
   std::uint64_t days{};
   for (std::uint32_t year = 1970U; year < date.year; ++year)
+  {
     days += leap(year) ? 366U : 365U;
+  }
   for (std::uint8_t month = 1U; month < date.month; ++month)
+  {
     days += month_days(date.year, month);
+  }
   days += date.day - 1U;
   return days * 86400U + date.hour * 3600U + date.minute * 60U + date.second;
 }

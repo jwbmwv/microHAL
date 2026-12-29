@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <microutil/numeric.hpp>
 #include <span>
 
 #include "microhal/core/concepts.hpp"
@@ -72,15 +73,14 @@ struct controller final
    */
   [[nodiscard]] static constexpr bool is_valid_range(const std::uint32_t address, const std::uint32_t length) noexcept
   {
-    return (length != 0U) &&
-           ((static_cast<std::uint64_t>(address) + length) <= (static_cast<std::uint64_t>(UINT32_MAX) + 1U));
+    return micro::util::range_fits(address, length);
   }
 
   /**
    * @brief Initializes the DMA stream and channel selected by @p Config.
    * @return @ref status::ok on success; otherwise the backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return detail::as_status([] { return dma_api_t<Backend>::template initialize<Config>(); });
   }
@@ -99,8 +99,8 @@ struct controller final
    *       completion/interrupt context and must be noexcept, bounded, and non-blocking.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_transfer(const std::uint32_t src_addr, const std::uint32_t dst_addr,
-                                                    const std::uint32_t length) noexcept
+  [[nodiscard]] static status start_transfer(const std::uint32_t src_addr, const std::uint32_t dst_addr,
+                                             const std::uint32_t length) noexcept
   {
     if (!is_valid_range(src_addr, length) || !is_valid_range(dst_addr, length))
     {
@@ -125,8 +125,8 @@ struct controller final
    *       non-blocking when invoked in completion/interrupt context.
    */
   template <auto CompletionHandler>
-  [[nodiscard]] static inline status start_memcpy(const std::uint32_t src_addr, const std::uint32_t dst_addr,
-                                                  const std::uint32_t length) noexcept
+  [[nodiscard]] static status start_memcpy(const std::uint32_t src_addr, const std::uint32_t dst_addr,
+                                           const std::uint32_t length) noexcept
     requires(has_mem_to_mem)
   {
     if constexpr (Config::direction != dma_direction::memory_to_memory)
@@ -141,7 +141,7 @@ struct controller final
    * @return @ref status::ok when cancellation succeeds; otherwise the backend status.
    * @note Do not reuse transfer memory until completion or successful cancellation is confirmed.
    */
-  [[nodiscard]] static inline status abort() noexcept
+  [[nodiscard]] static status abort() noexcept
   {
     return detail::as_status([] { return dma_api_t<Backend>::template abort<Config>(); });
   }
@@ -150,7 +150,7 @@ struct controller final
    * @brief Queries the configured transfer's current state.
    * @return Transfer state on success, or the backend error (including unsupported status queries).
    */
-  [[nodiscard]] static inline result<transfer_state> transfer_status() noexcept
+  [[nodiscard]] static result<transfer_state> transfer_status() noexcept
   {
     return dma_api_t<Backend>::template transfer_status<Config>();
   }
@@ -160,7 +160,7 @@ struct controller final
    * @return True only for @ref transfer_state::complete, false for any other reported state, or the error from
    *         @ref transfer_status.
    */
-  [[nodiscard]] static inline result<bool> transfer_complete() noexcept
+  [[nodiscard]] static result<bool> transfer_complete() noexcept
   {
     const result<transfer_state> current = transfer_status();
     if (!current)

@@ -11,6 +11,7 @@
 #include "microhal/backends/stm32/pwm_timing.hpp"
 #include "microhal/backends/stm32/watchdog_timing.hpp"
 #include "microhal/core/backend_config.hpp"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -471,12 +472,14 @@ enum class dma_priority : std::uint8_t;
     defined(STM32WB)
 #define MICROHAL_STM32_LL_FAMILY_SELECTED 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_FAMILY_SELECTED 0
 #endif
 
 #if defined(STM32H5) || defined(STM32H7RS) || defined(STM32N6) || defined(STM32U3) || defined(STM32U5)
 #define MICROHAL_STM32_LL_DMA_RUNTIME 0
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_DMA_RUNTIME 1
 #endif
 
@@ -485,6 +488,7 @@ enum class dma_priority : std::uint8_t;
     defined(STM32N6) || defined(STM32U3) || defined(STM32U5)
 #define MICROHAL_STM32_LL_SD_RUNTIME 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_SD_RUNTIME 0
 #endif
 
@@ -567,12 +571,14 @@ inline constexpr bool family_has_lpuart =
 #if defined(I2C1) || defined(I2C2) || defined(I2C3) || defined(I2C4) || defined(I2C5) || defined(I2C6)
 #define MICROHAL_STM32_LL_HAS_I2C 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_I2C 0
 #endif
 
 #if defined(SPI1) || defined(SPI2) || defined(SPI3) || defined(SPI4) || defined(SPI5) || defined(SPI6)
 #define MICROHAL_STM32_LL_HAS_SPI 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_SPI 0
 #endif
 
@@ -581,6 +587,7 @@ inline constexpr bool family_has_lpuart =
     defined(USART12) || defined(UART11) || defined(UART12) || defined(LPUART1) || defined(LPUART2) || defined(LPUART3)
 #define MICROHAL_STM32_LL_HAS_UART 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_UART 0
 #endif
 
@@ -588,32 +595,38 @@ inline constexpr bool family_has_lpuart =
     defined(TIM7) || defined(TIM8) || defined(TIM9) || defined(TIM10) || defined(TIM11) || defined(TIM12) ||           \
     defined(TIM13) || defined(TIM14) || defined(TIM15) || defined(TIM16) || defined(TIM17) || defined(TIM18) ||        \
     defined(TIM19) || defined(TIM20) || defined(TIM23) || defined(TIM24)
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_TIM 1
 #else
 #define MICROHAL_STM32_LL_HAS_TIM 0
+// NOLINTEND(cppcoreguidelines-macro-usage)
 #endif
 
 #if defined(ADC1) || defined(ADC2) || defined(ADC3) || defined(ADC4) || defined(ADC5)
 #define MICROHAL_STM32_LL_HAS_ADC 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_ADC 0
 #endif
 
 #if defined(DAC) || defined(DAC1) || defined(DAC2) || defined(DAC3) || defined(DAC4)
 #define MICROHAL_STM32_LL_HAS_DAC 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_DAC 0
 #endif
 
 #if defined(QUADSPI) && defined(HAL_QSPI_MODULE_ENABLED)
 #define MICROHAL_STM32_LL_HAS_QSPI 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_QSPI 0
 #endif
 
 #if (defined(SDIO) || defined(SDMMC1)) && defined(HAL_SD_MODULE_ENABLED) && MICROHAL_STM32_LL_SD_RUNTIME
 #define MICROHAL_STM32_LL_HAS_SD 1
 #else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_STM32_LL_HAS_SD 0
 #endif
 
@@ -1048,6 +1061,9 @@ template <typename Config> consteval std::uintptr_t peripheral_base_address() no
 /// @brief Returns the peripheral instance selected by the configuration.
 template <typename PeripheralType, typename Config> constexpr auto peripheral_instance() noexcept -> PeripheralType*
 {
+  // The register interface
+  // encodes pointers as numeric addresses.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
   return reinterpret_cast<PeripheralType*>(peripheral_base_address<Config>());
 }
 
@@ -2190,6 +2206,9 @@ struct rtc_api final
 
   /// @brief Sets the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool set_time(const std::uint8_t hours, const std::uint8_t minutes, const std::uint8_t seconds) noexcept
   {
 #if defined(RTC)
@@ -2216,6 +2235,9 @@ struct rtc_api final
 
   /// @brief Returns the time for the RTC.
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool get_time(std::uint8_t& hours, std::uint8_t& minutes, std::uint8_t& seconds) noexcept
   {
 #if defined(RTC)
@@ -2316,9 +2338,13 @@ struct timer_api final
     static_assert(Config::clock_source == timer_clock_source::internal,
                   "microHAL: STM32 timer external and core-cycle clock sources are not implemented.");
     if constexpr (Config::counter_mode == timer_counter_mode::up)
+    {
       return LL_TIM_COUNTERMODE_UP;
+    }
     else if constexpr (Config::counter_mode == timer_counter_mode::down)
+    {
       return LL_TIM_COUNTERMODE_DOWN;
+    }
     else
     {
 #if defined(LL_TIM_COUNTERMODE_CENTER_UP_DOWN)
@@ -2342,7 +2368,7 @@ struct timer_api final
     init.Autoreload = Config::period - 1U;
     init.ClockDivision = LL_TIM_CLOCKDIVISION_DIV1;
 
-    TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
+    auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     if (LL_TIM_Init(instance, &init) == SUCCESS) [[likely]]
     {
       LL_TIM_EnableCounter(instance);
@@ -2453,7 +2479,7 @@ struct timer_api final
     {
       return latched;
     }
-    TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
+    auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     if constexpr (ChannelConfig::channel_index == 1U)
     {
       return LL_TIM_IC_GetCaptureCH1(instance);
@@ -2563,6 +2589,9 @@ struct dac_api final
   }
 
   /// @brief Writes data using the configured backend.
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   template <typename Config> static void write(const std::uint16_t value, const std::uint8_t channel) noexcept
   {
 #if MICROHAL_STM32_LL_HAS_DAC
@@ -2680,10 +2709,7 @@ struct can_api final
   {
     microhal::can::message msg{};
     msg.dlc = static_cast<std::uint8_t>((length > sizeof(msg.data)) ? sizeof(msg.data) : length);
-    for (std::uint8_t index = 0U; index < msg.dlc; ++index)
-    {
-      msg.data[index] = data[index];
-    }
+    std::ranges::copy(std::span{data, msg.dlc}, std::begin(msg.data));
     return transmit<Config>(msg);
   }
 
@@ -2696,21 +2722,19 @@ struct can_api final
       return false;
     }
     length = msg.dlc;
-    for (std::size_t index = 0U; index < length; ++index)
-    {
-      data[index] = msg.data[index];
-    }
+    std::ranges::copy(std::span{msg.data}.first(length), data);
     return true;
   }
 
   /// @copybrief microhal::can::bus::configure_filter
   template <typename Config>
-  static bool configure_filter(const std::uint32_t id, const std::uint32_t mask, const std::uint8_t fifo) noexcept
+  static bool configure_filter(const std::uint32_t identifier, const std::uint32_t mask,
+                               const std::uint8_t fifo) noexcept
   {
 #if MICROHAL_ENABLE_STM32_HAL
-    return backends::stm32::hal::can_api::template configure_filter<Config>(id, mask, fifo);
+    return backends::stm32::hal::can_api::template configure_filter<Config>(identifier, mask, fifo);
 #else
-    (void)id;
+    (void)identifier;
     (void)mask;
     (void)fifo;
     return false;
@@ -2935,6 +2959,9 @@ struct sd_api final
 
   /// @copybrief microhal::sd::card::erase_blocks
   template <typename Config>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool erase_blocks(const std::uint32_t start_block, const std::uint32_t block_count) noexcept
   {
 #if MICROHAL_STM32_LL_HAS_SD
@@ -3016,6 +3043,9 @@ struct dma_api final
 
   /// @copybrief microhal::dma::controller::start_transfer
   template <typename Config, auto Handler>
+  // Parameter order and scalar types follow the existing API
+  // contract.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static bool start_transfer(const std::uint32_t src_addr, const std::uint32_t dst_addr,
                              const std::uint32_t length) noexcept
   {
@@ -3098,13 +3128,21 @@ struct pwm_api final
   {
     static_assert(Config::channel >= 1U && Config::channel <= 4U, "microHAL: STM32 PWM channel must be 1 through 4.");
     if constexpr (Config::channel == 1U)
+    {
       return LL_TIM_CHANNEL_CH1;
+    }
     else if constexpr (Config::channel == 2U)
+    {
       return LL_TIM_CHANNEL_CH2;
+    }
     else if constexpr (Config::channel == 3U)
+    {
       return LL_TIM_CHANNEL_CH3;
+    }
     else
+    {
       return LL_TIM_CHANNEL_CH4;
+    }
   }
 #endif
 
@@ -3122,7 +3160,7 @@ struct pwm_api final
     init.Autoreload = Config::period - 1U;
     init.ClockDivision = LL_TIM_CLOCKDIVISION_DIV1;
 
-    TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
+    auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     if (LL_TIM_Init(instance, &init) == SUCCESS) [[likely]]
     {
       // PWM mode setup
@@ -3148,7 +3186,7 @@ struct pwm_api final
   template <typename Config> static void set_duty_cycle(const std::uint16_t duty_permille) noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
-    TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
+    auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     std::uint32_t reload = LL_TIM_GetAutoReload(instance);
     std::uint32_t compare_max = UINT32_MAX;
 #if defined(IS_TIM_INSTANCE) && defined(IS_TIM_32B_COUNTER_INSTANCE)
@@ -3162,15 +3200,25 @@ struct pwm_api final
     std::uint32_t compare_value = ::microhal::backends::stm32::pwm_compare_value(reload, duty_permille);
     // A full-duty compare of ARR + 1 = 65536 would truncate to 0 (0% duty) in a 16-bit CCR; saturate instead.
     if (compare_value > compare_max)
+    {
       compare_value = compare_max;
+    }
     if constexpr (Config::channel == 1U)
+    {
       LL_TIM_OC_SetCompareCH1(instance, compare_value);
+    }
     else if constexpr (Config::channel == 2U)
+    {
       LL_TIM_OC_SetCompareCH2(instance, compare_value);
+    }
     else if constexpr (Config::channel == 3U)
+    {
       LL_TIM_OC_SetCompareCH3(instance, compare_value);
+    }
     else if constexpr (Config::channel == 4U)
+    {
       LL_TIM_OC_SetCompareCH4(instance, compare_value);
+    }
 #else
     (void)duty_permille;
 #endif
@@ -3180,12 +3228,14 @@ struct pwm_api final
   template <typename Config> static bool start() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
-    TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
+    auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     LL_TIM_CC_EnableChannel(instance, channel<Config>());
 #if defined(IS_TIM_BREAK_INSTANCE)
     // Advanced-control timers (TIM1/TIM8, ...) gate every output behind BDTR.MOE.
     if (IS_TIM_BREAK_INSTANCE(instance))
+    {
       LL_TIM_EnableAllOutputs(instance);
+    }
 #endif
     LL_TIM_EnableCounter(instance);
     return true;
@@ -3198,7 +3248,7 @@ struct pwm_api final
   template <typename Config> static bool stop() noexcept
   {
 #if MICROHAL_STM32_LL_HAS_TIM
-    TIM_TypeDef* instance = peripheral_instance<TIM_TypeDef, Config>();
+    auto* instance = peripheral_instance<TIM_TypeDef, Config>();
     LL_TIM_CC_DisableChannel(instance, channel<Config>());
     // Other channels of this timer may still be generating PWM; stop the shared counter only for the last one.
     // Complementary enables count too, since MOE also gates them (HAL_TIM_PWM_Stop applies the same rule).
@@ -3211,7 +3261,9 @@ struct pwm_api final
     {
 #if defined(IS_TIM_BREAK_INSTANCE)
       if (IS_TIM_BREAK_INSTANCE(instance))
+      {
         LL_TIM_DisableAllOutputs(instance);
+      }
 #endif
       LL_TIM_DisableCounter(instance);
     }

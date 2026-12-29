@@ -48,13 +48,13 @@ consteval bool names_are_unique() noexcept
 {
   for (std::size_t outer = 0U; outer < microhal::backend_registry.size(); ++outer)
   {
-    if (microhal::backend_registry[outer].name.empty())
+    if (microhal::backend_registry.at(outer).name.empty())
     {
       return false;
     }
     for (std::size_t inner = outer + 1U; inner < microhal::backend_registry.size(); ++inner)
     {
-      if (microhal::backend_registry[outer].name == microhal::backend_registry[inner].name)
+      if (microhal::backend_registry.at(outer).name == microhal::backend_registry.at(inner).name)
       {
         return false;
       }

@@ -92,7 +92,7 @@ public:
    * @param[in] error_status  Status to store; it is retained as supplied.
    * @details The payload is value-initialized and the supplied status is preserved.
    */
-  constexpr result(const status error_status) noexcept : value_{}, status_{error_status} {}
+  constexpr result(const status error_status) noexcept : status_{error_status} {}
 
   /**
    * @brief Tests whether this result has a successful value.
@@ -153,26 +153,26 @@ namespace detail
  * @details Backends return `void` (operation cannot fail), `bool` (success flag), or @ref status.
  *          Centralising the conversion here keeps the facades uniform.
  */
-template <typename Fn> [[nodiscard]] constexpr status as_status(Fn&& fn) noexcept
+template <typename Fn> [[nodiscard]] constexpr status as_status(Fn&& function) noexcept
 {
   using return_type = std::invoke_result_t<Fn>;
   if constexpr (std::is_void_v<return_type>)
   {
-    std::forward<Fn>(fn)();
+    std::forward<Fn>(function)();
     return status::ok;
   }
   else if constexpr (std::is_same_v<std::remove_cv_t<return_type>, status>)
   {
-    return std::forward<Fn>(fn)();
+    return std::forward<Fn>(function)();
   }
   else if constexpr (std::is_same_v<std::remove_cv_t<return_type>, bool>)
   {
-    return std::forward<Fn>(fn)() ? status::ok : status::error;
+    return std::forward<Fn>(function)() ? status::ok : status::error;
   }
   else
   {
     // Backend reported a payload rather than a success flag; the value is retrieved separately.
-    static_cast<void>(std::forward<Fn>(fn)());
+    static_cast<void>(std::forward<Fn>(function)());
     return status::ok;
   }
 }
@@ -180,16 +180,16 @@ template <typename Fn> [[nodiscard]] constexpr status as_status(Fn&& fn) noexcep
 /**
  * @brief Normalises a value-returning backend call into a @ref result.
  */
-template <typename T, typename Fn> [[nodiscard]] constexpr result<T> as_result(Fn&& fn) noexcept
+template <typename T, typename Fn> [[nodiscard]] constexpr result<T> as_result(Fn&& function) noexcept
 {
   using return_type = std::invoke_result_t<Fn>;
   if constexpr (std::is_same_v<std::remove_cv_t<return_type>, result<T>>)
   {
-    return std::forward<Fn>(fn)();
+    return std::forward<Fn>(function)();
   }
   else
   {
-    return result<T>{static_cast<T>(std::forward<Fn>(fn)())};
+    return result<T>{static_cast<T>(std::forward<Fn>(function)())};
   }
 }
 

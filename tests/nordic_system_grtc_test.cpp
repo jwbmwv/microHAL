@@ -3,16 +3,19 @@
 #include "microhal/backends/nordic/nrfx/calendar.hpp"
 #include "microhal/core/rtc_types.hpp"
 #include "microhal/core/status.hpp"
+#include <array>
 #include <cassert>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_RTC 0
 #define MICROHAL_NORDIC_HAS_GRTC 1
 #define NRFY_GRTC_HAS_EXTENDED 1
-#define NRF_GRTC_SYSCOUNTER_CCH_MASK 0xFFFFFU
+// NOLINTEND(cppcoreguidelines-macro-usage)
+inline constexpr auto NRF_GRTC_SYSCOUNTER_CCH_MASK = 0xFFFFFU;
 struct nrfx_grtc_channel_t
 {
   void (*handler)(std::int32_t, std::uint64_t, void*){};
@@ -20,28 +23,36 @@ struct nrfx_grtc_channel_t
   std::uint8_t channel{};
 };
 static constexpr std::uint64_t mask{(1ULL << 52U) - 1U};
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 static std::uint64_t counter{mask - 499999U};
 static bool initialized{}, active{};
 static std::uint8_t allocated{};
-static std::uint64_t compare[2]{};
-static nrfx_grtc_channel_t callbacks[2]{};
-static bool enabled[2]{};
+static std::array<std::uint64_t, 2> compare{};
+static std::array<nrfx_grtc_channel_t, 2> callbacks{};
+static std::array<bool, 2> enabled{};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+// The fake must provide the CMSIS intrinsic
+// name.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static std::uint32_t __get_PRIMASK()
 {
   return 0U;
 }
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) The fake must provide the CMSIS intrinsic name.
 static void __disable_irq() {}
-static void __set_PRIMASK(std::uint32_t) {}
+static void __set_PRIMASK(std::uint32_t /*unused*/) {}
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 static bool nrfx_grtc_init_check()
 {
   return initialized;
 }
-static int nrfx_grtc_init(std::uint8_t)
+static int nrfx_grtc_init(std::uint8_t /*unused*/)
 {
   initialized = true;
   return 0;
 }
-static int nrfx_grtc_syscounter_start(bool, std::uint8_t*)
+static int nrfx_grtc_syscounter_start(bool /*unused*/, std::uint8_t* /*unused*/)
 {
   return -EALREADY;
 }
@@ -60,25 +71,27 @@ static std::uint64_t nrfx_grtc_syscounter_get()
 static int nrfx_grtc_channel_alloc(std::uint8_t* output)
 {
   if (allocated == 2U)
+  {
     return -ENOMEM;
+  }
   *output = allocated++;
   return 0;
 }
-static int nrfx_grtc_channel_free(std::uint8_t)
+static int nrfx_grtc_channel_free(std::uint8_t /*unused*/)
 {
   return 0;
 }
 static int nrfx_grtc_syscounter_cc_absolute_set(nrfx_grtc_channel_t* channel, std::uint64_t when, bool irq)
 {
   assert(when <= mask);
-  compare[channel->channel] = when;
-  callbacks[channel->channel] = *channel;
-  enabled[channel->channel] = irq;
+  compare.at(channel->channel) = when;
+  callbacks.at(channel->channel) = *channel;
+  enabled.at(channel->channel) = irq;
   return 0;
 }
 static int nrfx_grtc_syscounter_cc_disable(std::uint8_t channel)
 {
-  enabled[channel] = false;
+  enabled.at(channel) = false;
   return 0;
 }
 static void nrfx_grtc_irq_handler() {}
@@ -101,6 +114,9 @@ namespace nordic = microhal::backends::nordic::nrfx;
 struct config
 {
 };
+// The fixture and its context-free callbacks share
+// this state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static int notifications{};
 static void handler(microhal::status value) noexcept
 {

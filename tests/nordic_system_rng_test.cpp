@@ -6,38 +6,48 @@
 #include <cstdint>
 #include <cstring>
 
+// NOLINTBEGIN(cppcoreguidelines-macro-usage) Feature selection is evaluated by the preprocessor.
 #define MICROHAL_NORDIC_HAS_RNG_HAL 0
 #define MICROHAL_NORDIC_HAS_CC3XX_ENTROPY 0
 #define MICROHAL_NORDIC_HAS_CRACEN_ENTROPY 1
-#define SX_OK 0
-#define SX_ERR_HW_PROCESSING -1
+// NOLINTEND(cppcoreguidelines-macro-usage)
+inline constexpr auto SX_OK = 0;
+inline constexpr auto SX_ERR_HW_PROCESSING = -1;
 struct sx_trng
 {
 };
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) The fixture and its context-free callbacks share this
+// state.
 static int opens{}, closes{}, attempts{};
 static bool bad_open{}, bad_close{}, bad_entropy{}, stuck{};
-static int sx_trng_open(sx_trng*, void const*)
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+static int sx_trng_open(sx_trng* /*unused*/, void const* /*unused*/)
 {
   ++opens;
   return bad_open ? -2 : SX_OK;
 }
-static int sx_trng_close(sx_trng*)
+static int sx_trng_close(sx_trng* /*unused*/)
 {
   ++closes;
   return bad_close ? -2 : SX_OK;
 }
-static int sx_trng_get(sx_trng*, std::uint8_t* output, std::size_t bytes)
+static int sx_trng_get(sx_trng* /*unused*/, std::uint8_t* output, std::size_t bytes)
 {
   ++attempts;
   assert(bytes == sizeof(std::uint32_t));
   if (stuck || attempts == 1)
+  {
     return SX_ERR_HW_PROCESSING;
+  }
   if (bad_entropy)
+  {
     return -2;
+  }
   constexpr std::uint32_t word{0x12345678U};
   std::memcpy(output, &word, bytes);
   return SX_OK;
 }
+// NOLINTNEXTLINE(modernize-concat-nested-namespaces) The included implementation opens its own nested namespace.
 namespace microhal::backends::nordic::nrfx
 {
 #include "microhal/backends/nordic/nrfx/rng_engine.inc"

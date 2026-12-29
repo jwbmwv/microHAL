@@ -27,13 +27,17 @@ template <typename Binding, std::uint32_t FrequencyHz> consteval pwm_timing timi
   if constexpr (requires { Binding::timer_clock_hz; })
   {
     if constexpr (FrequencyHz == 0U)
+    {
       return {};
+    }
 
     constexpr std::uint64_t clock_hz = Binding::timer_clock_hz;
     constexpr std::uint64_t period_max = []
     {
       if constexpr (requires { Binding::period_max; })
+      {
         return static_cast<std::uint64_t>(Binding::period_max);
+      }
       // ARR is 16 bits, but 100% duty needs CCR = period; 65'535 keeps that compare representable.
       return std::uint64_t{65'535U};
     }();
@@ -42,13 +46,17 @@ template <typename Binding, std::uint32_t FrequencyHz> consteval pwm_timing timi
       const std::uint64_t target = static_cast<std::uint64_t>(FrequencyHz) * divider;
       const std::uint64_t period = (clock_hz + target / 2U) / target;
       if ((period < 2U) || (period > period_max))
+      {
         continue;
+      }
       const std::uint64_t actual_denominator = divider * period;
       const std::uint64_t requested_clock = static_cast<std::uint64_t>(FrequencyHz) * actual_denominator;
       const std::uint64_t error =
           (clock_hz > requested_clock) ? clock_hz - requested_clock : requested_clock - clock_hz;
       if (error * 1'000U <= requested_clock * 5U)
+      {
         return pwm_timing{static_cast<std::uint32_t>(divider - 1U), static_cast<std::uint32_t>(period), true};
+      }
     }
   }
   return {};
@@ -94,7 +102,7 @@ struct output final
    *       0.5%, and `period` denotes counter ticks.
    * @return @ref status::ok on success; otherwise the backend initialization status.
    */
-  [[nodiscard]] static inline status initialize() noexcept
+  [[nodiscard]] static status initialize() noexcept
   {
     return ::microhal::detail::as_status([] { return pwm_api_t<Backend>::template initialize<Config>(); });
   }
@@ -105,7 +113,7 @@ struct output final
    * @return @ref status::invalid_argument above 1000; otherwise @ref status::ok or the backend status.
    * @note Runtime update support is backend-dependent.
    */
-  [[nodiscard]] static inline status set_duty_cycle(const std::uint16_t duty_permille) noexcept
+  [[nodiscard]] static status set_duty_cycle(const std::uint16_t duty_permille) noexcept
   {
     if (duty_permille > 1'000U)
     {
@@ -120,7 +128,7 @@ struct output final
    * @param[in] duty_percent Percentage from 0 through 100, inclusive.
    * @return @ref status::invalid_argument above 100; otherwise the result of @ref set_duty_cycle.
    */
-  [[nodiscard]] static inline status set_duty_cycle_percent(const std::uint8_t duty_percent) noexcept
+  [[nodiscard]] static status set_duty_cycle_percent(const std::uint8_t duty_percent) noexcept
   {
     if (duty_percent > 100U)
     {
@@ -133,7 +141,7 @@ struct output final
    * @brief Starts the configured PWM output.
    * @return @ref status::ok on success; otherwise the backend status, including unsupported runtime start.
    */
-  [[nodiscard]] static inline status start() noexcept
+  [[nodiscard]] static status start() noexcept
   {
     return ::microhal::detail::as_status([] { return pwm_api_t<Backend>::template start<Config>(); });
   }
@@ -142,7 +150,7 @@ struct output final
    * @brief Stops the configured PWM output.
    * @return @ref status::ok on success; otherwise the backend status, including unsupported runtime stop.
    */
-  [[nodiscard]] static inline status stop() noexcept
+  [[nodiscard]] static status stop() noexcept
   {
     return ::microhal::detail::as_status([] { return pwm_api_t<Backend>::template stop<Config>(); });
   }
@@ -152,7 +160,7 @@ struct output final
    * @param[in] enabled True to start the output; false to stop it.
    * @return The result of @ref start when enabled, or @ref stop otherwise.
    */
-  [[nodiscard]] static inline status set_enabled(const bool enabled) noexcept
+  [[nodiscard]] static status set_enabled(const bool enabled) noexcept
   {
     return enabled ? start() : stop();
   }
@@ -168,12 +176,18 @@ struct output final
   [[nodiscard]] static status set_frequency(const std::uint32_t frequency_hz) noexcept
   {
     if (frequency_hz == 0U)
+    {
       return status::invalid_argument;
+    }
     if constexpr (requires { pwm_api_t<Backend>::template set_frequency<Config>(frequency_hz); })
+    {
       return ::microhal::detail::as_status(
           [frequency_hz] { return pwm_api_t<Backend>::template set_frequency<Config>(frequency_hz); });
+    }
     else
+    {
       return status::unsupported;
+    }
   }
 };
 

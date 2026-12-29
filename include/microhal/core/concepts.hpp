@@ -272,23 +272,16 @@ consteval bool watchdog_mode_supported(const auto& capability, const bool indepe
  */
 template <typename Backend, typename PinConfig> consteval bool gpio_pin_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::gpio>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<PinConfig> || requires {
-                       PinConfig::port_index;
-                       PinConfig::pin_index;
-                     }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       PinConfig::mode;
-                       PinConfig::pull;
-                       PinConfig::speed;
-                       PinConfig::interrupt_trigger;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::gpio>() ||
+                !(BindingBackedConfig<PinConfig> || requires {
+                  PinConfig::port_index;
+                  PinConfig::pin_index;
+                }) || !(requires {
+                  PinConfig::mode;
+                  PinConfig::pull;
+                  PinConfig::speed;
+                  PinConfig::interrupt_trigger;
+                }))
   {
     return false;
   }
@@ -319,20 +312,13 @@ template <typename Backend, typename PinConfig> consteval bool gpio_pin_compatib
  */
 template <typename Backend, typename Config> consteval bool i2c_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::i2c>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::clock_hz;
-                       Config::address_mode;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::i2c>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::clock_hz;
+                  Config::address_mode;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -386,23 +372,16 @@ template <typename Backend, typename Config> consteval bool i2c_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool spi_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::spi>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::clock_hz;
-                       Config::duplex_mode;
-                       Config::clock_polarity;
-                       Config::clock_phase;
-                       Config::bit_order;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::spi>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::clock_hz;
+                  Config::duplex_mode;
+                  Config::clock_polarity;
+                  Config::clock_phase;
+                  Config::bit_order;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -424,24 +403,14 @@ template <typename Backend, typename Config> consteval bool spi_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool qspi_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::qspi>())
-  {
-    return false;
-  }
-  else if constexpr (!backend_traits<Backend>::qspi_capability().quad_mode ||
-                     !backend_traits<Backend>::qspi_capability().command_transfer)
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::clock_hz;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::qspi>() || !requires {
+                  requires backend_traits<Backend>::qspi_capability().quad_mode;
+                  requires backend_traits<Backend>::qspi_capability().command_transfer;
+                } || !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::clock_hz;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -451,15 +420,16 @@ template <typename Backend, typename Config> consteval bool qspi_config_compatib
     if constexpr (std::same_as<Backend, kinetis_espresso_tag> || std::same_as<Backend, zephyr_tag> ||
                   std::same_as<Backend, nuttx_tag>)
     {
-      return dma_compatible && requires(const qspi_command& command, const std::span<const std::uint8_t> tx,
-                                        const std::span<std::uint8_t> rx) {
-        typename Config::binding;
-        Config::binding::template initialize<Config>();
-        Config::binding::template command_write<Config>(command, tx);
-        Config::binding::template command_read<Config>(command, rx);
-        Config::binding::template enter_memory_mapped<Config>(command);
-        Config::binding::template exit_memory_mapped<Config>();
-      };
+      return dma_compatible &&
+             requires(const qspi_command& command, const std::span<const std::uint8_t> transmit_buffer,
+                      const std::span<std::uint8_t> receive_buffer) {
+               typename Config::binding;
+               Config::binding::template initialize<Config>();
+               Config::binding::template command_write<Config>(command, transmit_buffer);
+               Config::binding::template command_read<Config>(command, receive_buffer);
+               Config::binding::template enter_memory_mapped<Config>(command);
+               Config::binding::template exit_memory_mapped<Config>();
+             };
     }
     return dma_compatible;
   }
@@ -474,23 +444,16 @@ template <typename Backend, typename Config> consteval bool qspi_config_compatib
  */
 template <typename Backend, typename Config> consteval bool uart_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::uart>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::baud_rate;
-                       Config::parity;
-                       Config::stop_bits;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                       Config::require_fifo;
-                       Config::require_lpuart;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::uart>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::baud_rate;
+                  Config::parity;
+                  Config::stop_bits;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                  Config::require_fifo;
+                  Config::require_lpuart;
+                }))
   {
     return false;
   }
@@ -534,21 +497,14 @@ template <typename Backend, typename Config> consteval bool uart_config_compatib
  */
 template <typename Backend, typename Config> consteval bool timer_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::timer>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::clock_hz;
-                       Config::counter_mode;
-                       Config::clock_source;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::timer>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::clock_hz;
+                  Config::counter_mode;
+                  Config::clock_source;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -569,16 +525,12 @@ template <typename Backend, typename Config> consteval bool timer_config_compati
  */
 template <typename Backend, typename Config> consteval bool flash_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::flash>())
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::program_alignment_bytes;
-                       Config::erase_size_bytes;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::flash>() || !(requires {
+                  Config::program_alignment_bytes;
+                  Config::erase_size_bytes;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -603,14 +555,10 @@ template <typename Backend, typename Config> consteval bool flash_config_compati
  */
 template <typename Backend, typename Config> consteval bool rtc_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::rtc>())
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::enable_periodic_irq;
-                       Config::enable_alarm_irq;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::rtc>() || !(requires {
+                  Config::enable_periodic_irq;
+                  Config::enable_alarm_irq;
+                }))
   {
     return false;
   }
@@ -632,16 +580,12 @@ template <typename Backend, typename UartConfig, typename AutobaudConfig>
  */
 consteval bool autobaud_config_compatible() noexcept
 {
-  if constexpr (!uart_config_compatible<Backend, UartConfig>())
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       typename AutobaudConfig::timer_config;
-                       typename AutobaudConfig::gpio_pin;
-                       AutobaudConfig::min_baud;
-                       AutobaudConfig::max_baud;
-                     }))
+  if constexpr (!uart_config_compatible<Backend, UartConfig>() || !(requires {
+                  typename AutobaudConfig::timer_config;
+                  typename AutobaudConfig::gpio_pin;
+                  AutobaudConfig::min_baud;
+                  AutobaudConfig::max_baud;
+                }))
   {
     return false;
   }
@@ -662,21 +606,14 @@ consteval bool autobaud_config_compatible() noexcept
  */
 template <typename Backend, typename Config> consteval bool adc_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::adc>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::resolution;
-                       Config::sample_time;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                       Config::differential_mode;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::adc>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::resolution;
+                  Config::sample_time;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                  Config::differential_mode;
+                }))
   {
     return false;
   }
@@ -696,22 +633,15 @@ template <typename Backend, typename Config> consteval bool adc_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool dac_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::dac>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires {
-                       Config::instance_index;
-                       Config::channel;
-                     }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::resolution;
-                       Config::enable_dma;
-                       Config::enable_waveform;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::dac>() ||
+                !(BindingBackedConfig<Config> || requires {
+                  Config::instance_index;
+                  Config::channel;
+                }) || !(requires {
+                  Config::resolution;
+                  Config::enable_dma;
+                  Config::enable_waveform;
+                }))
   {
     return false;
   }
@@ -730,20 +660,13 @@ template <typename Backend, typename Config> consteval bool dac_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool can_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::can>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::baudrate;
-                       Config::mode;
-                       Config::enable_can_fd;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::can>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::baudrate;
+                  Config::mode;
+                  Config::enable_can_fd;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -777,24 +700,14 @@ template <typename Backend, typename Config> consteval bool can_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool usb_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::usb>())
-  {
-    return false;
-  }
-  else if constexpr (!backend_traits<Backend>::usb_capability().endpoint_transfer)
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::speed;
-                       Config::device_mode;
-                       Config::host_mode;
-                       Config::otg_mode;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::usb>() || !requires {
+                  requires backend_traits<Backend>::usb_capability().endpoint_transfer;
+                } || !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::speed;
+                  Config::device_mode;
+                  Config::host_mode;
+                  Config::otg_mode;
+                }))
   {
     return false;
   }
@@ -810,14 +723,14 @@ template <typename Backend, typename Config> consteval bool usb_config_compatibl
     if constexpr (std::same_as<Backend, kinetis_espresso_tag> || std::same_as<Backend, nuttx_tag>)
     {
       return mode_valid && speed_valid && role_valid &&
-             requires(const std::uint8_t endpoint, const std::span<const std::uint8_t> tx,
-                      const std::span<std::uint8_t> rx) {
+             requires(const std::uint8_t endpoint, const std::span<const std::uint8_t> transmit_buffer,
+                      const std::span<std::uint8_t> receive_buffer) {
                typename Config::binding;
                Config::binding::template initialize<Config>();
                Config::binding::template connect<Config>();
                Config::binding::template disconnect<Config>();
-               Config::binding::template endpoint_transmit<Config>(endpoint, tx);
-               Config::binding::template endpoint_receive<Config>(endpoint, rx);
+               Config::binding::template endpoint_transmit<Config>(endpoint, transmit_buffer);
+               Config::binding::template endpoint_receive<Config>(endpoint, receive_buffer);
              };
     }
     return mode_valid && speed_valid && role_valid;
@@ -833,21 +746,14 @@ template <typename Backend, typename Config> consteval bool usb_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool ethernet_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::ethernet>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::link_speed;
-                       Config::duplex;
-                       Config::enable_checksum_offload;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::ethernet>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::link_speed;
+                  Config::duplex;
+                  Config::enable_checksum_offload;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -870,21 +776,14 @@ template <typename Backend, typename Config> consteval bool ethernet_config_comp
  */
 template <typename Backend, typename Config> consteval bool sd_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::sd>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::clock_hz;
-                       Config::bus_width;
-                       Config::timing_mode;
-                       Config::enable_dma;
-                       Config::enable_interrupts;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::sd>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::clock_hz;
+                  Config::bus_width;
+                  Config::timing_mode;
+                  Config::enable_dma;
+                  Config::enable_interrupts;
+                }))
   {
     return false;
   }
@@ -903,11 +802,12 @@ template <typename Backend, typename Config> consteval bool sd_config_compatible
     if constexpr (std::same_as<Backend, kinetis_espresso_tag>)
     {
       return config_valid && requires(const std::uint32_t block, const std::uint32_t count,
-                                      const std::span<std::uint8_t> rx, const std::span<const std::uint8_t> tx) {
+                                      const std::span<std::uint8_t> receive_buffer,
+                                      const std::span<const std::uint8_t> transmit_buffer) {
         typename Config::binding;
         Config::binding::template initialize<Config>();
-        Config::binding::read_blocks(block, rx);
-        Config::binding::write_blocks(block, tx);
+        Config::binding::read_blocks(block, receive_buffer);
+        Config::binding::write_blocks(block, transmit_buffer);
         Config::binding::erase_blocks(block, count);
         Config::binding::capacity_blocks();
       };
@@ -925,15 +825,12 @@ template <typename Backend, typename Config> consteval bool sd_config_compatible
  */
 template <typename Backend, typename Config> consteval bool dma_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::dma>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires {
-                       Config::instance_index;
-                       Config::stream;
-                       Config::channel;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::dma>() ||
+                !(BindingBackedConfig<Config> || requires {
+                  Config::instance_index;
+                  Config::stream;
+                  Config::channel;
+                }))
   {
     return false;
   }
@@ -957,22 +854,15 @@ template <typename Backend, typename Config> consteval bool dma_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool pwm_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::pwm>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires {
-                       Config::timer_index;
-                       Config::channel;
-                     }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::frequency_hz;
-                       Config::polarity;
-                       Config::enable_dead_time;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::pwm>() ||
+                !(BindingBackedConfig<Config> || requires {
+                  Config::timer_index;
+                  Config::channel;
+                }) || !(requires {
+                  Config::frequency_hz;
+                  Config::polarity;
+                  Config::enable_dead_time;
+                }))
   {
     return false;
   }
@@ -994,19 +884,12 @@ template <typename Backend, typename Config> consteval bool pwm_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool watchdog_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::watchdog>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::timeout_ms;
-                       Config::independent_mode;
-                       Config::window_mode;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::watchdog>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::timeout_ms;
+                  Config::independent_mode;
+                  Config::window_mode;
+                }))
   {
     return false;
   }
@@ -1027,21 +910,14 @@ template <typename Backend, typename Config> consteval bool watchdog_config_comp
  */
 template <typename Backend, typename Config> consteval bool i2s_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::i2s>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::mode;
-                       Config::standard;
-                       Config::sample_rate;
-                       Config::enable_master_clock;
-                       Config::enable_dma;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::i2s>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }) || !(requires {
+                  Config::mode;
+                  Config::standard;
+                  Config::sample_rate;
+                  Config::enable_master_clock;
+                  Config::enable_dma;
+                }))
   {
     return false;
   }
@@ -1066,13 +942,16 @@ template <typename Backend, typename Config> consteval bool i2s_config_compatibl
     if constexpr ((std::same_as<Backend, kinetis_espresso_tag> || std::same_as<Backend, nuttx_tag>) &&
                   configured_transfer_mode<Config>() == transfer_mode::automatic)
     {
-      return config_valid && requires(const std::span<const std::uint16_t> tx, const std::span<std::uint16_t> rx) {
-        typename Config::binding;
-        Config::binding::template initialize<Config>();
-        Config::binding::template transmit_blocking<Config>(tx);
-        Config::binding::template receive_blocking<Config>(rx);
-      } && ((!Config::enable_dma) || requires(const std::span<const std::uint16_t> tx) {
-               Config::binding::template start_dma_tx<Config, nullptr>(tx);
+      return config_valid &&
+             requires(const std::span<const std::uint16_t> transmit_buffer,
+                      const std::span<std::uint16_t> receive_buffer) {
+               typename Config::binding;
+               Config::binding::template initialize<Config>();
+               Config::binding::template transmit_blocking<Config>(transmit_buffer);
+               Config::binding::template receive_blocking<Config>(receive_buffer);
+             } &&
+             ((!Config::enable_dma) || requires(const std::span<const std::uint16_t> transmit_buffer) {
+               Config::binding::template start_dma_tx<Config, nullptr>(transmit_buffer);
              });
     }
     return config_valid;
@@ -1087,15 +966,11 @@ template <typename Backend, typename Config> consteval bool i2s_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool rcc_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::rcc>())
-  {
-    return false;
-  }
-  else if constexpr (!(requires {
-                       Config::source;
-                       Config::system_clock_hz;
-                       Config::enable_pll;
-                     }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::rcc>() || !(requires {
+                  Config::source;
+                  Config::system_clock_hz;
+                  Config::enable_pll;
+                }))
   {
     return false;
   }
@@ -1113,11 +988,8 @@ template <typename Backend, typename Config> consteval bool rcc_config_compatibl
  */
 template <typename Backend, typename Config> consteval bool crc_config_compatible() noexcept
 {
-  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::crc>())
-  {
-    return false;
-  }
-  else if constexpr (!(BindingBackedConfig<Config> || requires { Config::instance_index; }))
+  if constexpr (!BackendConcept<Backend> || !peripheral_available<Backend, peripheral_kind::crc>() ||
+                !(BindingBackedConfig<Config> || requires { Config::instance_index; }))
   {
     return false;
   }
