@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 James Baldwin
+# SPDX-License-Identifier: Apache-2.0
+
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+if(NOT TARGET micro::core)
+  find_dependency(microUtil 1.0.0 CONFIG)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/microhal-targets.cmake")
+
+check_required_components(microhal)

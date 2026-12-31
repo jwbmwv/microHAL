@@ -1,0 +1,11 @@
+// SPDX-FileCopyrightText: 2026 James Baldwin
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#ifndef MICROHAL_TESTS_KINETIS_SDK_FSL_UART_H
+#define MICROHAL_TESTS_KINETIS_SDK_FSL_UART_H
+
+#include "fsl_common.h"
+
+#endif  // MICROHAL_TESTS_KINETIS_SDK_FSL_UART_H

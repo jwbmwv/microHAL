@@ -1,0 +1,9 @@
+microHAL
+Copyright 2026 James Baldwin
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+AI coding tools assisted with development.
+
+Vendor SDKs and hardware support packages are external dependencies and
+retain their respective licenses. The SDK fixtures in tests are project
+test doubles.

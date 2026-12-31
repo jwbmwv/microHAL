@@ -1,0 +1,24 @@
+version = 1
+
+# Documentation, rendered assets, data and configuration files.
+[[annotations]]
+path = [
+    "**.json",
+    "**.md",
+    "**.pdf",
+    "**.png",
+    "**.puml",
+    "**.svg",
+    ".clang-format",
+    ".clang-tidy",
+    ".editorconfig",
+    ".gitattributes",
+    ".github/microutil-revision",
+    ".gitignore",
+    "NOTICE",
+    "REUSE.toml",
+    "VERSION",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 James Baldwin"
+SPDX-License-Identifier = "Apache-2.0"

@@ -1,0 +1,306 @@
+# SPDX-FileCopyrightText: 2026 James Baldwin
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-build-and-test:
+    name: Host build and test (${{ matrix.compiler }}, C++${{ matrix.standard }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: g++-13
+            cc: gcc-13
+            package: g++-13
+            standard: 20
+          - compiler: clang++-18
+            cc: clang-18
+            package: clang-18
+            standard: 20
+          - compiler: g++-13
+            cc: gcc-13
+            package: g++-13
+            standard: 23
+          - compiler: clang++-18
+            cc: clang-18
+            package: clang-18
+            standard: 23
+          - compiler: clang++-18
+            cc: clang-18
+            package: clang-18
+            standard: 26
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install toolchain
+        run: bash ./scripts/ci_apt_install.sh ${{ matrix.package }} cmake ninja-build
+
+      - name: Configure
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.compiler }}
+        run: cmake --preset host-debug -DCMAKE_CXX_STANDARD=${{ matrix.standard }}
+
+      - name: Build
+        run: cmake --build --preset host-debug --parallel 2
+
+      - name: Test
+        run: ctest --preset host-debug
+
+      - name: Test add_subdirectory consumption
+        run: |
+          cmake -S tests/package_consumer -B build/consumer-source -G Ninja \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DCMAKE_CXX_STANDARD=${{ matrix.standard }} -DMICROHAL_TEST_ADD_SUBDIRECTORY=ON
+          cmake --build build/consumer-source --target microhal_package_consumer
+          ctest --test-dir build/consumer-source --output-on-failure -R '^microhal_package_consumer$'
+
+      - name: Test installed package consumption
+        run: |
+          cmake --install build/host-debug --prefix "$PWD/build/install"
+          cmake -S tests/package_consumer -B build/consumer-installed -G Ninja \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_CXX_STANDARD=${{ matrix.standard }} \
+            -DCMAKE_PREFIX_PATH="$PWD/build/install"
+          cmake --build build/consumer-installed
+          ctest --test-dir build/consumer-installed --output-on-failure
+
+      - name: Test transitive C++20 minimum
+        if: matrix.compiler == 'g++-13' && matrix.standard == 20
+        run: |
+          cmake -S tests/package_consumer -B build/consumer-minimum -G Ninja \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_CXX_STANDARD=17 \
+            -DCMAKE_PREFIX_PATH="$PWD/build/install"
+          cmake --build build/consumer-minimum
+          ctest --test-dir build/consumer-minimum --output-on-failure
+
+  backend-selection-matrix:
+    name: Single-backend build (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [STM32_HAL, STM32_LL, KINETIS_ESPRESSO, ZEPHYR, NUTTX, NORDIC_NRFX, MOCK]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install toolchain
+        run: bash ./scripts/ci_apt_install.sh cmake ninja-build
+
+      # Compiling exactly one backend is the configuration real firmware uses. It also catches
+      # headers that only compile because some other backend happened to be included first.
+      # Tests and examples that need other backends are not defined for a partial selection, so the
+      # documented full build and test run must pass for every single backend.
+      - name: Configure with a single backend
+        run: cmake -S . -B build -G Ninja -DMICROHAL_BACKENDS=${{ matrix.backend }}
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Test the installed package with the backend baked in at install time
+        run: |
+          cmake --install build --prefix "$PWD/build/install"
+          cmake -S tests/package_consumer -B build/consumer-baked -G Ninja \
+            -DCMAKE_PREFIX_PATH="$PWD/build/install" -DMICROHAL_TEST_EXPECTED_BACKEND_COUNT=1
+          cmake --build build/consumer-baked
+          ctest --test-dir build/consumer-baked --output-on-failure
+
+      - name: Test per-target backend selection against an unrestricted install
+        run: |
+          cmake -S . -B build-all -G Ninja -DMICROHAL_BUILD_TESTS=OFF -DMICROHAL_BUILD_EXAMPLES=OFF
+          cmake --install build-all --prefix "$PWD/build/install-all"
+          cmake -S tests/package_consumer -B build/consumer-per-target -G Ninja \
+            -DCMAKE_PREFIX_PATH="$PWD/build/install-all" \
+            -DMICROHAL_TEST_CONSUMER_BACKENDS=${{ matrix.backend }}
+          cmake --build build/consumer-per-target
+          ctest --test-dir build/consumer-per-target --output-on-failure
+
+  freestanding:
+    name: Freestanding compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install Arm GNU toolchain
+        run: bash ./scripts/ci_apt_install.sh gcc-arm-none-eabi
+
+      # microHAL claims to be usable without a hosted C++ runtime. The backend-agnostic test source
+      # pulls in the whole core surface plus every peripheral facade, so compiling it with
+      # -ffreestanding proves the headers need no hosted runtime support.
+      - name: Compile the header surface with -ffreestanding
+        run: |
+          set -euo pipefail
+          arm-none-eabi-g++ -std=c++20 -ffreestanding -fno-exceptions -fno-rtti \
+            -Wall -Wextra -Wpedantic -Werror \
+            -mcpu=cortex-m4 -mthumb \
+            -DMICROHAL_SUPPRESS_MISSING_MCU_WARNINGS=1 \
+            -DMICROHAL_BACKENDS_EXPLICIT=1 -DMICROHAL_ENABLE_MOCK=1 \
+            -DMICROHAL_EXPECTED_BACKEND_COUNT=1 \
+            -I include -I "$MICROUTIL_INCLUDE_DIR" -fsyntax-only tests/backend_selection_test.cpp
+
+  zero-overhead:
+    name: Zero-overhead evidence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install toolchains
+        run: bash ./scripts/ci_apt_install.sh g++ gcc-arm-none-eabi binutils-arm-none-eabi
+
+      # Compare normalized synthetic UART disassembly. The STM32F4 vendor job checks real call sites.
+      - name: Compare generated code
+        run: |
+          set -euo pipefail
+          ./scripts/check_zero_overhead.sh g++
+          ./scripts/check_zero_overhead.sh arm-none-eabi-g++ -mcpu=cortex-m0plus -mthumb -Os
+          ./scripts/check_zero_overhead.sh arm-none-eabi-g++ -mcpu=cortex-m4 -mthumb
+          ./scripts/check_zero_overhead.sh arm-none-eabi-g++ -mcpu=cortex-m7 -mthumb -O3
+
+  formatting:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - {name: Install clang-format, run: "bash ./scripts/ci_apt_install.sh clang-format-18"}
+
+      - name: Check formatting
+        run: CLANG_FORMAT=clang-format-18 bash ./scripts/format.sh --check
+
+  diagrams:
+    runs-on: ubuntu-24.04
+    name: Diagram artifacts are up to date
+    env:
+      PLANTUML_VERSION: "1.2025.10"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download pinned PlantUML
+        run: |
+          set -euo pipefail
+          bash ./scripts/ci_apt_install.sh default-jre-headless graphviz librsvg2-bin fonts-dejavu-core curl
+          mkdir -p .tools
+          curl -fsSL -o .tools/plantuml.jar \
+            "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
+
+      - name: Verify generated diagrams
+        env:
+          PLANTUML_JAR: ${{ github.workspace }}/.tools/plantuml.jar
+        run: bash ./scripts/check_diagrams_up_to_date.sh
+
+  static-analysis:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install clang-tidy
+        run: bash ./scripts/ci_apt_install.sh clang-tidy-18 cmake ninja-build
+
+      - name: Configure with a compilation database
+        run: cmake --preset host-debug
+
+      - name: Run clang-tidy on the test and example sources
+        env:
+          BUILD_DIR: build/host-debug
+          CLANG_TIDY: clang-tidy-18
+        run: bash ./scripts/tidy.sh
+
+  nordic-vendor-matrix:
+    name: Nordic native validation (${{ matrix.target }})
+    runs-on: ${{ vars.MICROHAL_NORDIC_RUNNER || 'ubuntu-latest' }}
+    if: ${{ vars.MICROHAL_NORDIC_SUPPORT_ROOT != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [nrf52, nrf53, nrf54, nrf54l15]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install Arm GNU toolchain
+        run: |
+          bash ./scripts/ci_apt_install.sh cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+
+      - name: Validate Nordic native drivers
+        env:
+          MICROHAL_NORDIC_SUPPORT_ROOT: ${{ vars.MICROHAL_NORDIC_SUPPORT_ROOT }}
+        run: bash ./scripts/validate_nordic_vendor_matrix.sh ${{ matrix.target }}
+
+  nordic-vendor-validation:
+    name: Nordic vendor validation
+    runs-on: ubuntu-latest
+    if: ${{ vars.MICROHAL_NORDIC_INCLUDE_DIRS != '' && vars.MICROHAL_NORDIC_SUPPORT_ROOT == '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install toolchain
+        run: |
+          bash ./scripts/ci_apt_install.sh cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+
+      - name: Configure Nordic vendor validation preset
+        env:
+          MICROHAL_NORDIC_INCLUDE_DIRS: ${{ vars.MICROHAL_NORDIC_INCLUDE_DIRS }}
+          MICROHAL_NORDIC_DEFINITIONS: ${{ vars.MICROHAL_NORDIC_DEFINITIONS }}
+        run: |
+          cpu=cortex-m33
+          case "$MICROHAL_NORDIC_DEFINITIONS" in *NRF52*) cpu=cortex-m4 ;; esac
+          cmake --preset nordic-backend-ci \
+            -DCMAKE_SYSTEM_NAME=Generic \
+            -DCMAKE_C_COMPILER=arm-none-eabi-gcc \
+            -DCMAKE_CXX_COMPILER=arm-none-eabi-g++ \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+            -DCMAKE_C_FLAGS="-mcpu=$cpu -mthumb" \
+            -DCMAKE_CXX_FLAGS="-mcpu=$cpu -mthumb" \
+            -DCMAKE_EXE_LINKER_FLAGS="-mcpu=$cpu -mthumb -specs=nosys.specs" \
+            -DMICROHAL_WERROR=OFF
+
+      - name: Build Nordic backend validation targets
+        run: cmake --build --preset nordic-backend-ci
+
+      - name: Check Nordic capability policy (ARM binaries are compile-only)
+        run: ctest --preset nordic-backend-ci --output-on-failure -R "^microhal_capability_claim_policy$"
+
+  nuttx-vendor-validation:
+    name: NuttX vendor validation
+    runs-on: ubuntu-latest
+    if: ${{ vars.MICROHAL_NUTTX_INCLUDE_DIRS != '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-microutil
+
+      - name: Install build tools
+        run: bash ./scripts/ci_apt_install.sh cmake
+
+      - name: Configure NuttX vendor validation preset
+        env:
+          MICROHAL_NUTTX_INCLUDE_DIRS: ${{ vars.MICROHAL_NUTTX_INCLUDE_DIRS }}
+        run: cmake --preset nuttx-backend-ci
+
+      - name: Build NuttX backend validation targets
+        run: cmake --build --preset nuttx-backend-ci
+
+      - name: Test NuttX backend validation targets
+        run: ctest --preset nuttx-backend-ci --output-on-failure

@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 James Baldwin
+# SPDX-License-Identifier: Apache-2.0
+
+name: Set up microUtil
+description: Install the header-only microUtil core for CMake and direct compiler checks
+runs:
+  using: composite
+  steps:
+    - name: Read microUtil revision
+      id: revision
+      shell: bash
+      run: |
+        revision="$(cat "$GITHUB_ACTION_PATH/../../microutil-revision")"
+        if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "Expected a full Git commit in .github/microutil-revision" >&2
+          exit 1
+        fi
+        echo "sha=$revision" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v6
+      with:
+        repository: jwbmwv/microUtil
+        ref: ${{ steps.revision.outputs.sha }}
+        path: .ci-deps/microUtil
+        persist-credentials: false
+    - shell: bash
+      run: |
+        prefix="$RUNNER_TEMP/microutil"
+        cmake -S "$GITHUB_WORKSPACE/.ci-deps/microUtil" -B "$RUNNER_TEMP/microutil-build" \
+          -DMICROUTIL_BUILD_TESTS=OFF -DMICROUTIL_WITH_ETL=OFF -DMICROUTIL_WITH_MDSPAN=OFF
+        cmake --install "$RUNNER_TEMP/microutil-build" --prefix "$prefix"
+        echo "CMAKE_PREFIX_PATH=$prefix${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}" >> "$GITHUB_ENV"
+        echo "MICROUTIL_INCLUDE_DIR=$prefix/include" >> "$GITHUB_ENV"
